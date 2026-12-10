@@ -22,13 +22,31 @@
         <a href="#/"><img class="brand-logo" src="https://onepace.net/_next/static/media/logo.01-~d2x2b8k6o.svg" alt="One Pace" /></a>
         <div class="nav-links" id="nav-links"></div>
       </div>
-      <div class="nav-auth" id="nav-auth">
-        <button class="nav-btn" id="btn-auth-signin">Sign In</button>
+      <div class="nav-auth">
+        <button type="button" class="nav-btn" id="btn-acknowledgments" aria-haspopup="dialog">Acknowledgments</button>
+        <div id="nav-auth">
+          <button class="nav-btn" id="btn-auth-signin">Sign In</button>
+        </div>
       </div>
     </div>
   </header>
 
   <main id="app"></main>
+
+  <dialog class="modal-card acknowledgments-dialog" id="acknowledgments-dialog" aria-labelledby="acknowledgments-title">
+    <form method="dialog">
+      <button class="modal-close" aria-label="Close acknowledgments" autofocus>✕</button>
+    </form>
+    <div class="modal-body">
+      <h2 id="acknowledgments-title">Acknowledgments</h2>
+      <ul>
+        <li><strong><a href="https://onepace.net/en/about" target="_blank" rel="noopener noreferrer">One Pace team</a></strong> - Ten-plus years of shortening One Piece into a actually watchable format.</li>
+        <li><strong>Muhny</strong> - Editing Muhn Pace, so all the arcs can be watched in dub.</li>
+        <li><strong><a href="https://www.reddit.com/r/OnePiece/comments/1cllxos/one_pace_custom_season_posters_full_set_link_in/" target="_blank" rel="noopener noreferrer">u/Mizzoufan523</a></strong> - Arc images/posters.</li>
+        <li><strong><a href="https://github.com/Nicolaslahri/onepacedownloader" target="_blank" rel="noopener noreferrer">Nicolaslahri</a></strong> - Great help in downloading all the media fast.</li>
+      </ul>
+    </div>
+  </dialog>
 
   <!-- Episode detail / overview modal -->
   <div id="ep-modal" class="modal hidden">

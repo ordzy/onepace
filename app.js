@@ -513,6 +513,8 @@ function saveProgress() {
 }
 
 /* ============ Nav ============ */
+$('btn-acknowledgments').addEventListener('click', () => $('acknowledgments-dialog').showModal());
+
 function renderNav() {
   const links = document.getElementById('nav-links');
   links.innerHTML = (location.hash === '#/' || location.hash === '') 
