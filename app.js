@@ -5,6 +5,7 @@ const modalBody = document.getElementById('modal-body');
 const overlay = document.getElementById('player-overlay');
 const video = document.getElementById('video');
 const CW_KEY = 'onepace.continueWatching';
+const CW_FALLBACK_DURATION = 1000;
 const VOL_KEY = 'onepace.volume';
 const state = {
   data: null,
@@ -133,7 +134,7 @@ function renderHome() {
             <div class="cw-body">
               <div class="cw-arc">${esc(it.arcName)}</div>
               <div class="cw-title">EP ${String(it.ep).padStart(2, '0')} · ${esc(it.title)}</div>
-              <div class="cw-time">${fmt(it.time)} left · ${it.lang}</div>
+              <div class="cw-time">${fmt(it.time)}/${it.duration === CW_FALLBACK_DURATION && it.pct === 0 ? '--:--' : fmt(it.duration)}</div>
             </div>
           </div>`).join('')}
       </div>`;
@@ -1218,7 +1219,7 @@ async function syncProgressFromDB() {
               localMap[key] = {
                 season: arc.season, ep: epData.ep, lang: epData.lang,
                 title: epData.title, arcName: arc.name, poster: arc.poster,
-                time: row.time, duration: localMap[key] ? localMap[key].duration : 1000,
+                time: row.time, duration: localMap[key]?.duration ?? CW_FALLBACK_DURATION,
                 pct: localMap[key] ? Math.round(row.time / localMap[key].duration * 100) : 0,
                 lastWatched: new Date(row.updated_at).getTime()
               };
