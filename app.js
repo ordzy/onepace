@@ -429,6 +429,7 @@ function hideLoading() {
 }
 
 function updatePlayerUI() {
+  clearTimeout(playerClickTimer);
   $('btn-skip-intro').classList.add('hidden');
   const arc = state.currentArc;
   const ep = state.playlist[state.index];
@@ -442,6 +443,7 @@ function updatePlayerUI() {
 
 function closePlayer() {
   clearTimeout(idleTimer);
+  clearTimeout(playerClickTimer);
   clearTimeout(spaceHoldTimer);
   spaceDown = false;
   spaceBoost = false;
@@ -577,6 +579,7 @@ window.addEventListener('hashchange', router);
 const controls = $('player-controls');
 const topbar = document.querySelector('.player-topbar');
 let idleTimer = null;
+let playerClickTimer = null;
 let seeking = false;
 let spaceDownTime = 0;
 let spaceHoldTimer = null;
@@ -600,7 +603,23 @@ function resetIdleTimer() {
 overlay.addEventListener('mousemove', showControls);
 overlay.addEventListener('mouseleave', () => overlay.classList.add('controls-hidden'));
 overlay.addEventListener('touchstart', showControls);
-$('player-clicklayer').addEventListener('click', togglePlay);
+for (const surface of [video, $('player-clicklayer')]) {
+  surface.addEventListener('click', (event) => {
+    if (seeking) return;
+    if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents || event.detail === 0) {
+      togglePlay();
+      return;
+    }
+    clearTimeout(playerClickTimer);
+    if (event.detail === 1) playerClickTimer = setTimeout(togglePlay, 300);
+  });
+  surface.addEventListener('dblclick', (event) => {
+    if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents) return;
+    event.preventDefault();
+    clearTimeout(playerClickTimer);
+    if (!seeking) $('btn-full').click();
+  });
+}
 
 $('player-back').addEventListener('click', closePlayer);
 $('btn-play').addEventListener('click', togglePlay);
@@ -849,7 +868,6 @@ progress.addEventListener('pointercancel', () => {
   progress.classList.remove('dragging');
 });
 
-video.addEventListener('click', () => { if (!seeking) togglePlay(); });
 video.addEventListener('timeupdate', () => { 
   updateProgressUI(); 
   updateSkipIntro();
