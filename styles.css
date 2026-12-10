@@ -546,6 +546,15 @@ select.search-input:disabled { opacity: 0.5; cursor: not-allowed; }
   position: fixed; inset: 0; z-index: 100;
   background: #000; display: flex; flex-direction: column;
 }
+#video, .player-clicklayer {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.player-overlay { -webkit-user-select: none; user-select: none; }
+.player-overlay.speed-hold .player-loading { background: transparent; }
 .player-overlay.hidden { display: none !important; }
 .player-topbar {
   position: absolute; top: 0; left: 0; right: 0; z-index: 5;

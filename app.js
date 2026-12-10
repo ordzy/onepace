@@ -447,6 +447,7 @@ function hideLoading() {
 }
 
 function updatePlayerUI() {
+  endSpeedHold();
   clearTimeout(playerClickTimer);
   $('btn-skip-intro').classList.add('hidden');
   const arc = state.currentArc;
@@ -464,10 +465,7 @@ function closePlayer() {
   flushProgress();
   clearTimeout(idleTimer);
   clearTimeout(playerClickTimer);
-  clearTimeout(spaceHoldTimer);
-  spaceDown = false;
-  spaceBoost = false;
-  setSpeedBadge(false);
+  endSpeedHold();
   playerInfo.classList.remove('showing');
   overlay.classList.add('hidden');
   overlay.classList.remove('controls-hidden');
@@ -650,30 +648,75 @@ const topbar = document.querySelector('.player-topbar');
 let idleTimer = null;
 let playerClickTimer = null;
 let seeking = false;
-let spaceDownTime = 0;
-let spaceHoldTimer = null;
-let spaceBoost = false;
-let spaceDown = false;
-function setSpeedBadge(on) {
-  const b = $('speed-badge');
-  if (b) b.classList.toggle('hidden', !on);
+const CONTROLS_IDLE_MS = 1800;
+let holdSource = null;
+let holdTimer;
+let boosting = false;
+let suppressHoldClick = false;
+
+function startSpeedHold(source) {
+  if (holdSource !== null) return;
+  holdSource = source;
+  holdTimer = setTimeout(() => {
+    if (video.paused) return;
+    boosting = true;
+    if (source !== 'space') suppressHoldClick = true;
+    video.playbackRate = 2;
+    overlay.classList.add('speed-hold', 'controls-hidden');
+    $('speed-badge').classList.remove('hidden');
+  }, 300);
+}
+
+function endSpeedHold() {
+  clearTimeout(holdTimer);
+  holdSource = null;
+  if (!boosting) return;
+  boosting = false;
+  video.playbackRate = selectedSpeed;
+  overlay.classList.remove('speed-hold');
+  $('speed-badge').classList.add('hidden');
 }
 
 function showControls() {
+  if (boosting) return;
   overlay.classList.remove('controls-hidden');
   resetIdleTimer();
 }
 function resetIdleTimer() {
   clearTimeout(idleTimer);
+  if (video.paused || video.ended) return;
   idleTimer = setTimeout(() => {
-    overlay.classList.add('controls-hidden');
-  }, 1000);
+    if (!video.paused && !video.ended) overlay.classList.add('controls-hidden');
+  }, CONTROLS_IDLE_MS);
 }
 overlay.addEventListener('mousemove', showControls);
-overlay.addEventListener('mouseleave', () => overlay.classList.add('controls-hidden'));
-overlay.addEventListener('touchstart', showControls);
+overlay.addEventListener('mouseleave', resetIdleTimer);
+overlay.addEventListener('touchstart', showControls, { passive: true });
+window.addEventListener('blur', endSpeedHold);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) endSpeedHold();
+});
 for (const surface of [video, $('player-clicklayer')]) {
+  surface.addEventListener('pointerdown', (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    suppressHoldClick = false;
+    if (video.paused || holdSource !== null) return;
+    surface.setPointerCapture(event.pointerId);
+    startSpeedHold(event.pointerId);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    surface.addEventListener(type, (event) => {
+      if (holdSource === event.pointerId) endSpeedHold();
+    });
+  }
+  surface.addEventListener('contextmenu', (event) => {
+    if (holdSource !== null || suppressHoldClick) event.preventDefault();
+  });
   surface.addEventListener('click', (event) => {
+    if (suppressHoldClick) {
+      suppressHoldClick = false;
+      return;
+    }
     if (seeking) return;
     if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents || event.detail === 0) {
       togglePlay();
@@ -960,7 +1003,13 @@ video.addEventListener('waiting', showLoading);
 video.addEventListener('seeking', showLoading);
 video.addEventListener('seeked', hideLoading);
 video.addEventListener('play', () => { $('btn-play').classList.add('is-paused'); showControls(); });
-video.addEventListener('pause', () => { saveProgress(); flushProgress(); $('btn-play').classList.remove('is-paused'); overlay.classList.remove('controls-hidden'); });
+video.addEventListener('pause', () => {
+  endSpeedHold();
+  showControls();
+  saveProgress();
+  flushProgress();
+  $('btn-play').classList.remove('is-paused');
+});
 video.addEventListener('ended', () => { $('btn-play').classList.remove('is-paused'); if (state.index + 1 < state.playlist.length) playIndex(state.index + 1); });
 document.addEventListener('fullscreenchange', () => {
   resetIdleTimer();
@@ -995,18 +1044,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === ' ') {
     if (e.target === $('btn-skip-intro')) return;
     e.preventDefault();
-    if (!e.repeat) {
-      spaceDown = true;
-      spaceDownTime = Date.now();
-      spaceBoost = false;
-      clearTimeout(spaceHoldTimer);
-      spaceHoldTimer = setTimeout(() => {
-        if (!spaceDown) return;
-        spaceBoost = true;
-        video.playbackRate = 2;
-        setSpeedBadge(true);
-      }, 300);
-    }
+    if (!e.repeat) startSpeedHold('space');
     return;
   }
   if (e.key === 'k') { e.preventDefault(); togglePlay(); return; }
@@ -1026,17 +1064,10 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowDown') { video.volume = Math.max(0, video.volume - 0.1); syncVolumeUI(); }
 });
 document.addEventListener('keyup', (e) => {
-  if (e.key !== ' ' || !spaceDown) return;
-  clearTimeout(spaceHoldTimer);
-  spaceDown = false;
-  // restore selected speed when space is released
-  const selected = document.querySelector('.speed-opts .speed-opt[data-speed].active');
-  const target = selected ? Number(selected.dataset.speed) : selectedSpeed;
-  video.playbackRate = target;
-  setSpeedBadge(false);
-  // a quick tap toggles play; a held space only fast-forwards
-  if (!spaceBoost && Date.now() - spaceDownTime < 250) togglePlay();
-  spaceBoost = false;
+  if (e.key !== ' ' || holdSource !== 'space') return;
+  const wasBoosting = boosting;
+  endSpeedHold();
+  if (!wasBoosting) togglePlay();
 });
 
 /* ============ AniList Sync ============ */
