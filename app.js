@@ -363,6 +363,18 @@ function playFromModal(ep, lang) {
 function closeModal() { modal.classList.add('hidden'); }
 
 /* ============ Player ============ */
+const INTRO_END_BY_SEASON = new Map([
+  [21, 150], // Thriller Bark
+  [22, 150], // Sabaody Archipelago
+]);
+
+function updateSkipIntro() {
+  const introEnd = INTRO_END_BY_SEASON.get(state.currentArc?.season);
+  const available = video.currentTime < introEnd && introEnd < video.duration;
+  $('btn-skip-intro').classList.toggle('hidden', !available);
+  return available ? introEnd : null;
+}
+
 function playEpisode(season, ep, lang, resume) {
   const arc = state.data.arcs.find(a => a.season === Number(season));
   if (!arc) return;
@@ -389,6 +401,7 @@ function openPlayer() {
   const onReady = () => {
     if (saved && saved.time > 3 && saved.time < (video.duration || 999999) - 5) {
       video.currentTime = saved.time;
+      updateSkipIntro();
     }
     video.play();
     video.removeEventListener('canplay', onReady);
@@ -415,6 +428,7 @@ function hideLoading() {
 }
 
 function updatePlayerUI() {
+  $('btn-skip-intro').classList.add('hidden');
   const arc = state.currentArc;
   const ep = state.playlist[state.index];
   $('player-title').textContent = `${arc.name} — EP ${String(ep.ep).padStart(2, '0')}${ep.alt ? ' (Alt)' : ''}${ep.filler ? ' (Filler)' : ''} · ${ep.title}`;
@@ -591,6 +605,12 @@ $('btn-prev').addEventListener('click', () => playIndex(state.index - 1));
 $('btn-next').addEventListener('click', () => playIndex(state.index + 1));
 $('btn-back10').addEventListener('click', () => video.currentTime = Math.max(0, video.currentTime - 10));
 $('btn-fwd10').addEventListener('click', () => video.currentTime = Math.min(video.duration || 0, video.currentTime + 10));
+$('btn-skip-intro').addEventListener('click', () => {
+  const introEnd = updateSkipIntro();
+  if (introEnd === null) return;
+  video.currentTime = introEnd;
+  updateSkipIntro();
+});
 $('btn-volume').addEventListener('click', () => { video.muted = !video.muted; syncVolumeUI(); });
 $('volume').addEventListener('input', () => {
   video.volume = Number($('volume').value);
@@ -829,6 +849,7 @@ progress.addEventListener('pointercancel', () => {
 video.addEventListener('click', () => { if (!seeking) togglePlay(); });
 video.addEventListener('timeupdate', () => { 
   updateProgressUI(); 
+  updateSkipIntro();
   saveProgress(); 
   checkAniListSync(); 
 });
@@ -838,7 +859,11 @@ video.addEventListener('progress', () => {
   const buffered = video.buffered.end(video.buffered.length - 1);
   bufferEl.style.width = Math.min(100, buffered / dur * 100) + '%';
 });
-video.addEventListener('loadedmetadata', () => { syncVolumeUI(); resetIdleTimer(); });
+video.addEventListener('loadedmetadata', () => {
+  syncVolumeUI();
+  updateSkipIntro();
+  resetIdleTimer();
+});
 video.addEventListener('playing', hideLoading);
 video.addEventListener('canplay', hideLoading);
 video.addEventListener('waiting', showLoading);
@@ -878,6 +903,7 @@ document.addEventListener('keydown', (e) => {
   if (overlay.classList.contains('hidden')) return;
   // space: tap toggles pause, hold = 2x speed (after a short delay)
   if (e.key === ' ') {
+    if (e.target === $('btn-skip-intro')) return;
     e.preventDefault();
     if (!e.repeat) {
       spaceDown = true;
@@ -910,7 +936,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowDown') { video.volume = Math.max(0, video.volume - 0.1); syncVolumeUI(); }
 });
 document.addEventListener('keyup', (e) => {
-  if (e.key !== ' ') return;
+  if (e.key !== ' ' || !spaceDown) return;
   clearTimeout(spaceHoldTimer);
   spaceDown = false;
   // restore selected speed when space is released

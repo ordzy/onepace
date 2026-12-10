@@ -581,6 +581,14 @@ select.search-input:disabled { opacity: 0.5; cursor: not-allowed; }
   position: absolute; inset: 60px 0 90px; z-index: 2; cursor: default;
 }
 
+.player-skip-intro {
+  position: absolute; right: 24px; bottom: 108px; z-index: 7;
+  min-height: 44px;
+  background: rgba(0,0,0,.8);
+}
+.player-skip-intro:hover { background: rgba(24,24,24,.95); }
+.player-overlay.controls-hidden .player-skip-intro { cursor: pointer !important; }
+
 /* 2x speed indicator */
 .speed-badge {
   position: absolute; top: 72px; left: 50%;
@@ -851,6 +859,7 @@ select.search-input:disabled { opacity: 0.5; cursor: not-allowed; }
   .brand-logo { height: 28px; }
   .controls-center { display: none; }
   .player-controls { padding: 0 12px 16px; flex-wrap: wrap; }
+  .player-skip-intro { right: 12px; }
   .controls-main { grid-template-columns: 1fr auto; gap: 8px; }
   .ctrl-btn { width: 44px; height: 44px; }
   .ctrl-play { width: 56px; height: 56px; }

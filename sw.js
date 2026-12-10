@@ -1,4 +1,4 @@
-const CACHE = 'one-pace-v3';
+const CACHE = 'one-pace-v4';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './data.json'];
 
 self.addEventListener('install', (e) => {
