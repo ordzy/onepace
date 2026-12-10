@@ -437,17 +437,21 @@ function openPlayer() {
   }
 }
 
+let bufferingTimer;
 function showLoading() {
+  clearTimeout(bufferingTimer);
   const l = $('player-loading');
   if (l) l.classList.remove('hidden');
 }
 function hideLoading() {
+  clearTimeout(bufferingTimer);
   const l = $('player-loading');
   if (l) l.classList.add('hidden');
 }
 
 function updatePlayerUI() {
   endSpeedHold();
+  clearTouchGesture();
   clearTimeout(playerClickTimer);
   $('btn-skip-intro').classList.add('hidden');
   const arc = state.currentArc;
@@ -466,6 +470,7 @@ function closePlayer() {
   clearTimeout(idleTimer);
   clearTimeout(playerClickTimer);
   endSpeedHold();
+  clearTouchGesture();
   playerInfo.classList.remove('showing');
   overlay.classList.add('hidden');
   overlay.classList.remove('controls-hidden');
@@ -661,8 +666,8 @@ function startSpeedHold(source) {
     if (video.paused) return;
     boosting = true;
     if (source !== 'space') suppressHoldClick = true;
-    video.playbackRate = 2;
-    overlay.classList.add('speed-hold', 'controls-hidden');
+    if (video.playbackRate !== 2) video.playbackRate = 2;
+    overlay.classList.add('controls-hidden');
     $('speed-badge').classList.remove('hidden');
   }, 300);
 }
@@ -672,8 +677,7 @@ function endSpeedHold() {
   holdSource = null;
   if (!boosting) return;
   boosting = false;
-  video.playbackRate = selectedSpeed;
-  overlay.classList.remove('speed-hold');
+  if (video.playbackRate !== selectedSpeed) video.playbackRate = selectedSpeed;
   $('speed-badge').classList.add('hidden');
 }
 
@@ -689,36 +693,96 @@ function resetIdleTimer() {
     if (!video.paused && !video.ended) overlay.classList.add('controls-hidden');
   }, CONTROLS_IDLE_MS);
 }
-overlay.addEventListener('mousemove', showControls);
-overlay.addEventListener('mouseleave', resetIdleTimer);
-overlay.addEventListener('touchstart', showControls, { passive: true });
-window.addEventListener('blur', endSpeedHold);
+let touchStart = null;
+let lastTap = null;
+let tapTimer;
+let lastPointerType;
+function clearTouchGesture() {
+  clearTimeout(tapTimer);
+  lastTap = null;
+  touchStart = null;
+}
+function handleTouchTap(event) {
+  const rect = video.getBoundingClientRect();
+  const side = event.clientX < rect.left + rect.width / 2 ? -1 : 1;
+  if (lastTap && lastTap.side === side && event.timeStamp - lastTap.time <= 300 &&
+      Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) <= 60) {
+    clearTouchGesture();
+    if (Number.isFinite(video.duration)) {
+      video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + side * 10));
+    }
+    resetIdleTimer();
+    return;
+  }
+  clearTimeout(tapTimer);
+  lastTap = { side, time: event.timeStamp, x: event.clientX, y: event.clientY };
+  tapTimer = setTimeout(() => {
+    lastTap = null;
+    if (holdSource !== null) return;
+    if (overlay.classList.contains('controls-hidden')) showControls();
+    else overlay.classList.add('controls-hidden');
+  }, 300);
+}
+
+overlay.addEventListener('pointermove', event => {
+  if (event.pointerType === 'mouse') showControls();
+});
+overlay.addEventListener('pointerleave', event => {
+  if (event.pointerType === 'mouse') resetIdleTimer();
+});
+function cancelPlayerGesture() {
+  endSpeedHold();
+  clearTouchGesture();
+}
+window.addEventListener('blur', cancelPlayerGesture);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) endSpeedHold();
+  if (document.hidden) cancelPlayerGesture();
 });
 for (const surface of [video, $('player-clicklayer')]) {
   surface.addEventListener('pointerdown', (event) => {
     if (!event.isPrimary || event.button !== 0) return;
+    lastPointerType = event.pointerType;
     suppressHoldClick = false;
-    if (video.paused || holdSource !== null) return;
+    if (event.pointerType === 'touch') {
+      event.preventDefault();
+      clearTimeout(idleTimer);
+      touchStart = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    }
     surface.setPointerCapture(event.pointerId);
-    startSpeedHold(event.pointerId);
+    if (!video.paused) startSpeedHold(event.pointerId);
   });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    surface.addEventListener(type, (event) => {
-      if (holdSource === event.pointerId) endSpeedHold();
+  surface.addEventListener('pointermove', event => {
+    if (touchStart?.id === event.pointerId &&
+        Math.hypot(event.clientX - touchStart.x, event.clientY - touchStart.y) > 20) {
+      cancelPlayerGesture();
+      resetIdleTimer();
+    }
+  });
+  surface.addEventListener('pointerup', event => {
+    const tapped = touchStart?.id === event.pointerId && !suppressHoldClick;
+    if (holdSource === event.pointerId) endSpeedHold();
+    touchStart = null;
+    if (tapped) handleTouchTap(event);
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    surface.addEventListener(type, event => {
+      if (holdSource === event.pointerId || touchStart?.id === event.pointerId) {
+        cancelPlayerGesture();
+        resetIdleTimer();
+      }
     });
   }
   surface.addEventListener('contextmenu', (event) => {
     if (holdSource !== null || suppressHoldClick) event.preventDefault();
   });
   surface.addEventListener('click', (event) => {
+    if (lastPointerType === 'touch' || event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents) return;
     if (suppressHoldClick) {
       suppressHoldClick = false;
       return;
     }
     if (seeking) return;
-    if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents || event.detail === 0) {
+    if (event.detail === 0) {
       togglePlay();
       return;
     }
@@ -726,7 +790,7 @@ for (const surface of [video, $('player-clicklayer')]) {
     if (event.detail === 1) playerClickTimer = setTimeout(togglePlay, 300);
   });
   surface.addEventListener('dblclick', (event) => {
-    if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents) return;
+    if (lastPointerType === 'touch' || event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents) return;
     event.preventDefault();
     clearTimeout(playerClickTimer);
     if (!seeking) $('btn-full').click();
@@ -999,7 +1063,12 @@ video.addEventListener('loadedmetadata', () => {
 });
 video.addEventListener('playing', hideLoading);
 video.addEventListener('canplay', hideLoading);
-video.addEventListener('waiting', showLoading);
+video.addEventListener('waiting', () => {
+  clearTimeout(bufferingTimer);
+  bufferingTimer = setTimeout(() => {
+    if (!video.paused && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) showLoading();
+  }, 400);
+});
 video.addEventListener('seeking', showLoading);
 video.addEventListener('seeked', hideLoading);
 video.addEventListener('play', () => { $('btn-play').classList.add('is-paused'); showControls(); });

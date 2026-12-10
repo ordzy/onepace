@@ -1,4 +1,4 @@
-const CACHE = 'one-pace-v15';
+const CACHE = 'one-pace-v16';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './data.json', './assets/apple-touch-icon.png', './assets/favicon.svg'];
 
 self.addEventListener('install', (e) => {
