@@ -1,5 +1,5 @@
-const CACHE = 'one-pace-v12';
-const SHELL = ['./', './index.html', './styles.css', './app.js', './data.json', './assets/apple-touch-icon.png'];
+const CACHE = 'one-pace-v13';
+const SHELL = ['./', './index.html', './styles.css', './app.js', './data.json', './assets/apple-touch-icon.png', './assets/favicon.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
