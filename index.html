@@ -90,15 +90,16 @@
         <p class="auth-sub" id="auth-sub">Sign in to sync your progress.</p>
         
         <form id="auth-form" class="auth-form">
-          <input type="email" id="auth-email" placeholder="Email address" required class="search-input auth-input" />
-          <input type="password" id="auth-password" placeholder="Password" required class="search-input auth-input" />
-          <div class="auth-error hidden" id="auth-error"></div>
-          <div class="auth-success hidden" id="auth-success"></div>
+          <input type="email" id="auth-email" aria-label="Email address" placeholder="Email address" autocomplete="email" required class="search-input auth-input" />
+          <input type="password" id="auth-password" aria-label="Password" placeholder="Password" autocomplete="current-password" required class="search-input auth-input" />
+          <div class="auth-error hidden" id="auth-error" role="alert"></div>
+          <div class="auth-success hidden" id="auth-success" role="status"></div>
           <button type="submit" class="btn btn-primary auth-submit" id="auth-submit">Sign In</button>
         </form>
 
         <div class="auth-toggle">
           <span id="auth-toggle-text">Don't have an account? <a href="#" id="auth-toggle-btn">Sign Up</a></span>
+          <button type="button" class="auth-reset" id="auth-reset-btn">Reset Password</button>
         </div>
       </div>
     </div>

@@ -533,6 +533,8 @@ select.search-input:disabled { opacity: 0.5; cursor: not-allowed; }
 .auth-toggle { text-align: center; margin-top: 24px; font-size: 13px; color: var(--text-dim); }
 .auth-toggle a { color: var(--red); font-weight: 600; cursor: pointer; transition: color .2s; }
 .auth-toggle a:hover { color: var(--red-hover); text-decoration: underline; }
+.auth-reset { display: block; margin: 12px auto 0; color: var(--red); font-weight: 600; }
+.auth-reset:hover { color: var(--red-hover); text-decoration: underline; }
 
 /* User avatar in nav */
 .nav-auth { display: flex; align-items: center; gap: 12px; }

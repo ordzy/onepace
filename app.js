@@ -1088,7 +1088,7 @@ if ('serviceWorker' in navigator) {
     if (hash.includes('access_token=')) {
       const params = new URLSearchParams(hash.substring(1));
       const token = params.get('access_token');
-      if (token) {
+      if (token && !params.has('type')) {
         try { localStorage.setItem('anilist.token', token); state.anilistToken = token; } catch {}
         location.hash = '#/';
       }
@@ -1134,76 +1134,110 @@ const authTitle = $('auth-title');
 const authSub = $('auth-sub');
 const authSubmit = $('auth-submit');
 const authToggleText = $('auth-toggle-text');
+const authToggle = $('auth-toggle-btn');
+const authReset = $('auth-reset-btn');
+const authEmail = $('auth-email');
+const authPassword = $('auth-password');
+const authModes = {
+  signin: ['Welcome Back', 'Sign in to sync your progress.', 'Sign In', "Don't have an account? ", 'Sign Up'],
+  signup: ['Create Account', 'Sign up to sync your progress across devices.', 'Sign Up', 'Already have an account? ', 'Sign In'],
+  reset: ['Reset Password', 'Enter your email address to receive a password reset link.', 'Send Reset Link', '', 'Back to Sign In'],
+  recovery: ['Set a New Password', 'Choose a new password for your account.', 'Update Password', '', '']
+};
 
-window.openAuthModal = function() {
-  authModal.classList.remove('hidden');
+function setAuthMode(mode) {
+  authMode = mode;
+  const [title, subtitle, submit, togglePrefix, toggleLabel] = authModes[mode];
+  authTitle.textContent = title;
+  authSub.textContent = subtitle;
+  authSubmit.textContent = submit;
+  authToggleText.firstChild.nodeValue = togglePrefix;
+  authToggle.textContent = toggleLabel;
+  authToggleText.classList.toggle('hidden', mode === 'recovery');
+  authReset.classList.toggle('hidden', mode !== 'signin');
+  authEmail.classList.toggle('hidden', mode === 'recovery');
+  authEmail.disabled = mode === 'recovery';
+  authPassword.classList.toggle('hidden', mode === 'reset');
+  authPassword.disabled = mode === 'reset';
+  authPassword.value = '';
+  authPassword.placeholder = mode === 'recovery' ? 'New password' : 'Password';
+  authPassword.setAttribute('aria-label', authPassword.placeholder);
+  authPassword.autocomplete = mode === 'signin' ? 'current-password' : 'new-password';
   authError.classList.add('hidden');
   authSuccess.classList.add('hidden');
+}
+
+window.openAuthModal = function(mode = 'signin') {
+  setAuthMode(mode);
+  authModal.classList.remove('hidden');
+  (mode === 'recovery' ? authPassword : authEmail).focus();
 };
 window.closeAuthModal = function() {
+  authPassword.value = '';
   authModal.classList.add('hidden');
 };
 $('auth-close').addEventListener('click', closeAuthModal);
 $('auth-backdrop').addEventListener('click', closeAuthModal);
 
-$('auth-toggle-btn').addEventListener('click', (e) => {
+authReset.addEventListener('click', () => openAuthModal('reset'));
+authToggle.addEventListener('click', (e) => {
   e.preventDefault();
-  authMode = authMode === 'signin' ? 'signup' : 'signin';
-  authError.classList.add('hidden');
-  authSuccess.classList.add('hidden');
-  
-  const span = authToggleText.childNodes[0]; // the text node before the anchor
-  if (authMode === 'signin') {
-    authTitle.textContent = 'Welcome Back';
-    authSub.textContent = 'Sign in to sync your progress.';
-    authSubmit.textContent = 'Sign In';
-    span.nodeValue = "Don't have an account? ";
-    $('auth-toggle-btn').textContent = 'Sign Up';
-  } else {
-    authTitle.textContent = 'Create Account';
-    authSub.textContent = 'Sign up to sync your progress across devices.';
-    authSubmit.textContent = 'Sign Up';
-    span.nodeValue = "Already have an account? ";
-    $('auth-toggle-btn').textContent = 'Sign In';
-  }
+  openAuthModal(authMode === 'signin' ? 'signup' : 'signin');
 });
 
 authForm.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const email = $('auth-email').value;
-  const password = $('auth-password').value;
+  if (authSubmit.disabled) return;
+  const mode = authMode;
+  const email = authEmail.value.trim();
+  const password = authPassword.value;
   authSubmit.disabled = true;
   authError.classList.add('hidden');
   authSuccess.classList.add('hidden');
   
-  if (!supabaseClient) {
-    authError.textContent = "Database connection error.";
-    authError.classList.remove('hidden');
-    authSubmit.disabled = false;
-    return;
-  }
-  
-  const { data, error } = authMode === 'signin' 
-    ? await supabaseClient.auth.signInWithPassword({ email, password })
-    : await supabaseClient.auth.signUp({ email, password });
-    
-  if (error) {
-    authError.textContent = error.message;
-    authError.classList.remove('hidden');
-  } else {
-    if (authMode === 'signup' && data.user && data.user.identities && data.user.identities.length === 0) {
-      // If identities is empty on signup, it usually means the email is already registered
-      authError.textContent = "This email is already registered. Please sign in.";
-      authError.classList.remove('hidden');
-    } else if (authMode === 'signup' && data.session === null) {
-      // Email confirmation required
-      authSuccess.textContent = "Please check your email for a confirmation link!";
+  try {
+    if (!supabaseClient) throw new Error('Database connection error.');
+    const auth = supabaseClient.auth;
+    if (mode === 'reset') {
+      const { error } = await auth.resetPasswordForEmail(email, {
+        redirectTo: new URL('./', location.href).href
+      });
+      if (error) throw error;
+      if (authMode !== mode) return;
+      authSuccess.textContent = 'If an account exists for that email, you’ll receive a password reset link.';
+      authSuccess.classList.remove('hidden');
+      return;
+    }
+    if (mode === 'recovery') {
+      const { error } = await auth.updateUser({ password });
+      if (error) throw error;
+      closeAuthModal();
+      setAuthMode('signin');
+      showToast('Password updated.');
+      return;
+    }
+    const { data, error } = mode === 'signin'
+      ? await auth.signInWithPassword({ email, password })
+      : await auth.signUp({ email, password });
+    if (error) throw error;
+    if (authMode !== mode) return;
+    if (mode === 'signup' && data.user?.identities?.length === 0) {
+      throw new Error('This email is already registered. Please sign in.');
+    }
+    if (mode === 'signup' && !data.session) {
+      authSuccess.textContent = 'Please check your email for a confirmation link!';
       authSuccess.classList.remove('hidden');
     } else {
       closeAuthModal();
     }
+  } catch (error) {
+    if (authMode === mode) {
+      authError.textContent = error.message || 'Authentication failed. Please try again.';
+      authError.classList.remove('hidden');
+    }
+  } finally {
+    authSubmit.disabled = false;
   }
-  authSubmit.disabled = false;
 });
 
 window.signOut = async function() {
@@ -1260,16 +1294,29 @@ async function syncProgressFromDB() {
 }
 
 if (supabaseClient) {
-  supabaseClient.auth.onAuthStateChange(async (event, session) => {
+  supabaseClient.auth.onAuthStateChange((event, session) => {
     currentUser = session?.user || null;
+    if (event === 'PASSWORD_RECOVERY' && currentUser) openAuthModal('recovery');
+    if (event === 'SIGNED_OUT' && authMode === 'recovery') {
+      openAuthModal('reset');
+      authError.textContent = 'Your recovery session ended. Request a new reset link.';
+      authError.classList.remove('hidden');
+    }
     
     if (currentUser) {
       const localToken = localStorage.getItem('anilist.token');
       const metaToken = currentUser.user_metadata?.anilistToken;
       
       if (localToken && localToken !== metaToken) {
-        await supabaseClient.auth.updateUser({ data: { anilistToken: localToken } });
         state.anilistToken = localToken;
+        const userId = currentUser.id;
+        // Supabase still holds the auth lock while it dispatches this event.
+        setTimeout(() => {
+          if (currentUser?.id === userId && state.anilistToken === localToken &&
+              currentUser.user_metadata?.anilistToken !== localToken) {
+            supabaseClient.auth.updateUser({ data: { anilistToken: localToken } });
+          }
+        }, 0);
       } else if (metaToken) {
         state.anilistToken = metaToken;
         localStorage.setItem('anilist.token', metaToken);
@@ -1283,7 +1330,7 @@ if (supabaseClient) {
     }
     
     renderNav();
-    if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
+    if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'PASSWORD_RECOVERY') {
       if (state.data) {
         syncProgressFromDB();
       }
