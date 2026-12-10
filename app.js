@@ -601,7 +601,10 @@ function renderNav() {
       <div style="position: relative;" id="profile-dropdown-wrap">
         <button class="nav-btn" id="btn-profile">Profile</button>
         <div class="profile-menu hidden" id="profile-menu">
-          <div class="profile-menu-header">${esc(currentUser.email)}</div>
+          <div class="profile-menu-header">
+            <span class="profile-email">${esc(currentUser.email)}</span>
+            <span>${ONE_PACE_VERSION}</span>
+          </div>
           ${state.anilistToken ? 
             `<button class="profile-menu-item" onclick="disconnectAniList()" style="color: var(--text-dim); font-size: 13px;">AniList: ${state.anilistUser ? esc(state.anilistUser) : 'Connected'} (Disconnect)</button>` :
             `<button class="profile-menu-item" onclick="connectAniList()" style="color: var(--blue);">Connect AniList</button>`
