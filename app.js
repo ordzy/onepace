@@ -1337,11 +1337,11 @@ async function findAniListEpisode() {
     return;
   }
   $('sync-input').value = progress;
-  findSyncEpisode();
+  findSyncEpisode(true);
   status.textContent = `AniList has you at One Piece episode ${progress}.`;
 }
 
-function findSyncEpisode() {
+function findSyncEpisode(fromAniList = false) {
   aniListLookup?.abort();
   $('sync-anilist-status').textContent = '';
   const input = document.getElementById('sync-input').value;
@@ -1407,6 +1407,7 @@ function findSyncEpisode() {
   }
 
   if (match) {
+    const highlightNext = fromAniList && nextEp !== null;
     resultDiv.innerHTML = `
       <div class="cw-card" style="flex-direction: row; align-items: stretch; height: auto; cursor: default; background: rgba(255,255,255,0.03);">
         <div class="cw-thumb" style="width: 120px;">
@@ -1416,11 +1417,11 @@ function findSyncEpisode() {
           <div class="cw-arc">${esc(match.arc.name)}</div>
           <div class="cw-title">${esc(match.ep.title)}</div>
           <div style="font-size: 11px; color: var(--text-dim); margin-top: 6px;">Covers anime eps: ${esc(match.ep.anime)}</div>
-          <button class="btn btn-primary" style="margin-top: 16px; align-self: flex-start; padding: 6px 14px; font-size: 13px;" onclick="closeSyncModal(); playEpisode(${match.arc.season}, ${match.ep.ep}, '${match.ep.lang}', true)">
+          <button class="btn ${highlightNext ? 'btn-secondary' : 'btn-primary'}" style="margin-top: 16px; align-self: flex-start; padding: 6px 14px; font-size: 13px;" onclick="closeSyncModal(); playEpisode(${match.arc.season}, ${match.ep.ep}, '${match.ep.lang}', true)">
             ▶ Play Episode ${match.ep.ep}
           </button>
           ${nextEp ? `
-          <button class="btn btn-secondary" style="margin-top: 8px; align-self: flex-start; padding: 6px 14px; font-size: 13px;" onclick="closeSyncModal(); playEpisode(${nextEp.arc.season}, ${nextEp.ep.ep}, '${nextEp.ep.lang}', true)">
+          <button class="btn ${highlightNext ? 'btn-primary' : 'btn-secondary'}" style="margin-top: 8px; align-self: flex-start; padding: 6px 14px; font-size: 13px;" onclick="closeSyncModal(); playEpisode(${nextEp.arc.season}, ${nextEp.ep.ep}, '${nextEp.ep.lang}', true)">
             ▶ Play Next Episode (${nextEp.ep.ep})
           </button>` : ''}
         </div>
