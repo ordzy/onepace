@@ -5,7 +5,7 @@ const modalBody = document.getElementById('modal-body');
 const overlay = document.getElementById('player-overlay');
 const video = document.getElementById('video');
 const CW_KEY = 'onepace.continueWatching';
-const CW_FALLBACK_DURATION = 1000;
+const CW_SYNC_INTERVAL = 1000;
 const VOL_KEY = 'onepace.volume';
 const state = {
   data: null,
@@ -82,31 +82,49 @@ async function loadData() {
 }
 
 /* ============ Continue watching persistence ============ */
+function progressStorageKey() {
+  return currentUser ? CW_KEY + '.' + currentUser.id : CW_KEY + '.guest';
+}
 function getCW() {
-  try { return JSON.parse(localStorage.getItem(CW_KEY) || '{}'); }
-  catch { return {}; }
+  try {
+    const key = progressStorageKey();
+    const saved = localStorage.getItem(key);
+    if (saved) return JSON.parse(saved);
+    // Older clients used one device-wide cache. Keep it local until playback resumes.
+    const legacy = localStorage.getItem(CW_KEY);
+    if (legacy) {
+      const map = JSON.parse(legacy);
+      for (const item of Object.values(map)) {
+        if (item.duration === 1000 && item.pct === 0) item.duration = null;
+        item.legacy = true;
+      }
+      setCW(map);
+      localStorage.removeItem(CW_KEY);
+      return map;
+    }
+  } catch {}
+  return {};
 }
 function setCW(map) {
-  try { localStorage.setItem(CW_KEY, JSON.stringify(map)); } catch {}
+  try { localStorage.setItem(progressStorageKey(), JSON.stringify(map)); } catch {}
 }
 function cwKey(arcSeason, ep, lang) { return `${arcSeason}:${ep}:${lang}`; }
+function isInProgress(item) {
+  return item.time > 5 && (!item.duration || item.time < item.duration - 10);
+}
 function removeCW(arcSeason, ep, lang) {
   const map = getCW();
-  delete map[cwKey(arcSeason, ep, lang)];
-  setCW(map);
-  state.cw = map;
-  renderHome();
-  
-  if (typeof currentUser !== 'undefined' && currentUser && typeof supabaseClient !== 'undefined' && supabaseClient) {
-    supabaseClient.from('user_progress').delete()
-      .eq('user_id', currentUser.id)
-      .eq('season', arcSeason)
-      .eq('ep', ep)
-      .eq('lang', lang)
-      .then(({ error }) => {
-        if (error) console.error('Failed to remove progress from DB:', error);
-      });
+  const key = cwKey(arcSeason, ep, lang);
+  if (!map[key]) return;
+  if (currentUser) {
+    // A zero-position checkpoint also clears the card on other devices.
+    Object.assign(map[key], { time: 0, pct: 0, pending: true, lastWatched: Date.now() });
+  } else {
+    delete map[key];
   }
+  setCW(map);
+  renderHome();
+  flushProgress();
 }
 
 /* ============ Home ============ */
@@ -114,7 +132,7 @@ function renderHome() {
   const arcs = state.data.arcs;
   const cwMap = getCW();
   const cwItems = Object.values(cwMap)
-    .filter(it => it.time > 5 && it.time < it.duration - 10)
+    .filter(isInProgress)
     .sort((a, b) => (b.lastWatched || 0) - (a.lastWatched || 0))
     .filter((it, i, arr) => arr.findIndex(x => x.season === it.season && x.ep === it.ep) === i);
 
@@ -134,7 +152,7 @@ function renderHome() {
             <div class="cw-body">
               <div class="cw-arc">${esc(it.arcName)}</div>
               <div class="cw-title">EP ${String(it.ep).padStart(2, '0')} · ${esc(it.title)}</div>
-              <div class="cw-time">${fmt(it.time)}/${it.duration === CW_FALLBACK_DURATION && it.pct === 0 ? '--:--' : fmt(it.duration)}</div>
+              <div class="cw-time">${fmt(it.time)}/${it.duration ? fmt(it.duration) : '--:--'}</div>
             </div>
           </div>`).join('')}
       </div>`;
@@ -214,7 +232,7 @@ function renderArc(season) {
   // find continue-watching progress for this arc
   const cwMap = getCW();
   const cwInArc = Object.values(cwMap)
-    .filter(it => Number(it.season) === arc.season && it.time > 5 && it.time < it.duration - 10)
+    .filter(it => Number(it.season) === arc.season && isInProgress(it))
     .sort((a, b) => (b.lastWatched || 0) - (a.lastWatched || 0));
   const resume = cwInArc[0];
 
@@ -442,6 +460,8 @@ function updatePlayerUI() {
 }
 
 function closePlayer() {
+  saveProgress();
+  flushProgress();
   clearTimeout(idleTimer);
   clearTimeout(playerClickTimer);
   clearTimeout(spaceHoldTimer);
@@ -462,6 +482,8 @@ function closePlayer() {
 
 function playIndex(i) {
   if (i < 0 || i >= state.playlist.length) return;
+  saveProgress();
+  flushProgress();
   state.index = i;
   video.src = state.playlist[i].url;
   bufferEl.style.width = '0%';
@@ -477,32 +499,79 @@ function playIndex(i) {
 
 function togglePlay() { if (video.paused) video.play(); else video.pause(); }
 
-let dbSyncTimeout = null;
-function saveProgressToDB(arc, ep, time) {
-  if (!currentUser || !supabaseClient) return;
-  if (dbSyncTimeout) clearTimeout(dbSyncTimeout);
-  dbSyncTimeout = setTimeout(() => {
-    supabaseClient.from('user_progress').upsert({
-      user_id: currentUser.id,
-      season: arc.season,
-      ep: ep.ep,
-      lang: ep.lang,
-      time: time
-    }, { onConflict: 'user_id,season,ep,lang' }).then(({ error }) => {
-      if (error) console.error('Failed to sync progress:', error);
-    });
-  }, 1000); // 1 second debounce
+let progressTimer;
+let writingProgress = false;
+let storeDuration = true;
+
+function scheduleProgress() {
+  if (!currentUser || progressTimer) return;
+  progressTimer = setTimeout(flushProgress, CW_SYNC_INTERVAL);
+}
+
+async function writeCheckpoint(userId, item) {
+  const key = { user_id: userId, season: item.season, ep: item.ep, lang: item.lang };
+  const updatedAt = new Date(item.lastWatched).toISOString();
+  const values = { time: Math.floor(item.time), updated_at: updatedAt };
+  if (storeDuration && item.duration) values.duration = item.duration;
+  // The original table has no duration column. Encode completion there as a cleared card.
+  if (!storeDuration && item.duration && item.time >= item.duration - 10) values.time = 0;
+  const table = supabaseClient.from('user_progress');
+  const inserted = await table.upsert({ ...key, ...values }, {
+    onConflict: 'user_id,season,ep,lang', ignoreDuplicates: true
+  }).select('user_id');
+  if (storeDuration && ['PGRST204', '42703'].includes(inserted.error?.code) && inserted.error.message.includes('duration')) {
+    storeDuration = false;
+    return writeCheckpoint(userId, item);
+  }
+  if (inserted.error) throw inserted.error;
+  if (!inserted.data.length && currentUser?.id === userId) {
+    // A delayed write from an offline device must not replace a newer checkpoint.
+    const { error } = await table.update(values).match(key).or('updated_at.is.null,updated_at.lt.' + updatedAt);
+    if (error) throw error;
+  }
+}
+
+async function flushProgress() {
+  clearTimeout(progressTimer);
+  progressTimer = null;
+  const userId = currentUser?.id;
+  if (writingProgress || !userId || !supabaseClient) return;
+  writingProgress = true;
+  try {
+    for (const [key, item] of Object.entries(getCW())) {
+      if (currentUser?.id !== userId) break;
+      if (!item.pending) continue;
+      await writeCheckpoint(userId, item);
+      if (currentUser?.id !== userId) break;
+      const map = getCW();
+      if (map[key]?.lastWatched === item.lastWatched) {
+        map[key].pending = false;
+        map[key].synced = true;
+        setCW(map);
+      }
+    }
+  } catch (error) {
+    console.error('Failed to sync progress:', error);
+  } finally {
+    writingProgress = false;
+    if (currentUser && navigator.onLine && Object.values(getCW()).some(it => it.pending)) scheduleProgress();
+  }
 }
 
 /* ============ Save progress ============ */
+let lastSample;
 function saveProgress() {
   const arc = state.currentArc;
   if (!arc) return;
   const ep = state.playlist[state.index];
-  if (!ep || !video.duration) return;
+  if (!ep || video.currentSrc !== new URL(ep.url, document.baseURI).href || !Number.isFinite(video.duration) || video.currentTime <= 0) return;
   const key = cwKey(arc.season, ep.ep, ep.lang);
+  if (lastSample?.key === key && lastSample.time === video.currentTime &&
+      lastSample.duration === video.duration) return;
+  lastSample = { key, time: video.currentTime, duration: video.duration };
   const map = getCW();
   map[key] = {
+    pending: Boolean(currentUser),
     season: arc.season, ep: ep.ep, lang: ep.lang,
     title: ep.title, arcName: arc.name, poster: arc.poster,
     time: video.currentTime, duration: video.duration,
@@ -511,7 +580,7 @@ function saveProgress() {
   };
   setCW(map);
   
-  saveProgressToDB(arc, ep, video.currentTime);
+  scheduleProgress();
 }
 
 /* ============ Nav ============ */
@@ -702,7 +771,7 @@ window.piPlay = function (ep, lang) {
   hidePlayerInfo();
   const epObj = state.playlist.find(p => p.ep === ep && p.lang === lang);
   const idx = epObj ? state.playlist.indexOf(epObj) : state.index;
-  if (idx >= 0) { state.index = idx; video.src = state.playlist[idx].url; video.load(); video.play(); updatePlayerUI(); }
+  if (idx >= 0) playIndex(idx);
 };
 $('pi-close').addEventListener('click', hidePlayerInfo);
 playerInfo.addEventListener('click', (e) => { if (e.target === playerInfo) hidePlayerInfo(); });
@@ -891,7 +960,7 @@ video.addEventListener('waiting', showLoading);
 video.addEventListener('seeking', showLoading);
 video.addEventListener('seeked', hideLoading);
 video.addEventListener('play', () => { $('btn-play').classList.add('is-paused'); showControls(); });
-video.addEventListener('pause', () => { $('btn-play').classList.remove('is-paused'); overlay.classList.remove('controls-hidden'); });
+video.addEventListener('pause', () => { saveProgress(); flushProgress(); $('btn-play').classList.remove('is-paused'); overlay.classList.remove('controls-hidden'); });
 video.addEventListener('ended', () => { $('btn-play').classList.remove('is-paused'); if (state.index + 1 < state.playlist.length) playIndex(state.index + 1); });
 document.addEventListener('fullscreenchange', () => {
   resetIdleTimer();
@@ -1247,55 +1316,91 @@ window.signOut = async function() {
   if (supabaseClient) await supabaseClient.auth.signOut();
 };
 
+let progressRead = 0;
 async function syncProgressFromDB() {
-  if (!currentUser || !supabaseClient) return;
-  const { data, error } = await supabaseClient.from('user_progress').select('*');
+  const userId = currentUser?.id;
+  if (!userId || !supabaseClient || !state.data) return;
+  const read = ++progressRead;
+  const beforeRead = getCW();
+  const { data, error } = await supabaseClient.from('user_progress').select('*').eq('user_id', userId);
+  if (userId !== currentUser?.id || read !== progressRead) return;
   if (error) {
     console.error('Failed to fetch progress:', error);
     return;
   }
-  
-  if (data && data.length > 0) {
-    const localMap = getCW();
-    let updated = false;
-    data.forEach(row => {
-      const key = cwKey(row.season, row.ep, row.lang);
-      if (!localMap[key] || localMap[key].time < row.time) {
-        // We only sync essential info, the rest (title, arcName) is missing from DB.
-        // If we really need it, we'd have to look it up from state.data.
-        // For now, we trust the local storage if it has richer data, but update the time.
-        // We should look up the arc & ep to populate correctly.
-        if (state.data && state.data.arcs) {
-          const arc = state.data.arcs.find(a => a.season === row.season);
-          if (arc) {
-            const epData = arc.episodes.find(e => String(e.ep) === String(row.ep) && e.lang === row.lang);
-            if (epData) {
-              localMap[key] = {
-                season: arc.season, ep: epData.ep, lang: epData.lang,
-                title: epData.title, arcName: arc.name, poster: arc.poster,
-                time: row.time, duration: localMap[key]?.duration ?? CW_FALLBACK_DURATION,
-                pct: localMap[key] ? Math.round(row.time / localMap[key].duration * 100) : 0,
-                lastWatched: new Date(row.updated_at).getTime()
-              };
-              updated = true;
-            }
-          }
-        }
+
+  const map = getCW();
+  let changed = false;
+  const remoteKeys = new Set();
+  for (const row of data) {
+    const key = cwKey(row.season, row.ep, row.lang);
+    remoteKeys.add(key);
+    const local = map[key];
+    const lastWatched = Date.parse(row.updated_at) || 0;
+    if (local && local.lastWatched > lastWatched) {
+      if (local.legacy) {
+        delete local.legacy;
+        local.pending = true;
+        changed = true;
       }
-    });
-    if (updated) {
-      setCW(localMap);
-      state.cw = localMap;
-      if (!location.hash || location.hash === '#/' || location.hash === '') {
-        renderHome();
-      }
+      continue;
+    }
+    if (local?.synced && local.lastWatched === lastWatched &&
+        (!row.duration || local.duration === row.duration)) continue;
+    const arc = state.data.arcs.find(a => a.season === Number(row.season));
+    const ep = arc?.episodes.find(e => e.ep === Number(row.ep) && e.lang === row.lang);
+    if (!ep) continue;
+    const duration = row.duration || local?.duration || null;
+    changed = true;
+    map[key] = {
+      synced: true, season: arc.season, ep: ep.ep, lang: ep.lang,
+      title: ep.title, arcName: arc.name, poster: arc.poster,
+      time: Number(row.time), duration, lastWatched,
+      pct: duration ? Math.round(row.time / duration * 100) : 0
+    };
+  }
+  for (const [key, previous] of Object.entries(beforeRead)) {
+    if (previous.synced && !previous.pending && !remoteKeys.has(key) &&
+        !map[key]?.pending && map[key]?.lastWatched === previous.lastWatched) {
+      delete map[key];
+      changed = true;
     }
   }
+  if (changed) {
+    setCW(map);
+    refreshContinueWatching();
+  }
+  await flushProgress();
 }
+
+function refreshContinueWatching() {
+  if (!state.data) return;
+  if (!location.hash || location.hash === '#/') renderHome();
+  else if (location.hash.startsWith('#/arc/')) renderArc(location.hash.split('/')[2]);
+}
+
+setInterval(() => {
+  if (!document.hidden && !location.hash.startsWith('#/watch')) syncProgressFromDB();
+}, 30000);
+window.addEventListener('online', syncProgressFromDB);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    saveProgress();
+    flushProgress();
+  } else {
+    syncProgressFromDB();
+  }
+});
+window.addEventListener('pagehide', () => {
+  saveProgress();
+  flushProgress();
+});
 
 if (supabaseClient) {
   supabaseClient.auth.onAuthStateChange((event, session) => {
+    const previousUserId = currentUser?.id;
     currentUser = session?.user || null;
+    if (previousUserId !== currentUser?.id) refreshContinueWatching();
     if (event === 'PASSWORD_RECOVERY' && currentUser) openAuthModal('recovery');
     if (event === 'SIGNED_OUT' && authMode === 'recovery') {
       openAuthModal('reset');
