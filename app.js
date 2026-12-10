@@ -501,8 +501,8 @@ function saveProgress() {
 function renderNav() {
   const links = document.getElementById('nav-links');
   links.innerHTML = (location.hash === '#/' || location.hash === '') 
-    ? `<button class="nav-btn" onclick="openSyncModal()">Sync with One Piece</button>` 
-    : `<a class="nav-btn" href="#/">Home</a><button class="nav-btn" onclick="openSyncModal()">Sync with One Piece</button>`;
+    ? `<button class="nav-btn" onclick="openSyncModal()">Sync with One Piece/AniList</button>`
+    : `<a class="nav-btn" href="#/">Home</a><button class="nav-btn" onclick="openSyncModal()">Sync with One Piece/AniList</button>`;
   
   const authDiv = document.getElementById('nav-auth');
   if (currentUser) {
@@ -924,18 +924,25 @@ document.addEventListener('keyup', (e) => {
 });
 
 /* ============ AniList Sync ============ */
+const ONE_PIECE_ANILIST_ID = 21;
+
+function requestAniList(token, query, variables, signal) {
+  return fetch('https://graphql.anilist.co', {
+    method: 'POST',
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+    },
+    body: JSON.stringify({ query, variables }),
+    signal
+  });
+}
+
 async function fetchAniListUser() {
   if (!state.anilistToken) return;
   try {
-    const res = await fetch('https://graphql.anilist.co', {
-      method: 'POST',
-      headers: {
-        'Authorization': 'Bearer ' + state.anilistToken,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
-      body: JSON.stringify({ query: '{ Viewer { name } }' })
-    });
+    const res = await requestAniList(state.anilistToken, '{ Viewer { name } }');
     const json = await res.json();
     if (json.data && json.data.Viewer) {
       state.anilistUser = json.data.Viewer.name;
@@ -971,23 +978,12 @@ async function disconnectAniList() {
 async function syncAniListProgress(maxNum) {
   if (!state.anilistToken) return;
   try {
-    const res = await fetch('https://graphql.anilist.co', {
-      method: 'POST',
-      headers: {
-        'Authorization': 'Bearer ' + state.anilistToken,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
-      body: JSON.stringify({
-        query: `mutation ($mediaId: Int, $progress: Int) {
-          SaveMediaListEntry (mediaId: $mediaId, progress: $progress) {
-            id
-            progress
-          }
-        }`,
-        variables: { mediaId: 21, progress: maxNum }
-      })
-    });
+    const res = await requestAniList(state.anilistToken, `mutation ($mediaId: Int, $progress: Int) {
+      SaveMediaListEntry (mediaId: $mediaId, progress: $progress) {
+        id
+        progress
+      }
+    }`, { mediaId: ONE_PIECE_ANILIST_ID, progress: maxNum });
     const json = await res.json();
     if (json.data && json.data.SaveMediaListEntry) {
       showToast(`Synced episode ${maxNum} to AniList!`);
@@ -1256,14 +1252,69 @@ function hideSplash() {
 }
 
 /* ============ Sync Feature ============ */
+let aniListLookup;
+
 function openSyncModal() {
+  $('sync-anilist').classList.toggle('hidden', !state.anilistToken);
   document.getElementById('sync-modal').classList.remove('hidden');
   setTimeout(() => document.getElementById('sync-input').focus(), 50);
 }
 function closeSyncModal() {
+  aniListLookup?.abort();
+  $('sync-anilist-status').textContent = '';
   document.getElementById('sync-modal').classList.add('hidden');
 }
+
+async function findAniListEpisode() {
+  const token = state.anilistToken;
+  if (!token || aniListLookup) return;
+
+  const lookup = new AbortController();
+  aniListLookup = lookup;
+  const button = $('sync-anilist-button');
+  const status = $('sync-anilist-status');
+  button.disabled = true;
+  status.textContent = 'Checking AniList…';
+  $('sync-result').textContent = '';
+
+  let progress;
+  try {
+    const res = await requestAniList(token, `query ($mediaId: Int!) {
+      Media(id: $mediaId, type: ANIME) {
+        mediaListEntry { progress }
+      }
+    }`, { mediaId: ONE_PIECE_ANILIST_ID }, lookup.signal);
+    const json = await res.json();
+    if (lookup.signal.aborted || token !== state.anilistToken) return;
+    if (!res.ok || json.errors?.length || !json.data?.Media) {
+      status.textContent = res.status === 401 || res.status === 403
+        ? 'Reconnect AniList from your profile menu and try again.'
+        : 'Could not load AniList progress. Try again or enter an episode number.';
+      return;
+    }
+    progress = json.data.Media.mediaListEntry?.progress;
+  } catch {
+    if (!lookup.signal.aborted) {
+      status.textContent = 'Could not load AniList progress. Try again or enter an episode number.';
+    }
+    return;
+  } finally {
+    aniListLookup = null;
+    button.disabled = false;
+  }
+
+  if (!Number.isInteger(progress) || progress <= 0) {
+    status.textContent = 'You have no One Piece episodes logged on AniList.';
+    return;
+  }
+  $('sync-input').value = progress;
+  findSyncEpisode();
+  status.textContent = `AniList has you at One Piece episode ${progress}.`;
+}
+
 function findSyncEpisode() {
+  aniListLookup?.abort();
+  $('sync-anilist-status').textContent = '';
   const input = document.getElementById('sync-input').value;
   const num = parseInt(input, 10);
   const resultDiv = document.getElementById('sync-result');
