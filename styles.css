@@ -39,39 +39,6 @@ body {
     var(--bg);
 }
 
-body.mesh-test {
-  isolation: isolate;
-  background: #050304;
-}
-
-.mesh-test::before {
-  content: '';
-  position: fixed;
-  inset: -15%;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse at 18% 30%, #a00d24 0%, transparent 44%),
-    radial-gradient(ellipse at 84% 20%, #660619 0%, transparent 40%),
-    radial-gradient(ellipse at 72% 86%, #8e0c21 0%, transparent 48%),
-    radial-gradient(ellipse at 18% 93%, #3d050f 0%, transparent 36%);
-  animation: mesh-drift 18s ease-in-out infinite alternate;
-}
-
-.mesh-test:has(.player-overlay:not(.hidden))::before {
-  animation-play-state: paused;
-}
-
-@keyframes mesh-drift {
-  0% { transform: translate3d(-5%, 2%, 0) scale(1); opacity: .70; }
-  45% { transform: translate3d(3%, -5%, 0) scale(1.08) rotate(5deg); opacity: .95; }
-  100% { transform: translate3d(6%, 4%, 0) scale(1.12) rotate(-5deg); opacity: .78; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .mesh-test::before { animation: none; }
-}
-
 a { color: inherit; text-decoration: none; }
 button { font-family: inherit; cursor: pointer; border: none; background: none; }
 
