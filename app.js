@@ -483,6 +483,7 @@ function updatePlayerUI() {
   $('btn-next-arc').classList.add('hidden');
   const arc = state.currentArc;
   const ep = state.playlist[state.index];
+  state.aniListEpisodeProgress = getAniListEpisodeProgress(arc, ep);
   $('player-title').textContent = `${arc.name} — EP ${String(ep.ep).padStart(2, '0')}${ep.alt ? ' (Alt)' : ''}${ep.filler ? ' (Filler)' : ''} · ${ep.title}`;
   const sibling = state.currentArc.episodes.find(e => e.url && e.ep === ep.ep && e.lang !== ep.lang);
   if (sibling) { $('player-subs').classList.remove('hidden'); $('player-subs').textContent = 'Switch: ' + sibling.lang; }
@@ -1302,6 +1303,29 @@ let syncedAniListToken;
 let syncedAniListProgress = 0;
 const ANILIST_SYNC_THRESHOLD = 0.975;
 
+function getAniListEpisodeProgress(arc, episode) {
+  const ranges = value => Array.from((value || '').matchAll(/(\d+)(?:\s*-\s*(\d+))?/g),
+    ([, start, end]) => [Number(start), Number(end ?? start)]);
+  const episodeRanges = ranges(episode.anime);
+  if (!episodeRanges.length) return 0;
+
+  // Credit a shared anime episode when its last One Pace cut is watched.
+  const laterRanges = state.data.arcs.slice(state.data.arcs.indexOf(arc)).flatMap(laterArc =>
+    laterArc.episodes.filter(later => laterArc !== arc || later.ep > episode.ep)
+      .flatMap(later => ranges(later.anime)));
+  episodeRanges.sort((a, b) => b[1] - a[1]);
+  let progress = 0;
+  for (const [start, end] of episodeRanges) {
+    for (let number = end; number >= start && number > progress; number--) {
+      if (!laterRanges.some(([first, last]) => number >= first && number <= last)) {
+        progress = number;
+        break;
+      }
+    }
+  }
+  return progress;
+}
+
 function queueAniListProgress() {
   if (!savedPlaybackStart || !Number.isFinite(video.duration) || video.duration <= 0 ||
       video.currentTime < video.duration * ANILIST_SYNC_THRESHOLD) return;
@@ -1309,7 +1333,7 @@ function queueAniListProgress() {
   const ep = state.playlist[state.index];
   if (!token || !ep?.anime || overlay.classList.contains('hidden') ||
       video.currentSrc !== new URL(ep.url, document.baseURI).href) return;
-  const progress = Math.max(0, ...(ep.anime.match(/\d+/g) || []));
+  const progress = state.aniListEpisodeProgress;
   if (!progress || (token === syncedAniListToken && progress <= syncedAniListProgress)) return;
   if (aniListQueue?.token === token) {
     aniListQueue.progress = Math.max(aniListQueue.progress, progress);
