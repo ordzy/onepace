@@ -1551,13 +1551,12 @@ async function syncProgressFromDB() {
   let changed = false;
   const remoteKeys = new Set();
   for (const row of data) {
-    if (Number(row.time) === 0) continue;
     const key = cwKey(row.season, row.ep, row.lang);
     remoteKeys.add(key);
     const local = map[key];
     const lastWatched = Date.parse(row.updated_at) || 0;
     if (local && local.lastWatched > lastWatched) {
-      if (local.legacy) {
+      if (local.legacy && local.time > 0) {
         delete local.legacy;
         local.pending = true;
         changed = true;
@@ -1588,11 +1587,6 @@ async function syncProgressFromDB() {
   if (changed) {
     setCW(map);
     refreshContinueWatching();
-  }
-  if (data.some(row => Number(row.time) === 0)) {
-    const { error: cleanupError } = await supabaseClient.from('user_progress')
-      .delete().eq('user_id', userId).eq('time', 0);
-    if (cleanupError) console.error('Failed to clear old progress rows:', cleanupError);
   }
   await flushProgress();
 }
