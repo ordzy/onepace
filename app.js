@@ -109,7 +109,7 @@ function setCW(map) {
 }
 function cwKey(arcSeason, ep, lang) { return `${arcSeason}:${ep}:${lang}`; }
 function isInProgress(item) {
-  return item.time > 5 && (!item.duration || item.time < item.duration - 10) &&
+  return item.time > 0 && (!item.duration || item.time < item.duration - 10) &&
     state.data.arcs.find(arc => arc.season === Number(item.season))
       ?.episodes.some(ep => ep.ep === Number(item.ep) && ep.lang === item.lang && ep.url);
 }
@@ -465,6 +465,8 @@ function hideLoading() {
 }
 
 function updatePlayerUI() {
+  savedPlaybackStart = false;
+  lastSample = null;
   endSpeedHold();
   clearTouchGesture();
   clearTimeout(playerClickTimer);
@@ -589,22 +591,26 @@ async function flushProgress() {
 
 /* ============ Save progress ============ */
 let lastSample;
-function saveProgress() {
+let savedPlaybackStart = false;
+function saveProgress({ starting = false } = {}) {
   const arc = state.currentArc;
   if (!arc) return;
   const ep = state.playlist[state.index];
-  if (!ep || video.currentSrc !== new URL(ep.url, document.baseURI).href || !Number.isFinite(video.duration) || video.currentTime <= 0) return;
+  if (!ep || video.currentSrc !== new URL(ep.url, document.baseURI).href ||
+      !Number.isFinite(video.duration) || (!starting && video.currentTime <= 0)) return;
+  // Zero clears Continue Watching, so a newly started episode saves at one second.
+  const time = Math.max(1, video.currentTime);
   const key = cwKey(arc.season, ep.ep, ep.lang);
-  if (lastSample?.key === key && lastSample.time === video.currentTime &&
+  if (lastSample?.key === key && lastSample.time === time &&
       lastSample.duration === video.duration) return;
-  lastSample = { key, time: video.currentTime, duration: video.duration };
+  lastSample = { key, time, duration: video.duration };
   const map = getCW();
   map[key] = {
     pending: Boolean(currentUser),
     season: arc.season, ep: ep.ep, lang: ep.lang,
     title: ep.title, arcName: arc.name, poster: arc.poster,
-    time: video.currentTime, duration: video.duration,
-    pct: Math.round(video.currentTime / video.duration * 100),
+    time, duration: video.duration,
+    pct: Math.round(time / video.duration * 100),
     lastWatched: Date.now()
   };
   setCW(map);
@@ -1082,6 +1088,7 @@ video.addEventListener('timeupdate', () => {
     lastPlaybackSave = now;
     saveProgress();
   }
+  queueAniListProgress();
 });
 video.addEventListener('progress', () => {
   const dur = video.duration || 0;
@@ -1097,7 +1104,11 @@ video.addEventListener('loadedmetadata', () => {
 video.addEventListener('playing', () => {
   hideLoading();
   $('btn-next-arc').classList.add('hidden');
-  queueAniListProgress();
+  if (!savedPlaybackStart) {
+    savedPlaybackStart = true;
+    saveProgress({ starting: true });
+    flushProgress();
+  }
 });
 video.addEventListener('canplay', hideLoading);
 video.addEventListener('waiting', () => {
@@ -1110,6 +1121,7 @@ video.addEventListener('seeking', showLoading);
 video.addEventListener('seeked', () => {
   hideLoading();
   saveProgress();
+  queueAniListProgress();
 });
 video.addEventListener('play', () => { $('btn-play').classList.add('is-paused'); showControls(); });
 video.addEventListener('pause', () => {
@@ -1134,6 +1146,7 @@ $('btn-next-arc').addEventListener('click', () => {
   }
 });
 video.addEventListener('ended', () => {
+  queueAniListProgress();
   $('btn-play').classList.remove('is-paused');
   if (state.index + 1 < state.playlist.length) {
     playIndex(state.index + 1);
@@ -1265,8 +1278,11 @@ async function disconnectAniList() {
 let aniListQueue;
 let syncedAniListToken;
 let syncedAniListProgress = 0;
+const ANILIST_SYNC_THRESHOLD = 0.975;
 
 function queueAniListProgress() {
+  if (!savedPlaybackStart || !Number.isFinite(video.duration) || video.duration <= 0 ||
+      video.currentTime < video.duration * ANILIST_SYNC_THRESHOLD) return;
   const token = state.anilistToken;
   const ep = state.playlist[state.index];
   if (!token || !ep?.anime || overlay.classList.contains('hidden') ||
