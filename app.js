@@ -108,8 +108,11 @@ function setCW(map) {
   try { localStorage.setItem(progressStorageKey(), JSON.stringify(map)); } catch {}
 }
 function cwKey(arcSeason, ep, lang) { return `${arcSeason}:${ep}:${lang}`; }
+function isClearedProgress(item) {
+  return item.time === 0 || (item.duration > 0 && item.time >= item.duration - 10);
+}
 function isInProgress(item) {
-  return item.time > 0 && (!item.duration || item.time < item.duration - 10) &&
+  return item.time > 0 && !isClearedProgress(item) &&
     state.data.arcs.find(arc => arc.season === Number(item.season))
       ?.episodes.some(ep => ep.ep === Number(item.ep) && ep.lang === item.lang && ep.url);
 }
@@ -118,7 +121,7 @@ function removeCW(arcSeason, ep, lang) {
   const key = cwKey(arcSeason, ep, lang);
   if (!map[key]) return;
   if (currentUser) {
-    // A zero-position checkpoint also clears the card on other devices.
+    // Keep a local deletion request until Supabase confirms it.
     Object.assign(map[key], { time: 0, pct: 0, pending: true, lastWatched: Date.now() });
   } else {
     delete map[key];
@@ -542,11 +545,14 @@ function scheduleProgress() {
 async function writeCheckpoint(userId, item) {
   const key = { user_id: userId, season: item.season, ep: item.ep, lang: item.lang };
   const updatedAt = new Date(item.lastWatched).toISOString();
+  const table = supabaseClient.from('user_progress');
+  if (isClearedProgress(item)) {
+    const { error } = await table.delete().match(key).or('updated_at.is.null,updated_at.lte.' + updatedAt);
+    if (error) throw error;
+    return;
+  }
   const values = { time: Math.floor(item.time), updated_at: updatedAt };
   if (storeDuration && item.duration) values.duration = item.duration;
-  // The original table has no duration column. Encode completion there as a cleared card.
-  if (!storeDuration && item.duration && item.time >= item.duration - 10) values.time = 0;
-  const table = supabaseClient.from('user_progress');
   const inserted = await table.upsert({ ...key, ...values }, {
     onConflict: 'user_id,season,ep,lang', ignoreDuplicates: true
   }).select('user_id');
@@ -575,9 +581,13 @@ async function flushProgress() {
       await writeCheckpoint(userId, item);
       if (currentUser?.id !== userId) break;
       const map = getCW();
-      if (map[key]?.lastWatched === item.lastWatched) {
-        map[key].pending = false;
-        map[key].synced = true;
+      if (map[key]?.lastWatched === item.lastWatched && map[key].time === item.time) {
+        if (isClearedProgress(item)) {
+          delete map[key];
+        } else {
+          map[key].pending = false;
+          map[key].synced = true;
+        }
         setCW(map);
       }
     }
@@ -1146,6 +1156,8 @@ $('btn-next-arc').addEventListener('click', () => {
   }
 });
 video.addEventListener('ended', () => {
+  saveProgress();
+  flushProgress();
   queueAniListProgress();
   $('btn-play').classList.remove('is-paused');
   if (state.index + 1 < state.playlist.length) {
@@ -1539,6 +1551,7 @@ async function syncProgressFromDB() {
   let changed = false;
   const remoteKeys = new Set();
   for (const row of data) {
+    if (Number(row.time) === 0) continue;
     const key = cwKey(row.season, row.ep, row.lang);
     remoteKeys.add(key);
     const local = map[key];
@@ -1575,6 +1588,11 @@ async function syncProgressFromDB() {
   if (changed) {
     setCW(map);
     refreshContinueWatching();
+  }
+  if (data.some(row => Number(row.time) === 0)) {
+    const { error: cleanupError } = await supabaseClient.from('user_progress')
+      .delete().eq('user_id', userId).eq('time', 0);
+    if (cleanupError) console.error('Failed to clear old progress rows:', cleanupError);
   }
   await flushProgress();
 }
