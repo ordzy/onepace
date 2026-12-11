@@ -16,8 +16,7 @@ const state = {
   viewMode: localStorage.getItem('viewMode') || 'grid',
   gridCols: localStorage.getItem('gridCols') || 'auto',
   anilistToken: localStorage.getItem('anilist.token') || null,
-  anilistUser: null,
-  anilistSyncedForThisEp: false
+  anilistUser: null
 };
 try {
   state.viewMode = localStorage.getItem('viewMode') || 'grid';
@@ -110,7 +109,9 @@ function setCW(map) {
 }
 function cwKey(arcSeason, ep, lang) { return `${arcSeason}:${ep}:${lang}`; }
 function isInProgress(item) {
-  return item.time > 5 && (!item.duration || item.time < item.duration - 10);
+  return item.time > 5 && (!item.duration || item.time < item.duration - 10) &&
+    state.data.arcs.find(arc => arc.season === Number(item.season))
+      ?.episodes.some(ep => ep.ep === Number(item.ep) && ep.lang === item.lang && ep.url);
 }
 function removeCW(arcSeason, ep, lang) {
   const map = getCW();
@@ -324,9 +325,10 @@ function episodesHTML(list, arc) {
           <span class="tag tag-${langClass}">${langLabel}</span>
           ${e.filler ? '<span class="tag tag-filler">Filler</span>' : ''}
           ${e.alt ? '<span class="tag tag-alt">Alt</span>' : ''}
+          ${e.url ? '' : '<span class="tag">Video unavailable</span>'}
         </div>
       </div>
-      <div class="ep-play">▶</div>
+      ${e.url ? '<div class="ep-play">▶</div>' : ''}
     </div>`;
   }).join('');
 }
@@ -367,7 +369,7 @@ function openEpisode(ep, lang) {
         ${e.manga ? `<div class="adapt-row"><span class="adapt-icon">📖</span> Manga Chapters: <b>${esc(e.manga)}</b></div>` : ''}
       </div>` : ''}
     <div class="ep-modal-actions">
-      <button class="btn btn-primary" onclick="playFromModal(${ep},'${lang}')">▶ &nbsp;Play</button>
+      <button class="btn btn-primary" onclick="playFromModal(${ep},'${lang}')" ${e.url ? "" : "disabled"}>${e.url ? "▶ Play" : "Video unavailable"}</button>
       ${langBtns}
     </div>
   `;
@@ -398,11 +400,23 @@ function updateSkipIntro() {
 function playEpisode(season, ep, lang, resume) {
   const arc = state.data.arcs.find(a => a.season === Number(season));
   if (!arc) return;
+  const playable = { episodes: arc.episodes.filter(episode => episode.url) };
+  const target = playable.episodes.find(e => e.ep === Number(ep) && e.lang === lang);
+  if (!target) {
+    showToast('This episode is unavailable.');
+    if (overlay.classList.contains('hidden') && location.hash.startsWith('#/watch/')) {
+      location.hash = `#/arc/${arc.season}`;
+    }
+    return;
+  }
+  if (!overlay.classList.contains('hidden')) {
+    saveProgress();
+    flushProgress();
+  }
   state.currentArc = arc;
-  state.playlist = sortedEps(arc, 'all');
-  const target = state.playlist.find(e => e.ep === Number(ep) && e.lang === lang);
-  if (!target) return;
-  state.index = state.playlist.indexOf(target);
+  state.playlist = sortedEps(playable, 'all');
+  state.index = state.playlist.findIndex(episode => episode.ep === target.ep);
+  state.playlist[state.index] = target;
   state.resumeFrom = resume ? getCW()[cwKey(arc.season, target.ep, target.lang)] : null;
   openPlayer();
 }
@@ -424,16 +438,16 @@ function openPlayer() {
       updateSkipIntro();
     }
     video.play();
-    video.removeEventListener('canplay', onReady);
+    video.oncanplay = null;
   };
-  video.addEventListener('canplay', onReady);
+  video.oncanplay = onReady;
   video.load();
   document.body.style.overflow = 'hidden';
   resetIdleTimer();
   // reflect /watch in the url
   const want = `#/watch/${state.currentArc.season}/${ep.ep}/${ep.lang}`;
   if (location.hash !== want) {
-    state.prevHash = location.hash || '#/';
+    if (!location.hash.startsWith('#/watch/')) state.prevHash = location.hash || '#/';
     location.hash = want;
   }
 }
@@ -455,12 +469,20 @@ function updatePlayerUI() {
   clearTouchGesture();
   clearTimeout(playerClickTimer);
   $('btn-skip-intro').classList.add('hidden');
+  $('btn-next-arc').classList.add('hidden');
   const arc = state.currentArc;
   const ep = state.playlist[state.index];
   $('player-title').textContent = `${arc.name} — EP ${String(ep.ep).padStart(2, '0')}${ep.alt ? ' (Alt)' : ''}${ep.filler ? ' (Filler)' : ''} · ${ep.title}`;
-  const sibling = state.playlist.find(e => e.ep === ep.ep && e.lang !== ep.lang);
+  const sibling = state.currentArc.episodes.find(e => e.url && e.ep === ep.ep && e.lang !== ep.lang);
   if (sibling) { $('player-subs').classList.remove('hidden'); $('player-subs').textContent = 'Switch: ' + sibling.lang; }
   else { $('player-subs').classList.add('hidden'); }
+  if (navigator.mediaSession && typeof MediaMetadata === 'function') {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: `${arc.name} · Episode ${ep.ep}`,
+      artist: ep.title,
+      artwork: [{ src: new URL(arc.poster, document.baseURI).href }]
+    });
+  }
   $('btn-prev').disabled = state.index === 0;
   $('btn-next').disabled = state.index >= state.playlist.length - 1;
 }
@@ -476,6 +498,8 @@ function closePlayer() {
   overlay.classList.add('hidden');
   overlay.classList.remove('controls-hidden');
   video.pause();
+  if (navigator.mediaSession) navigator.mediaSession.metadata = null;
+  video.oncanplay = null;
   video.removeAttribute('src');
   video.load();
   document.body.style.overflow = '';
@@ -489,6 +513,7 @@ function playIndex(i) {
   saveProgress();
   flushProgress();
   state.index = i;
+  video.oncanplay = null;
   video.src = state.playlist[i].url;
   bufferEl.style.width = '0%';
   setProgressUI(0);
@@ -634,7 +659,7 @@ document.addEventListener('click', (e) => {
 function router() {
   const h = location.hash;
   if (h.startsWith('#/watch')) {
-    if (state.playlist.length === 0) {
+    if (overlay.classList.contains('hidden')) {
       const parts = h.split('/');
       if (parts.length >= 5) {
         playEpisode(parts[2], parts[3], parts[4]);
@@ -831,8 +856,8 @@ $('volume').addEventListener('input', () => {
 });
 $('player-subs').addEventListener('click', () => {
   const ep = state.playlist[state.index];
-  const sibling = state.playlist.find(e => e.ep === ep.ep && e.lang !== ep.lang);
-  if (sibling) playIndex(state.playlist.indexOf(sibling));
+  const sibling = state.currentArc.episodes.find(e => e.url && e.ep === ep.ep && e.lang !== ep.lang);
+  if (sibling) playEpisode(state.currentArc.season, sibling.ep, sibling.lang);
 });
 
 /* Episode overview in player */
@@ -1057,7 +1082,6 @@ video.addEventListener('timeupdate', () => {
     lastPlaybackSave = now;
     saveProgress();
   }
-  checkAniListSync(); 
 });
 video.addEventListener('progress', () => {
   const dur = video.duration || 0;
@@ -1070,7 +1094,11 @@ video.addEventListener('loadedmetadata', () => {
   updateSkipIntro();
   resetIdleTimer();
 });
-video.addEventListener('playing', hideLoading);
+video.addEventListener('playing', () => {
+  hideLoading();
+  $('btn-next-arc').classList.add('hidden');
+  queueAniListProgress();
+});
 video.addEventListener('canplay', hideLoading);
 video.addEventListener('waiting', () => {
   clearTimeout(bufferingTimer);
@@ -1091,8 +1119,37 @@ video.addEventListener('pause', () => {
   flushProgress();
   $('btn-play').classList.remove('is-paused');
 });
-video.addEventListener('ended', () => { $('btn-play').classList.remove('is-paused'); if (state.index + 1 < state.playlist.length) playIndex(state.index + 1); });
+function upcomingArc() {
+  return state.data.arcs[state.data.arcs.indexOf(state.currentArc) + 1];
+}
+$('btn-next-arc').addEventListener('click', () => {
+  const arc = upcomingArc();
+  if (!arc) return;
+  const first = sortedEps({ episodes: arc.episodes.filter(ep => ep.url) }, 'all')[0];
+  if (first) {
+    playEpisode(arc.season, first.ep, first.lang, true);
+  } else {
+    closePlayer();
+    location.hash = `#/arc/${arc.season}`;
+  }
+});
+video.addEventListener('ended', () => {
+  $('btn-play').classList.remove('is-paused');
+  if (state.index + 1 < state.playlist.length) {
+    playIndex(state.index + 1);
+  } else {
+    showControls();
+    $('btn-next-arc').classList.toggle('hidden', !upcomingArc());
+  }
+});
+function moveToastContainer() {
+  const container = $('toast-container');
+  const parent = document.fullscreenElement || document.webkitFullscreenElement || document.body;
+  if (container.parentNode !== parent) parent.appendChild(container);
+}
+document.addEventListener('webkitfullscreenchange', moveToastContainer);
 document.addEventListener('fullscreenchange', () => {
+  moveToastContainer();
   resetIdleTimer();
   const isFS = !!document.fullscreenElement;
   const expandIcon = document.querySelector('#btn-full .ico:not(.ico-fullscreen-exit)');
@@ -1123,7 +1180,7 @@ document.addEventListener('keydown', (e) => {
   if (overlay.classList.contains('hidden')) return;
   // space: tap toggles pause, hold = 2x speed (after a short delay)
   if (e.key === ' ') {
-    if (e.target === $('btn-skip-intro')) return;
+    if (e.target === $('btn-skip-intro') || e.target === $('btn-next-arc')) return;
     e.preventDefault();
     if (!e.repeat) startSpeedHold('space');
     return;
@@ -1169,13 +1226,15 @@ function requestAniList(token, query, variables, signal) {
 
 async function fetchAniListUser() {
   if (!state.anilistToken) return;
+  const token = state.anilistToken;
   try {
-    const res = await requestAniList(state.anilistToken, '{ Viewer { name } }');
+    const res = await requestAniList(token, '{ Viewer { name } }');
     const json = await res.json();
-    if (json.data && json.data.Viewer) {
+    if (token !== state.anilistToken) return;
+    if (json.data?.Viewer) {
       state.anilistUser = json.data.Viewer.name;
       renderNav();
-    } else {
+    } else if (res.status === 401) {
       localStorage.removeItem('anilist.token');
       state.anilistToken = null;
     }
@@ -1203,60 +1262,79 @@ async function disconnectAniList() {
   }
 }
 
-async function syncAniListProgress(maxNum) {
-  if (!state.anilistToken) return;
+let aniListQueue;
+let syncedAniListToken;
+let syncedAniListProgress = 0;
+
+function queueAniListProgress() {
+  const token = state.anilistToken;
+  const ep = state.playlist[state.index];
+  if (!token || !ep?.anime || overlay.classList.contains('hidden') ||
+      video.currentSrc !== new URL(ep.url, document.baseURI).href) return;
+  const progress = Math.max(0, ...(ep.anime.match(/\d+/g) || []));
+  if (!progress || (token === syncedAniListToken && progress <= syncedAniListProgress)) return;
+  if (aniListQueue?.token === token) {
+    aniListQueue.progress = Math.max(aniListQueue.progress, progress);
+    return;
+  }
+  aniListQueue = { token, progress };
+  drainAniListQueue(aniListQueue);
+}
+
+async function drainAniListQueue(queue) {
+  const { token } = queue;
+  let failures = 0;
   try {
-    const res = await requestAniList(state.anilistToken, `mutation ($mediaId: Int, $progress: Int) {
-      SaveMediaListEntry (mediaId: $mediaId, progress: $progress) {
-        id
-        progress
+    while (queue === aniListQueue && token === state.anilistToken) {
+      try {
+        const result = await requestAniList(token, `query ($mediaId: Int!) {
+          Media(id: $mediaId, type: ANIME) { mediaListEntry { progress } }
+        }`, { mediaId: ONE_PIECE_ANILIST_ID });
+        const list = await result.json();
+        if (!result.ok || list.errors?.length || !list.data?.Media) throw new Error('AniList progress lookup failed.');
+        if (queue !== aniListQueue || token !== state.anilistToken) return;
+        const current = list.data.Media.mediaListEntry?.progress ?? 0;
+        const progress = queue.progress;
+        if (progress > current) {
+          const res = await requestAniList(token, `mutation ($mediaId: Int!, $progress: Int!) {
+            SaveMediaListEntry(mediaId: $mediaId, progress: $progress) { progress }
+          }`, { mediaId: ONE_PIECE_ANILIST_ID, progress });
+          const json = await res.json();
+          if (!res.ok || json.errors?.length || json.data?.SaveMediaListEntry?.progress !== progress) {
+            throw new Error('AniList progress update failed.');
+          }
+          if (queue !== aniListQueue || token !== state.anilistToken) return;
+          showToast(`Synced episode ${progress} to AniList!`);
+        }
+        syncedAniListToken = token;
+        syncedAniListProgress = Math.max(current, progress);
+        if (queue.progress <= syncedAniListProgress) return;
+        failures = 0;
+      } catch (error) {
+        if (failures++ > 0) throw error;
+        await new Promise(resolve => setTimeout(resolve, 3000));
       }
-    }`, { mediaId: ONE_PIECE_ANILIST_ID, progress: maxNum });
-    const json = await res.json();
-    if (json.data && json.data.SaveMediaListEntry) {
-      showToast(`Synced episode ${maxNum} to AniList!`);
     }
-  } catch (e) {
-    console.error('AniList sync error:', e);
+  } catch (error) {
+    if (token === state.anilistToken) showToast('Could not sync progress to AniList.');
+    console.error('AniList sync error:', error);
+  } finally {
+    if (aniListQueue === queue) aniListQueue = null;
   }
 }
 
 function showToast(msg) {
   const container = document.getElementById('toast-container');
   if (!container) return;
+  moveToastContainer();
   const t = document.createElement('div');
-  t.style.cssText = 'background: rgba(229,19,26,0.9); color: white; padding: 12px 20px; border-radius: 8px; font-weight: 600; font-size: 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.5); backdrop-filter: blur(8px); animation: fadeUp 0.3s ease forwards; transition: opacity 0.3s ease;';
+  t.style.cssText = 'background: rgba(229,19,26,0.9); color: white; padding: 12px 20px; border-radius: 8px; font-weight: 600; font-size: 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.5); backdrop-filter: blur(8px); transition: opacity 0.3s ease;';
   t.innerText = msg;
   container.appendChild(t);
   setTimeout(() => {
     t.style.opacity = '0';
     setTimeout(() => t.remove(), 300);
   }, 4000);
-}
-
-function checkAniListSync() {
-  if (!state.anilistToken || state.anilistSyncedForThisEp) return;
-  if (!video.duration || (video.currentTime / video.duration) < 0.9) return;
-  
-  const ep = state.playlist[state.index];
-  if (!ep || !ep.anime) return;
-  
-  let maxNum = 0;
-  const parts = ep.anime.split(',').map(s => s.trim());
-  for (const part of parts) {
-    if (part.includes('-')) {
-      const end = parseInt(part.split('-')[1], 10);
-      if (end > maxNum) maxNum = end;
-    } else {
-      const single = parseInt(part, 10);
-      if (single > maxNum) maxNum = single;
-    }
-  }
-  
-  if (maxNum > 0) {
-    state.anilistSyncedForThisEp = true;
-    syncAniListProgress(maxNum);
-  }
 }
 
 /* ============ Boot ============ */
@@ -1540,7 +1618,8 @@ if (supabaseClient) {
       }
       
       if (state.anilistToken && !state.anilistUser) fetchAniListUser();
-    } else {
+      if (!video.paused && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) queueAniListProgress();
+    } else if (event === 'SIGNED_OUT') {
       state.anilistToken = null;
       state.anilistUser = null;
       localStorage.removeItem('anilist.token');
@@ -1685,7 +1764,7 @@ function findSyncEpisode(fromAniList = false) {
       nextArc = state.data.arcs[arcIdx + 1];
       next = nextArc.episodes.find(e => e.ep === 1 && e.lang === match.ep.lang) || nextArc.episodes.find(e => e.ep === 1);
     }
-    if (next) nextEp = { arc: nextArc, ep: next };
+    if (next?.url) nextEp = { arc: nextArc, ep: next };
   }
 
   if (match) {
@@ -1699,8 +1778,8 @@ function findSyncEpisode(fromAniList = false) {
           <div class="cw-arc">${esc(match.arc.name)}</div>
           <div class="cw-title">${esc(match.ep.title)}</div>
           <div style="font-size: 11px; color: var(--text-dim); margin-top: 6px;">Covers anime eps: ${esc(match.ep.anime)}</div>
-          <button class="btn ${highlightNext ? 'btn-secondary' : 'btn-primary'}" style="margin-top: 16px; align-self: flex-start; padding: 6px 14px; font-size: 13px;" onclick="closeSyncModal(); playEpisode(${match.arc.season}, ${match.ep.ep}, '${match.ep.lang}', true)">
-            ▶ Play Episode ${match.ep.ep}
+          <button class="btn ${highlightNext ? 'btn-secondary' : 'btn-primary'}" style="margin-top: 16px; align-self: flex-start; padding: 6px 14px; font-size: 13px;" onclick="closeSyncModal(); playEpisode(${match.arc.season}, ${match.ep.ep}, '${match.ep.lang}', true)" ${match.ep.url ? '' : 'disabled'}>
+            ${match.ep.url ? `▶ Play Episode ${match.ep.ep}` : "Video unavailable"}
           </button>
           ${nextEp ? `
           <button class="btn ${highlightNext ? 'btn-primary' : 'btn-secondary'}" style="margin-top: 8px; align-self: flex-start; padding: 6px 14px; font-size: 13px;" onclick="closeSyncModal(); playEpisode(${nextEp.arc.season}, ${nextEp.ep.ep}, '${nextEp.ep.lang}', true)">
