@@ -391,10 +391,16 @@ const INTRO_END_BY_SEASON = new Map([
   [21, 150], // Thriller Bark
   [22, 150], // Sabaody Archipelago
   [23, 150], // Amazon Lily
+  [24, 150], // Impel Down
+]);
+const INTRO_END_BY_EPISODE = new Map([
+  ['24:1', 212], // Impel Down, episode 1
 ]);
 
 function updateSkipIntro() {
-  const introEnd = INTRO_END_BY_SEASON.get(state.currentArc?.season);
+  const season = state.currentArc?.season;
+  const episode = state.playlist[state.index]?.ep;
+  const introEnd = INTRO_END_BY_EPISODE.get(`${season}:${episode}`) ?? INTRO_END_BY_SEASON.get(season);
   const available = video.currentTime < introEnd && introEnd < video.duration;
   $('btn-skip-intro').classList.toggle('hidden', !available);
   return available ? introEnd : null;
