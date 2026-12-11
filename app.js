@@ -1221,8 +1221,12 @@ document.addEventListener('keydown', (e) => {
     $('player-overview').click();
     return;
   }
-  if (e.key === 'ArrowLeft') video.currentTime = Math.max(0, video.currentTime - 10);
-  else if (e.key === 'ArrowRight') video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    const direction = e.key === 'ArrowLeft' ? -1 : 1;
+    const target = video.currentTime + direction * 5 * video.playbackRate;
+    video.currentTime = Math.max(0, Math.min(video.duration || 0, target));
+  }
   else if (e.key === 'ArrowUp') { video.volume = Math.min(1, video.volume + 0.1); syncVolumeUI(); }
   else if (e.key === 'ArrowDown') { video.volume = Math.max(0, video.volume - 0.1); syncVolumeUI(); }
 });
