@@ -385,6 +385,7 @@ function closeModal() { modal.classList.add('hidden'); }
 const INTRO_END_BY_SEASON = new Map([
   [21, 150], // Thriller Bark
   [22, 150], // Sabaody Archipelago
+  [23, 150], // Amazon Lily
 ]);
 
 function updateSkipIntro() {
