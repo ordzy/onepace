@@ -755,7 +755,7 @@ for (const surface of [video, $('player-clicklayer')]) {
     if (!video.paused) startSpeedHold(event.pointerId);
   });
   surface.addEventListener('pointermove', event => {
-    if (touchStart?.id === event.pointerId &&
+    if (!boosting && touchStart?.id === event.pointerId &&
         Math.hypot(event.clientX - touchStart.x, event.clientY - touchStart.y) > 20) {
       cancelPlayerGesture();
       resetIdleTimer();
@@ -1047,10 +1047,15 @@ progress.addEventListener('pointercancel', () => {
   progress.classList.remove('dragging');
 });
 
+let lastPlaybackSave = -Infinity;
 video.addEventListener('timeupdate', () => { 
   updateProgressUI(); 
   updateSkipIntro();
-  saveProgress(); 
+  const now = performance.now();
+  if (now - lastPlaybackSave >= CW_SYNC_INTERVAL) {
+    lastPlaybackSave = now;
+    saveProgress();
+  }
   checkAniListSync(); 
 });
 video.addEventListener('progress', () => {
@@ -1073,7 +1078,10 @@ video.addEventListener('waiting', () => {
   }, 400);
 });
 video.addEventListener('seeking', showLoading);
-video.addEventListener('seeked', hideLoading);
+video.addEventListener('seeked', () => {
+  hideLoading();
+  saveProgress();
+});
 video.addEventListener('play', () => { $('btn-play').classList.add('is-paused'); showControls(); });
 video.addEventListener('pause', () => {
   endSpeedHold();
