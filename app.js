@@ -1,3 +1,7 @@
+if (new URLSearchParams(location.search).get('test') === 'mesh') {
+  document.body.classList.add('mesh-test');
+}
+
 const app = document.getElementById('app');
 const navLinks = document.getElementById('nav-links');
 const modal = document.getElementById('ep-modal');
