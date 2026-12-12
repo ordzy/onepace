@@ -474,6 +474,7 @@ function hideLoading() {
 }
 
 function updatePlayerUI() {
+  closeEpisodePicker();
   savedPlaybackStart = false;
   lastSample = null;
   endSpeedHold();
@@ -500,6 +501,7 @@ function updatePlayerUI() {
 }
 
 function closePlayer() {
+  closeEpisodePicker();
   saveProgress();
   flushProgress();
   clearTimeout(idleTimer);
@@ -740,7 +742,7 @@ function showControls() {
 }
 function resetIdleTimer() {
   clearTimeout(idleTimer);
-  if (video.paused || video.ended) return;
+  if (video.paused || video.ended || !episodeMenu.classList.contains('hidden')) return;
   idleTimer = setTimeout(() => {
     if (!video.paused && !video.ended) overlay.classList.add('controls-hidden');
   }, CONTROLS_IDLE_MS);
@@ -883,10 +885,93 @@ $('player-subs').addEventListener('click', () => {
   if (sibling) playEpisode(state.currentArc.season, sibling.ep, sibling.lang);
 });
 
+/* Episode picker */
+const episodePicker = $('episode-picker');
+const episodeToggle = $('player-episodes');
+const episodeMenu = $('episode-menu');
+const episodeList = $('episode-list');
+const episodePreview = $('episode-preview');
+
+function hideEpisodePreview() {
+  episodeList.querySelector('[aria-expanded="true"]')?.setAttribute('aria-expanded', 'false');
+  episodePreview.classList.add('hidden');
+}
+
+function showEpisodePreview(button, ep, scrollToRow) {
+  hideEpisodePreview();
+  button.setAttribute('aria-expanded', 'true');
+  episodePreview.innerHTML = `
+    <strong>${String(ep.ep).padStart(2, '0')} · ${esc(ep.title)}</strong>
+    <small>${esc(ep.lang)} audio${ep.filler ? ' · Filler' : ''}${ep.alt ? ' · Alt' : ''}</small>
+    <p>${esc(ep.description) || 'No synopsis available for this episode.'}</p>
+    ${ep.anime ? `<small>Anime episodes: ${esc(ep.anime)}</small>` : ''}
+    ${ep.manga ? `<small>Manga chapters: ${esc(ep.manga)}</small>` : ''}`;
+  episodePreview.classList.remove('hidden');
+  episodePreview.scrollTop = 0;
+  if (scrollToRow) button.scrollIntoView({ block: 'nearest' });
+}
+
+function leaveEpisodePreview(event) {
+  if (event.pointerType === 'mouse' && !episodePreview.contains(event.relatedTarget)) hideEpisodePreview();
+}
+episodePreview.addEventListener('pointerleave', leaveEpisodePreview);
+
+function closeEpisodePicker() {
+  if (episodeMenu.classList.contains('hidden')) return;
+  hideEpisodePreview();
+  episodeMenu.classList.add('hidden');
+  episodeToggle.setAttribute('aria-expanded', 'false');
+  resetIdleTimer();
+}
+
+episodeToggle.addEventListener('click', event => {
+  if (!episodeMenu.classList.contains('hidden')) return closeEpisodePicker();
+  clearTouchGesture();
+  clearTimeout(playerClickTimer);
+  $('episode-arc').textContent = state.currentArc.name;
+  const infoIcon = $('player-overview').querySelector('svg').outerHTML;
+  episodeList.innerHTML = state.playlist.map((ep, index) => `
+    <li>
+      <button type="button" class="episode-play" ${index === state.index ? 'aria-current="true"' : ''}>
+        <span>${String(ep.ep).padStart(2, '0')}</span>${esc(ep.title)}
+      </button>
+      <button type="button" class="episode-details" aria-label="Episode ${ep.ep} details"
+              aria-controls="episode-preview" aria-expanded="false">${infoIcon}</button>
+    </li>`).join('');
+  episodeList.querySelectorAll('li').forEach((row, index) => {
+    const info = row.querySelector('.episode-details');
+    const preview = (scrollToRow = true) => showEpisodePreview(info, state.playlist[index], scrollToRow);
+    info.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') preview(false); });
+    info.addEventListener('pointerleave', leaveEpisodePreview);
+    info.addEventListener('focus', () => { if (info.matches(':focus-visible')) preview(); });
+    info.addEventListener('blur', hideEpisodePreview);
+    info.addEventListener('click', e => {
+      if (e.pointerType !== 'mouse' && info.getAttribute('aria-expanded') === 'true') hideEpisodePreview();
+      else preview();
+    });
+    row.querySelector('.episode-play').addEventListener('click', () => {
+      closeEpisodePicker();
+      if (index !== state.index || video.ended) playIndex(index);
+    });
+  });
+  episodeMenu.classList.remove('hidden');
+  episodeToggle.setAttribute('aria-expanded', 'true');
+  showControls();
+  const current = episodeList.querySelector('[aria-current]');
+  current.scrollIntoView({ block: 'center' });
+  if (event.detail === 0) current.focus({ preventScroll: true });
+});
+for (const type of ['click', 'focusin']) {
+  document.addEventListener(type, event => {
+    if (!episodePicker.contains(event.target)) closeEpisodePicker();
+  });
+}
+
 /* Episode overview in player */
 const playerInfo = $('player-info');
 let piWasPlaying = false;
 function showPlayerInfo(ep, lang) {
+  closeEpisodePicker();
   const arc = state.currentArc;
   const e = arc.episodes.find(x => x.ep === Number(ep) && x.lang === lang);
   if (!e) return;
@@ -1196,6 +1281,19 @@ document.addEventListener('fullscreenchange', () => {
 $('modal-close').addEventListener('click', closeModal);
 $('modal-backdrop').addEventListener('click', closeModal);
 document.addEventListener('keydown', (e) => {
+  if (!episodeMenu.classList.contains('hidden')) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeEpisodePicker();
+      episodeToggle.focus();
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const row = episodeList.querySelector('li:focus-within');
+      const next = e.key === 'ArrowUp' ? row?.previousElementSibling : row?.nextElementSibling;
+      (next || row || episodeList.children[state.index]).querySelector('.episode-play').focus();
+    }
+    return;
+  }
   if (e.key === 'Escape') {
     if (!overlay.classList.contains('hidden')) {
       if (playerInfo.classList.contains('showing')) {
@@ -1212,7 +1310,7 @@ document.addEventListener('keydown', (e) => {
   if (overlay.classList.contains('hidden')) return;
   // space: tap toggles pause, hold = 2x speed (after a short delay)
   if (e.key === ' ') {
-    if (e.target === $('btn-skip-intro') || e.target === $('btn-next-arc')) return;
+    if (e.target === $('btn-skip-intro') || e.target === $('btn-next-arc') || e.target === episodeToggle) return;
     e.preventDefault();
     if (!e.repeat) startSpeedHold('space');
     return;
