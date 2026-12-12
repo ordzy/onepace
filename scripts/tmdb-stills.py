@@ -25,15 +25,26 @@ for season in tmdb()['seasons']:
 
 raw = catalog.read_bytes().decode('utf-8-sig')
 data = json.loads(raw)
-episodes = [ep for arc in data['arcs'] for ep in arc['episodes']]
-for ep in episodes:
-    ep.pop('still', None)
-    # Ignore annotated flashbacks and specials. Never substitute a later episode.
-    first = re.search(r'(?:^|,)\s*(\d+)(?:\s*[-–]\s*\d+)?\s*(?=,|$)', ep['anime'] or '')
-    if first and int(first[1]) in stills:
-        ep['still'] = stills[int(first[1])]
-    elif ep['url']:
-        raise ValueError(f"No still for playable episode {ep['title']}")
+episodes = []
+# Romance Dawn 1 adapts a special, while cut 2 covers the barrel scene.
+# Pin two distinct stills from anime episode 1 across catalog refreshes.
+romance_dawn = {
+    1: '/jQFsHzYKQDxvIpX42PqszYUmpn5.jpg',
+    2: '/5Fckt5k6Nmfgi9DL6kCd4mGRSie.jpg',
+}
+for arc in data['arcs']:
+    for ep in arc['episodes']:
+        episodes.append(ep)
+        if arc['season'] == 1 and ep['ep'] in romance_dawn:
+            ep['still'] = romance_dawn[ep['ep']]
+            continue
+        ep.pop('still', None)
+        # Ignore annotated flashbacks and specials. Never substitute a later episode.
+        first = re.search(r'(?:^|,)\s*(\d+)(?:\s*[-–]\s*\d+)?\s*(?=,|$)', ep['anime'] or '')
+        if first and int(first[1]) in stills:
+            ep['still'] = stills[int(first[1])]
+        elif ep['url']:
+            raise ValueError(f"No still for playable episode {ep['title']}")
 
 # Preserve the catalog's existing formatting and line endings.
 rows = iter(episodes)

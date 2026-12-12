@@ -96,6 +96,7 @@ button { cursor: pointer; border: none; background: none; }
   padding: 7px 16px; border-radius: 8px;
   transition: color .2s, background .2s;
 }
+.nav .nav-btn, .nav .nav-btn:hover { color: #fff; }
 .nav-btn:hover { color: var(--text); background: rgba(255,255,255,.05); }
 
 .profile-menu {

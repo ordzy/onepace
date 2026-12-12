@@ -1476,3 +1476,44 @@ test('Continue Watching shows the first episode still, title and elapsed / remai
   assert.ok(doc.querySelector('.arc-backdrop').style.backgroundImage.includes(arc.poster));
   assert.ok(doc.querySelector('.ep-thumb').src.endsWith(ep.still));
 });
+
+test('Romance Dawn opens with two different stills from anime episode 1', () => {
+  const episodes = catalog.arcs.find(a => a.season === 1).episodes;
+  assert.equal(episodes[0].still, '/jQFsHzYKQDxvIpX42PqszYUmpn5.jpg');
+  assert.equal(episodes[1].still, '/5Fckt5k6Nmfgi9DL6kCd4mGRSie.jpg');
+});
+
+test('launch refreshes the core files together and retains the previous release offline', async () => {
+  let handler, offline = false, version = 'old';
+  const batches = [];
+  const cache = {
+    match: async () => version,
+    addAll: async requests => {
+      batches.push(requests);
+      if (offline) throw new Error('offline');
+      version = 'fresh';
+    }
+  };
+  const self = {
+    location: new URL('https://test.invalid/site/sw.js'),
+    addEventListener(name, fn) { if (name === 'fetch') handler = fn; }
+  };
+  require('node:vm').runInNewContext(read('version.js') + '\n' + read('sw.js'), {
+    importScripts() {}, self, caches:{open:async () => cache}, URL, Request, AbortController, setTimeout, clearTimeout
+  });
+  function load(file, mode) {
+    let response;
+    handler({request:{url:new URL(file,self.location).href,method:'GET',headers:new Headers(),mode},
+      respondWith(task) { response = task; }});
+    return response;
+  }
+  assert.equal(await load('./','navigate'),'fresh');
+  assert.deepEqual(Array.from(batches[0], r => new URL(r.url).pathname),
+    ['/site/','/site/styles.css','/site/version.js','/site/app.js','/site/data.json']);
+  assert.ok(batches[0].every(r => r.cache === 'reload'));
+  assert.equal(await load('app.js','no-cors'),'fresh');
+  assert.equal(batches.length,1);
+  offline = true;
+  assert.equal(await load('index.html','navigate'),'fresh');
+  assert.equal(batches.length,2);
+});

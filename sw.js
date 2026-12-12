@@ -1,7 +1,9 @@
 importScripts('./version.js');
 const PREFIX = 'one-pace-';
 const CACHE = PREFIX + ONE_PACE_VERSION;
-const SHELL = ['./', './index.html', './styles.css', './version.js', './app.js', './data.json', './assets/caption-preview.jpg', './assets/apple-touch-icon.png', './assets/favicon.svg', './assets/fonts/geist-latin.woff2'];
+const DOCUMENTS = ['./', './index.html'].map(path => new URL(path, self.location.href).href);
+const CORE = ['./styles.css', './version.js', './app.js', './data.json'].map(path => new URL(path, self.location.href).href);
+const SHELL = [...DOCUMENTS, ...CORE, './assets/caption-preview.jpg', './assets/apple-touch-icon.png', './assets/favicon.svg', './assets/fonts/geist-latin.woff2'];
 const shellUrls = new Set(SHELL.map(path => new URL(path, self.location.href).href));
 
 self.addEventListener('install', event => {
@@ -31,6 +33,20 @@ self.addEventListener('fetch', event => {
   if (!shellUrls.has(url.href) && !url.href.startsWith(posters.href)) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE).catch(() => null);
+    if (cache && request.mode === 'navigate' && DOCUMENTS.includes(url.href)) {
+      // A cold launch is a navigation. Refresh the document, JS, CSS and
+      // catalog atomically, without reloading when playback resumes.
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 6000);
+      try {
+        await cache.addAll([url.href, ...CORE].map(path =>
+          new Request(path, { cache: 'reload', signal: controller.signal })));
+      } catch {
+        // Offline or incomplete release: keep the last working set.
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
     const cached = await cache?.match(request);
     if (cached) return cached;
     const response = await fetch(request);
