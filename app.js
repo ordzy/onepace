@@ -3106,13 +3106,15 @@ async function syncProgressFromDB() {
     if (!local && beforeRead[key] && beforeRead[key].lastWatched >= lastWatched) continue;
     if (local && (local.lastWatched > lastWatched ||
         (local.pending && local.lastWatched === lastWatched))) continue;
-    if (local?.synced && local.lastWatched === lastWatched &&
-        (!row.duration || local.duration === row.duration)) continue;
     const arc = state.data.arcs.find(a => a.season === Number(row.season));
     const ep = arc?.episodes.find(e => e.ep === Number(row.ep) && e.lang === row.lang);
     if (!ep || row.time == null || !Number.isFinite(Number(row.time)) || row.time < 0) continue;
     const duration = Number(row.duration) || local?.duration ||
       (Number(row.time) > 1 ? ep.duration : null) || null;
+    // An older app may already have this timestamp but no episode length.
+    // Leave one-second "Up next" placeholders durationless.
+    if (local?.synced && local.lastWatched === lastWatched &&
+        local.duration === duration && Math.floor(local.time) === Number(row.time)) continue;
     changed = true;
     map[key] = {
       synced: true, season: arc.season, ep: ep.ep, lang: ep.lang,

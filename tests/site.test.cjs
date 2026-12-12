@@ -1210,10 +1210,13 @@ test('manual completion skips watched cuts, crosses arcs and stops at unavailabl
   doc.querySelector('[data-ep="4"] .ep-watch').click();
   w.renderHome();
   assert.match(doc.querySelector('.cw-card').getAttribute('onclick'), /playEpisode\(24, 1,/);
-  w.renderArc(24);
-  doc.querySelector('[data-ep="10"] .ep-watch').click();
-  w.renderHome();
-  assert.equal(doc.querySelectorAll('.cw-card').length, 0);
+  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,null]]) {
+    w.renderArc(season);
+    doc.querySelector('[data-ep="' + number + '"] .ep-watch').click();
+    w.renderHome();
+    if (next) assert.ok(doc.querySelector('.cw-card').getAttribute('onclick').includes('playEpisode(' + next + ', 1,'));
+    else assert.equal(doc.querySelectorAll('.cw-card').length, 0);
+  }
 });
 
 test('AniList receives shared upper bounds in full while deferring isolated excerpts', async t => {
@@ -1530,7 +1533,10 @@ function syncBackend() {
     return {
       select: () => ({
         eq: async (k,v) => ({data:matching({[k]:v})}),
-        match: async filter => ({data:matching(filter)})
+        match: filter => ({
+          data:matching(filter),
+          maybeSingle:async () => ({data:matching(filter)[0] ?? null})
+        })
       }),
       upsert: (values, options) => ({select:async () => {
         assert.ok(options.ignoreDuplicates);
@@ -1649,4 +1655,81 @@ test('legacy watched flags migrate once and stale offline marks lose to later un
   assert.ok(b.w.watchedEpisodes().has('1:1'));
   assert.ok(b.w.watchedEpisodes().has('23:5'));
   assert.ok(!b.w.watchedEpisodes().has('24:4'));
+});
+
+test('an offline AniList completion retries after closing playback and reconnecting', async t => {
+  const db = syncBackend();
+  const {w,emit,video} = await site(t,'#/',db.connect);
+  const writes = [];
+  w.fetch = async (url, options) => {
+    const {query, variables} = JSON.parse(options.body);
+    if (query.includes('mutation')) writes.push(variables.progress);
+    return {ok:true,json:async () => ({data:{Viewer:{name:'tester'},
+      Media:{mediaListEntry:{progress:422}},SaveMediaListEntry:{progress:variables?.progress}}})};
+  };
+  w.setAniListToken('test');
+  Object.defineProperty(w.navigator,'onLine',{value:false, configurable:true});
+  w.playEpisode(24,1,'Dub');
+  emit('playing');
+  video.currentTime = 1463;
+  emit('timeupdate');
+  w.closePlayer(false);
+  await tick();
+  assert.deepEqual(writes,[]);
+  const pendingKey = 'onepace.continueWatching.shared.anilistPending';
+  assert.equal(w.localStorage.getItem(pendingKey),'423');
+  Object.defineProperty(w.navigator,'onLine',{value:true});
+  w.dispatchEvent(new w.Event('online'));
+  await tick();
+  assert.deepEqual(writes,[423]);
+  assert.equal(w.localStorage.getItem(pendingKey),null);
+  assert.equal(w.hasPending(),false);
+  w.dispatchEvent(new w.Event('online'));
+  await tick();
+  assert.deepEqual(writes,[423]);
+});
+
+test('a failed watch upload survives reload and retries without changing another account', async t => {
+  const db = syncBackend();
+  const a = await site(t,'#/',w => {
+    db.connect(w);
+    const client = w.supabase.createClient();
+    w.supabase.createClient = () => ({...client,from() {
+      return {...client.from(),upsert: () => ({select:async () => ({error:new Error('offline')})})};
+    }});
+  });
+  a.w.setWatched(24,1,true);
+  await tick();
+  assert.ok(a.w.hasPending());
+  assert.match(a.$('profile-sync').textContent,/Upload failed/);
+  const b = await site(t,'#/',w => {
+    for (const key of Object.keys(a.w.localStorage)) w.localStorage.setItem(key,a.w.localStorage.getItem(key));
+    db.connect(w);
+  });
+  assert.equal(b.w.hasPending(),false);
+  assert.ok(b.w.watchedEpisodes().has('24:1'));
+  b.w.changeUser('different');
+  await tick();
+  assert.equal(b.w.watchedEpisodes().size,0);
+  assert.equal(db.rows.size,1);
+  assert.equal([...db.rows.values()][0].user_id,'shared');
+});
+
+test('existing synced checkpoints regain missing durations without moving the playhead or changing Up next', async t => {
+  const db = syncBackend();
+  const {w,doc} = await site(t,'#/',w => {
+    const saved = {};
+    for (const [ep,time] of [[1,300],[2,1]]) {
+      const key = '24:' + ep + ':Dub';
+      const item = {season:24,ep,lang:'Dub',time};
+      saved[key] = {...item,synced:true,lastWatched:5000};
+      db.rows.set(key,{...item,user_id:'shared',updated_at:new Date(5000).toISOString()});
+    }
+    w.localStorage.setItem('onepace.continueWatching.shared',JSON.stringify(saved));
+    db.connect(w);
+  });
+  assert.equal(w.getCW()['24:1:Dub'].duration,catalog.arcs.find(a=>a.season===24).episodes[0].duration);
+  assert.equal(w.getCW()['24:1:Dub'].time,300);
+  assert.equal(w.getCW()['24:2:Dub'].duration,null);
+  assert.match(doc.querySelector('.cw-time').textContent,/5:00 \/ 22:55/);
 });
