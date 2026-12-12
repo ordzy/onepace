@@ -93,7 +93,10 @@ function takeAniListCallback() {
   try {
     const intent = JSON.parse(sessionStorage.getItem(linkKey));
     sessionStorage.removeItem(linkKey);
-    if (intent?.expires > Date.now()) return { userId: intent.userId, token: params.get('access_token') };
+    if (intent?.expires > Date.now()) {
+      if (intent.fromSettings) history.replaceState(null, '', '#/settings');
+      return { userId: intent.userId, token: params.get('access_token') };
+    }
   } catch {}
   return null;
 }
@@ -415,8 +418,7 @@ function renderHome() {
   app.innerHTML = html;
   updateViewControls('arc');
   $('separate-watched').addEventListener('change', event => {
-    state.separateWatched = event.target.checked;
-    writeSetting('onepace.separateWatched', state.separateWatched ? 'on' : 'off');
+    setSeparateWatched(event.target.checked);
     renderHome();
     $('separate-watched').focus({ preventScroll: true });
   });
@@ -1141,6 +1143,120 @@ function saveProgress({ starting = false } = {}) {
   scheduleProgress();
 }
 
+/* ============ Settings ============ */
+const accentColors = {
+  White: '#ffffff', Red: '#ef4444', Orange: '#f97316', Yellow: '#eab308',
+  Green: '#22c55e', Blue: '#38bdf8', Purple: '#a855f7', Pink: '#ec4899'
+};
+const captionColors = { White: '#ffffff', Yellow: '#ffff00', Cyan: '#00ffff', Green: '#00ff00' };
+
+function applyAccent(color) {
+  if (!Object.values(accentColors).includes(color)) color = accentColors.Blue;
+  const rgb = color.slice(1).match(/../g).map(pair => parseInt(pair, 16));
+  document.documentElement.style.setProperty('--accent-rgb', rgb.join(','));
+  $('accent-colors')?.querySelectorAll('button').forEach(button =>
+    button.setAttribute('aria-pressed', String(button.value === color)));
+}
+applyAccent(readSetting('onepace.accent'));
+
+function populateSwatches(group, palette) {
+  for (const [name, color] of Object.entries(palette)) {
+    const button = document.createElement('button');
+    button.className = 'color-swatch';
+    button.value = color;
+    button.title = name;
+    button.setAttribute('aria-label', name);
+    button.style.backgroundColor = color;
+    group.append(button);
+  }
+}
+
+function updateSettingsAccount() {
+  const button = $('settings-anilist');
+  if (!button) return;
+  $('settings-anilist-user').textContent = !currentUser ? 'Sign in to link AniList' :
+    state.anilistToken ? state.anilistUser || 'Connected' : 'Not connected';
+  button.textContent = !currentUser ? 'Sign in' : state.anilistToken ? 'Disconnect' : 'Connect';
+}
+
+function setSeparateWatched(enabled) {
+  state.separateWatched = enabled;
+  writeSetting('onepace.separateWatched', enabled ? 'on' : 'off');
+}
+
+function syncCaptionSettings() {
+  const panel = app.querySelector('.caption-settings');
+  if (!panel) return;
+  for (const group of panel.querySelectorAll('[data-choice]')) {
+    const value = $(group.dataset.choice).value;
+    for (const button of group.querySelectorAll('button')) {
+      const selected = group.dataset.choice === 'caption-outline'
+        ? (button.value === '0') === (value === '0') : button.value === value;
+      button.setAttribute('aria-pressed', String(selected));
+    }
+    if (group.dataset.choice === 'caption-size') {
+      $('custom-size').textContent = group.querySelector('[aria-pressed="true"]') ? '' : value + '%';
+    }
+  }
+  for (const input of panel.querySelectorAll('[data-control]')) {
+    const source = $(input.dataset.control);
+    if (input.type === 'checkbox') input.checked = source.checked;
+    else input.value = source.value;
+    if (input.type === 'range') input.nextElementSibling.textContent = source.value + '%';
+  }
+}
+
+function renderSettings() {
+  app.replaceChildren($('settings-template').content.cloneNode(true));
+  const accents = $('accent-colors');
+  populateSwatches(accents, accentColors);
+  applyAccent(readSetting('onepace.accent'));
+  accents.addEventListener('click', e => {
+    const color = e.target.closest('button')?.value;
+    if (!color) return;
+    writeSetting('onepace.accent', color);
+    applyAccent(color);
+  });
+  $('settings-watched').checked = state.separateWatched;
+  $('settings-watched').addEventListener('change', e => setSeparateWatched(e.target.checked));
+  $('settings-anilist').addEventListener('click', () => {
+    if (!currentUser) openAuthModal();
+    else if (state.anilistToken) disconnectAniList();
+    else connectAniList();
+  });
+  updateSettingsAccount();
+
+  // Reuse the player's ranges, select options, persistence and live updates.
+  for (const control of app.querySelectorAll('[data-control]')) {
+    const source = $(control.dataset.control);
+    if (control.tagName === 'SELECT') control.innerHTML = source.innerHTML;
+    if (control.type === 'range') {
+      control.min = source.min;
+      control.max = source.max;
+      control.step = source.step;
+    }
+    const prop = control.type === 'checkbox' ? 'checked' : 'value';
+    const event = ['range', 'color'].includes(control.type) ? 'input' : 'change';
+    control[prop] = source[prop];
+    control.addEventListener(event, () => {
+      source[prop] = control[prop];
+      source.dispatchEvent(new Event(event));
+    });
+  }
+  populateSwatches(app.querySelector('[data-choice="caption-color"]'), captionColors);
+  for (const group of app.querySelectorAll('[data-choice]')) {
+    group.addEventListener('click', e => {
+      const button = e.target.closest('button');
+      if (!button) return;
+      const source = $(group.dataset.choice);
+      source.value = button.value;
+      source.dispatchEvent(new Event('input'));
+    });
+  }
+  $('settings-caption-reset').addEventListener('click', () => $('caption-reset').click());
+  syncCaptionSettings();
+}
+
 /* ============ Nav ============ */
 $('btn-acknowledgments').addEventListener('click', () => $('acknowledgments-dialog').showModal());
 
@@ -1163,10 +1279,7 @@ function renderNav() {
           <div class="sync-summary">Continue Watching
             <div class="sync-status" id="profile-sync" role="status"></div>
           </div>
-          ${state.anilistToken ? 
-            `<button class="profile-menu-item" onclick="disconnectAniList()" style="color: var(--text-dim); font-size: 13px;">AniList: ${state.anilistUser ? esc(state.anilistUser) : 'Connected'} (Disconnect)</button>` :
-            `<button class="profile-menu-item" onclick="connectAniList()" style="color: var(--blue);">Connect AniList</button>`
-          }
+          <a class="profile-menu-item" href="#/settings">Settings</a>
           <button class="profile-menu-item" onclick="signOut()">Sign Out</button>
         </div>
       </div>
@@ -1176,14 +1289,16 @@ function renderNav() {
       document.getElementById('profile-menu').classList.toggle('hidden');
     });
   } else {
-    authDiv.innerHTML = `<button class="nav-btn" onclick="openAuthModal()">Sign In</button>`;
+    authDiv.innerHTML = `<a class="nav-btn" href="#/settings">Settings</a><button class="nav-btn" onclick="openAuthModal()">Sign In</button>`;
   }
+  updateSettingsAccount();
   renderSyncStatus();
 }
 
 document.addEventListener('click', (e) => {
   const menu = document.getElementById('profile-menu');
-  if (menu && !menu.classList.contains('hidden') && !e.target.closest('#profile-dropdown-wrap')) {
+  if (menu && !menu.classList.contains('hidden') &&
+      (!e.target.closest('#profile-dropdown-wrap') || e.target.closest('.profile-menu-item'))) {
     menu.classList.add('hidden');
   }
 });
@@ -1213,7 +1328,8 @@ function router() {
   }
   closePlayer(false);
   closeModal();
-  if (location.hash.startsWith('#/arc/')) renderArc(location.hash.split('/')[2]);
+  if (h === '#/settings') renderSettings();
+  else if (h.startsWith('#/arc/')) renderArc(h.split('/')[2]);
   else renderHome();
   renderNav();
   window.scrollTo(0, 0);
@@ -1610,21 +1726,40 @@ video.addEventListener('leavepictureinpicture', () => $('btn-pip').classList.rem
 const captionStyle = document.createElement('style');
 document.head.append(captionStyle);
 const captionInputs = document.querySelectorAll('[data-panel="captions"] input');
+let captionTrack;
+function positionCaptionCues() {
+  const cues = captionTrack?.track?.cues;
+  if (!cues) return;
+  const line = 100 - $('caption-height').valueAsNumber;
+  for (let i = 0; i < cues.length; i++) {
+    const cue = cues[i];
+    cue.snapToLines = false;
+    cue.lineAlign = 'end';
+    cue.line = line;
+  }
+}
+
 function applyCaptionStyle() {
   const color = $('caption-color').value;
   const size = $('caption-size').valueAsNumber;
   const outline = $('caption-outline').valueAsNumber;
   const opacity = $('caption-opacity').valueAsNumber;
+  const height = $('caption-height').valueAsNumber;
   const offsets = [-outline, 0, outline];
   const shadow = outline ? offsets.flatMap(x => offsets
     .filter(y => x || y).map(y => `${x}px ${y}px 0 black`)).join(', ') : 'none';
   const shared = `color: ${color}; background-color: rgba(0,0,0,${opacity / 100}); text-shadow: ${shadow};`;
   captionStyle.textContent = `
     #video::cue { ${shared} font-size: calc(max(14px, min(5vh, 2.8125vw)) * ${size / 100}); }
-    #caption-preview { ${shared} font-size: ${16 * size / 100}px; }`;
+    .caption-sample span { ${shared} bottom: ${height}%; font-size: ${16 * size / 100}px; }
+    @supports (font-size: 1cqw) {
+      .caption-sample span { font-size: ${5.4 * size / 100}cqw; }
+    }`;
   $('caption-size-value').textContent = size + '%';
   $('caption-outline-value').textContent = outline ? outline + 'px' : 'Off';
   $('caption-opacity-value').textContent = opacity + '%';
+  $('caption-height-value').textContent = height + '%';
+  syncCaptionSettings();
 }
 for (const input of captionInputs) {
   const key = 'onepace.' + input.id;
@@ -1636,6 +1771,7 @@ for (const input of captionInputs) {
   input.addEventListener('input', () => {
     writeSetting(key, input.value);
     applyCaptionStyle();
+    if (input.id === 'caption-height') positionCaptionCues();
   });
 }
 $('caption-reset').addEventListener('click', () => {
@@ -1644,14 +1780,13 @@ $('caption-reset').addEventListener('click', () => {
     writeSetting('onepace.' + input.id, null);
   }
   applyCaptionStyle();
+  positionCaptionCues();
 });
 applyCaptionStyle();
 
 // The subtitle generator mirrors dub MP4 paths under /subtitles/.
 const captionToggle = $('english-captions');
 captionToggle.checked = readSetting('onepace.captions') === 'on';
-let captionTrack;
-
 function clearCaptions() {
   if (captionTrack) {
     if (captionTrack.track) captionTrack.track.mode = 'disabled';
@@ -1675,6 +1810,7 @@ function loadCaptions() {
   $('caption-status').textContent = 'Loading…';
   track.addEventListener('load', () => {
     if (track !== captionTrack) return;
+    positionCaptionCues();
     $('caption-status').textContent = 'Auto-generated';
   });
   track.addEventListener('error', () => {
@@ -1688,6 +1824,7 @@ function loadCaptions() {
 
 captionToggle.addEventListener('change', () => {
   writeSetting('onepace.captions', captionToggle.checked ? 'on' : 'off');
+  if (overlay.classList.contains('hidden')) return;
   clearCaptions();
   loadCaptions();
 });
@@ -1736,6 +1873,7 @@ $('pref-audio').value = preferences.audio;
 $('pref-audio').addEventListener('change', e => {
   preferAudio(e.target.value);
   // Keep the current stream and position untouched. Use the preference for navigation.
+  if (overlay.classList.contains('hidden')) return;
   const active = state.playlist[state.index];
   state.playlist = sortedEps(state.currentArc, 'all').filter(ep => ep.url);
   state.playlist[state.index] = active;
@@ -2344,12 +2482,12 @@ async function fetchAniListUser() {
     if (token !== state.anilistToken) return;
     if (json.data?.Viewer) {
       state.anilistUser = json.data.Viewer.name;
-      renderNav();
+      updateSettingsAccount();
     } else if (res.status === 401) {
       rejectedToken = token;
       setAniListToken(null);
       renderNav();
-      showToast('AniList session expired. Please reconnect from your profile.');
+      showToast('AniList session expired. Please reconnect in Settings.');
     }
   } catch (e) {
     console.error('AniList fetch error:', e);
@@ -2359,7 +2497,9 @@ async function fetchAniListUser() {
 function connectAniList() {
   if (!currentUser) return;
   try {
-    sessionStorage.setItem(linkKey, JSON.stringify({ userId: currentUser.id, expires: Date.now() + 15 * 60000 }));
+    sessionStorage.setItem(linkKey, JSON.stringify({
+      userId: currentUser.id, expires: Date.now() + 15 * 60000, fromSettings: location.hash === '#/settings'
+    }));
   } catch {
     showToast('Allow session storage to connect AniList.');
     return;
@@ -2371,6 +2511,7 @@ function setAniListToken(token) {
   if (token === state.anilistToken) return;
   state.anilistToken = token;
   state.anilistUser = null;
+  updateSettingsAccount();
   aniListQueue = null;
   aniListRetryAt = 0;
   syncedAniListToken = null;
@@ -2888,7 +3029,7 @@ async function findAniListEpisode() {
     if (lookup.signal.aborted || token !== state.anilistToken) return;
     if (!res.ok || json.errors?.length || !json.data?.Media) {
       status.textContent = res.status === 401 || res.status === 403
-        ? 'Reconnect AniList from your profile menu and try again.'
+        ? 'Reconnect AniList in Settings and try again.'
         : 'Could not load AniList progress. Try again or enter an episode number.';
       return;
     }

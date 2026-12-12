@@ -310,10 +310,10 @@ test('offline progress survives a reload of older remote data and is flushed on 
 });
 
 test('OAuth response is removed from history and bound to the initiating profile', async t => {
-  for (const account of ['a', 'b']) {
+  for (const [account, fromSettings] of [['a', false], ['b', false], ['a', true]]) {
     const updates = [];
-    const { w } = await site(t, '#access_token=fake&token_type=Bearer', w => {
-      w.sessionStorage.setItem('onepace.anilist.connect', JSON.stringify({userId:'a',expires:Date.now()+60000}));
+    const { w, $ } = await site(t, '#access_token=fake&token_type=Bearer', w => {
+      w.sessionStorage.setItem('onepace.anilist.connect', JSON.stringify({userId:'a',expires:Date.now()+60000,fromSettings}));
       w.supabase = { createClient: () => ({
         auth: {
           onAuthStateChange: fn => fn('INITIAL_SESSION', {user:{id:account}}),
@@ -323,7 +323,8 @@ test('OAuth response is removed from history and bound to the initiating profile
       }) };
     });
     await tick();
-    assert.equal(w.location.hash, '#/');
+    assert.equal(w.location.hash, fromSettings ? '#/settings' : '#/');
+    if (fromSettings) assert.equal($('settings-anilist').textContent, 'Disconnect');
     assert.deepEqual(updates, account === 'a' ? ['fake'] : []);
     assert.equal(w.sessionStorage.getItem('onepace.anilist.connect'), null);
   }
@@ -422,6 +423,7 @@ test('service worker scopes cache cleanup and bypasses video, range and token re
     return result;
   };
   assert.equal(await fetchEvent('app.js'), 'cached');
+  assert.equal(await fetchEvent('assets/caption-preview.jpg'), 'cached');
   assert.equal(fetchEvent('app.js', {headers:{Range:'bytes=0-20'}}), undefined);
   assert.equal(fetchEvent('video.mp4'), undefined);
   assert.equal(fetchEvent('index.html?code=mock'), undefined);
@@ -1263,4 +1265,107 @@ test('signed-in completion clears the old checkpoint without overwriting playbac
   assert.equal(w.getCW()['24:2:Dub'].time, 353);
   assert.match(doc.querySelector('[data-ep="1"] .complete').textContent,/100%/);
   assert.match(doc.querySelector('.cw-resume').textContent,/EP 02 · 5:53/);
+});
+
+test('Settings replaces the profile AniList action and follows connection and account changes', async t => {
+  let authEvent;
+  const updates = [];
+  const { w, $, doc } = await site(t, '#/', w => {
+    w.supabase = {createClient: () => ({
+      auth: {
+        onAuthStateChange(fn) {
+          authEvent = fn;
+          fn('INITIAL_SESSION', {user:{id:'a',email:'a@example.com'}});
+        },
+        updateUser: async ({data}) => { updates.push(data.anilistToken); return {}; }
+      },
+      from: () => ({select: () => ({eq:async () => ({data:[]})})})
+    })};
+    w.confirm = () => true;
+  });
+  $('btn-profile').click();
+  assert.doesNotMatch($('profile-menu').textContent, /AniList/);
+  doc.querySelector('#profile-menu [href="#/settings"]').click();
+  await tick(20);
+  assert.equal(w.location.hash, '#/settings');
+  assert.equal($('settings-anilist').textContent, 'Connect');
+  w.fetch = async () => ({ok:true,json:async () => ({data:{Viewer:{name:'test-user'}}})});
+  authEvent('USER_UPDATED',{user:{id:'a',user_metadata:{anilistToken:'test'}}});
+  await tick();
+  assert.equal($('settings-anilist-user').textContent, 'test-user');
+  assert.equal($('settings-anilist').textContent, 'Disconnect');
+  $('settings-anilist').click();
+  await tick();
+  assert.deepEqual(updates, [null]);
+  assert.equal($('settings-anilist').textContent, 'Connect');
+  authEvent('SIGNED_OUT',null);
+  assert.equal($('settings-anilist').textContent, 'Sign in');
+  $('settings-anilist').click();
+  assert.ok(!hidden($('auth-modal')));
+});
+
+test('Settings carries appearance, library and playback choices across routes and reloads', async t => {
+  const { w, $, doc } = await site(t, '#/settings');
+  const control = name => doc.querySelector('[data-control="' + name + '"]');
+  assert.equal(doc.querySelectorAll('#accent-colors button').length,8);
+  doc.querySelector('#accent-colors [title="Purple"]').click();
+  assert.equal(doc.documentElement.style.getPropertyValue('--accent-rgb'), '168,85,247');
+  $('settings-watched').click();
+  control('pref-autoplay').click();
+  for (const [id,value] of [['pref-intro','auto'],['pref-audio','Sub']]) {
+    control(id).value = value;
+    control(id).dispatchEvent(new w.Event('change'));
+    assert.equal($(id).value, value);
+  }
+  assert.equal($('pref-autoplay').checked, false);
+  w.renderHome();
+  assert.equal($('separate-watched').checked, false);
+  const next = await site(t, '#/settings', win => {
+    for (const key of Object.keys(w.localStorage)) win.localStorage.setItem(key,w.localStorage.getItem(key));
+  });
+  assert.equal(next.doc.querySelector('#accent-colors [aria-pressed="true"]').title,'Purple');
+  assert.equal(next.$('settings-watched').checked,false);
+  assert.equal(next.doc.querySelector('[data-control="pref-audio"]').value,'Sub');
+  assert.equal(next.doc.querySelector('[data-control="pref-autoplay"]').checked,false);
+  next.w.playEpisode(24,1,'Dub',true);
+  next.emit('loadedmetadata');
+  assert.equal(next.video.currentTime,212);
+});
+
+test('caption preview, player and loaded WebVTT cues share style and height', async t => {
+  const { w, video, $, doc } = await site(t, '#/settings');
+  doc.querySelector('[data-control="english-captions"]').click();
+  assert.equal(video.querySelector('track'),null);
+  for (const [choice, value] of [['size','125'],['color','#ffff00'],['outline','1.5']]) {
+    const button = doc.querySelector('[data-choice="caption-' + choice + '"] [value="' + value + '"]');
+    button.click();
+    assert.equal(button.getAttribute('aria-pressed'),'true');
+    assert.equal($('caption-' + choice).value,value);
+  }
+  for (const [key,value] of [['opacity',50],['height',26]]) {
+    const range = $('settings-' + key);
+    range.value = value;
+    range.dispatchEvent(new w.Event('input'));
+    assert.equal(range.nextElementSibling.textContent, value + '%');
+    assert.equal(w.localStorage.getItem('onepace.caption-' + key),String(value));
+  }
+  assert.match(doc.querySelector('head style').textContent,/bottom: 26%/);
+  assert.match(read('styles.css'), /assets\/caption-preview\.jpg/);
+  assert.equal(video.querySelector('track'),null);
+  w.playEpisode(24,2,'Dub',true);
+  const track = video.querySelector('track');
+  const cues = [{},{}];
+  Object.defineProperty(track,'track',{value:{cues}});
+  track.dispatchEvent(new w.Event('load'));
+  for (const cue of cues) assert.deepEqual(cue,{snapToLines:false,lineAlign:'end',line:74});
+  $('caption-height').value = '40';
+  $('caption-height').dispatchEvent(new w.Event('input'));
+  assert.equal(cues[1].line,60);
+  assert.equal($('settings-height').value, '40');
+  assert.equal(video.querySelector('track'),track);
+  w.closePlayer(false);
+  $('settings-caption-reset').click();
+  assert.equal($('settings-height').value,'10');
+  assert.equal($('caption-color').value,'#ffffff');
+  assert.equal(w.localStorage.getItem('onepace.caption-height'),null);
 });
