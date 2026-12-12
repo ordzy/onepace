@@ -1094,3 +1094,28 @@ test('speed slider snaps on drag and fine controls reach every hundredth between
   assert.equal(again.video.playbackRate, 1.37);
   assert.equal(again.$('playback-speed').value, '1.37');
 });
+
+test('English dub subtitles load on demand, follow the source, and ignore stale errors', async t => {
+  const { w, $, video } = await site(t, '#/watch/24/1/Dub');
+  const toggle = $('english-captions');
+  assert.equal(video.querySelector('track'), null);
+  toggle.click();
+  const old = video.querySelector('track');
+  assert.equal(old.src, 'https://one-pace.s3.us-east-2.amazonaws.com/subtitles/ImpelDown/ID01.en.vtt');
+  assert.equal(old.srclang, 'en');
+  assert.equal(w.localStorage.getItem('onepace.captions'), 'on');
+  w.playIndex(9);
+  const current = video.querySelector('track');
+  assert.match(current.src, /ID010\.en\.vtt$/);
+  current.dispatchEvent(new w.Event('load'));
+  old.dispatchEvent(new w.Event('error'));
+  assert.equal($('caption-status').textContent, 'Auto-generated');
+  current.dispatchEvent(new w.Event('error'));
+  assert.match($('caption-status').textContent,/Unavailable/);
+  assert.equal(video.paused, false);
+  toggle.click();
+  assert.equal(video.querySelector('track'), null);
+  toggle.click();
+  w.closePlayer(false);
+  assert.equal(video.querySelector('track'), null);
+});

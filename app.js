@@ -744,7 +744,9 @@ function openPlayer(startAt) {
   app.inert = true;
   document.querySelector('.nav').inert = true;
   updatePlayerUI();
+  clearCaptions();
   video.src = ep.url;
+  loadCaptions();
   video.defaultPlaybackRate = selectedSpeed;
   video.load();
   video.playbackRate = selectedSpeed;
@@ -852,6 +854,7 @@ function closePlayer(navigate = true) {
   if (navigator.mediaSession) navigator.mediaSession.metadata = null;
   savedPlaybackStart = false;
   state.startAt = null;
+  clearCaptions();
   video.removeAttribute('src');
   video.load();
   document.body.style.overflow = '';
@@ -1523,6 +1526,51 @@ function togglePiP() {
 }
 video.addEventListener('enterpictureinpicture', () => $('btn-pip').classList.add('is-paused'));
 video.addEventListener('leavepictureinpicture', () => $('btn-pip').classList.remove('is-paused'));
+
+// The subtitle generator mirrors dub MP4 paths under /subtitles/.
+const captionToggle = $('english-captions');
+captionToggle.checked = readSetting('onepace.captions') === 'on';
+let captionTrack;
+
+function clearCaptions() {
+  if (captionTrack) {
+    if (captionTrack.track) captionTrack.track.mode = 'disabled';
+    captionTrack.remove();
+    captionTrack = null;
+  }
+  $('caption-status').textContent = 'Auto-generated';
+}
+
+function loadCaptions() {
+  const dub = state.playlist[state.index]?.lang === 'Dub';
+  captionToggle.closest('label').classList.toggle('hidden', !dub);
+  if (!dub || !captionToggle.checked || !video.src) return;
+  const url = new URL(video.src);
+  const track = document.createElement('track');
+  captionTrack = track;
+  track.kind = 'subtitles';
+  track.srclang = 'en';
+  track.label = 'English (auto-generated)';
+  track.default = true;
+  $('caption-status').textContent = 'Loading…';
+  track.addEventListener('load', () => {
+    if (track !== captionTrack) return;
+    $('caption-status').textContent = 'Auto-generated';
+  });
+  track.addEventListener('error', () => {
+    if (track !== captionTrack) return;
+    $('caption-status').textContent = 'Unavailable for this episode';
+  });
+  track.src = new URL('/subtitles' + url.pathname.replace(/\.mp4$/i, '.en.vtt'), url).href;
+  video.append(track);
+  if (track.track) track.track.mode = 'showing';
+}
+
+captionToggle.addEventListener('change', () => {
+  writeSetting('onepace.captions', captionToggle.checked ? 'on' : 'off');
+  clearCaptions();
+  loadCaptions();
+});
 
 /* Settings menu */
 const settingsWrap = $('settings-wrap');

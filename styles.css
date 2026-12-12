@@ -934,7 +934,14 @@ select.search-input:disabled { opacity: 0.5; cursor: not-allowed; }
   transition: background .15s;
 }
 .settings-item .ico-label { width: 18px; height: 18px; fill: currentColor; }
-.settings-item:hover { background: rgba(255,255,255,.05); }
+.caption-setting {
+  display: flex; align-items: center; gap: 10px; cursor: pointer;
+  font-size: 13px; min-height: 44px; padding: 6px 12px; border-radius: 8px;
+}
+.caption-setting input { width: 18px; height: 18px; accent-color: var(--blue); }
+.caption-setting small { display: block; margin-top: 2px; color: var(--text-dim); }
+#video::cue { font-family: Geist, sans-serif; background: rgba(0,0,0,.8); color: white; }
+.caption-setting:hover, .settings-item:hover { background: rgba(255,255,255,.05); }
 .settings-sub { padding: 4px; }
 .settings-root .sync-summary { margin-top: 4px; padding: 8px 12px 4px; border: 0; border-top: 1px solid var(--border); }
 [data-panel="preferences"] label {
