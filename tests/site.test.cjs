@@ -736,3 +736,126 @@ test('a newer remote checkpoint wins a conditional write without reporting an up
   assert.equal(w.getCW()['24:1:Dub'].time, 120);
   assert.equal($('profile-sync').textContent, 'Up to date');
 });
+
+test('arc dropdown marks only earlier arcs, preserves resume points and dismisses cleanly', async t => {
+  const { w, $, doc, key } = await site(t, '#/arc/23');
+  const point = {season:22, ep:1, lang:'Dub', time:45, duration:1500};
+  w.setCW({'22:1:Dub':point});
+  w.setWatched(24, 1, true);
+  $('watch-more').click();
+  assert.equal($('watch-more').getAttribute('aria-expanded'), 'true');
+  key('Escape');
+  assert.ok(hidden($('watch-previous')));
+  assert.equal(doc.activeElement, $('watch-more'));
+  $('watch-more').click();
+  doc.body.click();
+  assert.ok(hidden($('watch-previous')));
+  $('watch-more').click();
+  $('watch-previous').click();
+  assert.ok(hidden($('watch-previous')));
+  const expected = new Set(['24:1']);
+  for (const arc of catalog.arcs.slice(0, 22)) {
+    for (const e of arc.episodes) expected.add(arc.season + ':' + e.ep);
+  }
+  assert.deepEqual(new Set(w.watchedEpisodes()), expected);
+  assert.equal(w.getCW()['22:1:Dub'].time, 45);
+  assert.equal(doc.querySelectorAll('.ep-card .complete').length, 0);
+  w.renderArc(1);
+  assert.ok($('watch-more').disabled);
+  assert.equal($('watch-arc').textContent, 'Mark arc as unwatched');
+  w.renderHome();
+  assert.ok(doc.querySelector('[href="#/arc/22"] .complete'));
+  assert.equal(doc.querySelector('[href="#/arc/23"] .complete'), null);
+});
+
+test('arc and card controls agree with the modal, filters and duplicate audio tracks', async t => {
+  const { w, $, doc } = await site(t, '#/arc/8');
+  w.setLangFilter(8, 'Dub');
+  w.setViewMode('list');
+  $('watch-arc').click();
+  assert.equal(w.watchedEpisodes().size, 3);
+  assert.equal(doc.querySelectorAll('.ep-watch[aria-pressed="true"]').length, 3);
+  w.setLangFilter(8, 'Sub');
+  const card = doc.querySelector('.ep-card');
+  const toggle = card.querySelector('.ep-watch');
+  assert.equal(toggle.title, 'Mark unwatched');
+  toggle.querySelector('path').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  assert.ok(hidden($('ep-modal')));
+  assert.equal(w.watchedEpisodes().size, 2);
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  assert.equal($('watch-arc').textContent, 'Mark arc as watched');
+  assert.equal(doc.querySelector('.filter-btn.active').dataset.lang, 'Sub');
+  card.querySelector('.ep-num').click();
+  assert.ok(!hidden($('ep-modal')));
+  doc.querySelector('.watch-toggle').click();
+  $('modal-close').click();
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+  assert.equal($('watch-arc').textContent, 'Mark arc as unwatched');
+  $('watch-arc').click();
+  assert.equal(w.watchedEpisodes().size, 0);
+  assert.ok($('ep-grid').classList.contains('list-view'));
+  w.renderArc(14);
+  w.setLangFilter(14, 'Dub');
+  $('watch-arc').click();
+  assert.equal(w.watchedEpisodes().size, 21);
+});
+
+test('N and B require separate matching presses and ignore held keys and unavailable directions', async t => {
+  const { w, $, doc, key, video } = await site(t, '#/watch/24/1/Dub');
+  const hint = $('episode-shortcut');
+  key('b');
+  assert.equal(hint.textContent, '');
+  video.currentTime = 50;
+  key('n');
+  assert.match(hint.textContent, /Press N again to go to the next episode/);
+  doc.dispatchEvent(new w.KeyboardEvent('keydown', {key:'n', repeat:true}));
+  assert.equal(video.currentTime, 50);
+  key('N');
+  assert.match(video.src, /ID02.mp4$/);
+  assert.equal(hint.textContent, '');
+  key('n');
+  key('b');
+  assert.match(hint.textContent, /Press B again to go to the previous episode/);
+  assert.match(video.src, /ID02.mp4$/);
+  key('b');
+  assert.match(video.src, /ID01.mp4$/);
+  key('n');
+  key('Escape');
+  assert.equal(hint.textContent, '');
+  assert.ok(!hidden($('player-overlay')));
+  key('n');
+  $('btn-next').click();
+  assert.match(video.src, /ID02.mp4$/);
+  assert.equal(hint.textContent, '');
+  key('n');
+  assert.match(video.src, /ID02.mp4$/);
+  w.playIndex(9);
+  key('n');
+  assert.equal(hint.textContent, '');
+  key('b');
+  w.closePlayer(false);
+  assert.equal(hint.textContent, '');
+});
+
+test('navigation prompt expires after three seconds and interrupts pending autoplay', async t => {
+  const { w, $, emit, key, video } = await site(t, '#/watch/24/2/Dub');
+  const schedule = w.setTimeout;
+  let expire;
+  w.setTimeout = (fn, delay, ...args) => {
+    if (delay !== 3000) return schedule(fn, delay, ...args);
+    expire = fn;
+    return 101;
+  };
+  emit('ended');
+  assert.ok(!hidden($('autoplay')));
+  key('b');
+  assert.ok(hidden($('autoplay')));
+  expire();
+  assert.equal($('episode-shortcut').textContent, '');
+  key('b');
+  assert.match(video.src, /ID02.mp4$/);
+  w.dispatchEvent(new w.Event('blur'));
+  assert.equal($('episode-shortcut').textContent, '');
+  key('b');
+  assert.match(video.src, /ID02.mp4$/);
+});

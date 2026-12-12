@@ -183,13 +183,18 @@ function watchedEpisodes() {
   } catch {}
   return new Set();
 }
+function saveWatched(ids) {
+  writeSetting(progressStorageKey() + '.watched', JSON.stringify([...ids]));
+}
 function setWatched(season, ep, watched) {
   const ids = watchedEpisodes();
   const id = `${season}:${ep}`;
-  if (ids.has(id) === watched) return;
-  if (watched) ids.add(id);
-  else ids.delete(id);
-  writeSetting(progressStorageKey() + '.watched', JSON.stringify([...ids]));
+  if (ids.has(id) !== watched) {
+    if (watched) ids.add(id);
+    else ids.delete(id);
+    saveWatched(ids);
+  }
+  return ids;
 }
 function resumePoint(map, season, ep) {
   const item = map[cwKey(season, ep.ep, ep.lang)];
@@ -370,7 +375,17 @@ function renderArc(season) {
 
       <div style="display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px;">
         <h2 class="section-title" style="margin: 0;">Episodes</h2>
-        <div class="view-controls" style="display: flex; gap: 8px; align-items: center;">
+        <div class="view-controls episode-tools">
+          <div class="arc-watch">
+            <button type="button" class="nav-btn" id="watch-arc">Mark arc as watched</button>
+            <button type="button" class="nav-btn" id="watch-more" aria-label="More watched options"
+                    aria-expanded="false" aria-controls="watch-previous" ${arc === state.data.arcs[0] ? 'disabled' : ''}>
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <button type="button" class="hidden" id="watch-previous">Mark all previous arcs as watched</button>
+          </div>
           <div class="view-toggle" style="display: flex; background: var(--bg-3); border-radius: 8px; overflow: hidden; border: 1px solid var(--border);">
             <button class="nav-btn view-btn ${state.viewMode === 'grid' ? 'active' : ''}" data-view="grid" onclick="setViewMode('grid')" style="border-radius: 0; padding: 6px 12px; font-size: 12px;">Grid</button>
             <button class="nav-btn view-btn ${state.viewMode === 'list' ? 'active' : ''}" data-view="list" onclick="setViewMode('list')" style="border-radius: 0; padding: 6px 12px; font-size: 12px;">List</button>
@@ -400,8 +415,71 @@ function renderArc(season) {
     </div>
   `;
   state.currentArc = arc;
-  
+  setupArcWatch(arc);
   updateViewControls('ep');
+}
+
+function arcIsWatched(arc, ids) {
+  return arc.episodes.every(e => ids.has(`${arc.season}:${e.ep}`));
+}
+
+function refreshWatchControls(arc, ids, ep) {
+  $('watch-arc').textContent = arcIsWatched(arc, ids) ? 'Mark arc as unwatched' : 'Mark arc as watched';
+  const map = getCW();
+  for (const card of app.querySelectorAll('.ep-card')) {
+    const number = Number(card.dataset.ep);
+    if (ep !== undefined && ep !== number) continue;
+    const row = arc.episodes.find(e => e.ep === number && e.lang === card.dataset.audio);
+    card.querySelector('.episode-status').innerHTML = watchLabel(arc.season, row, ids, map);
+    const button = card.querySelector('.ep-watch');
+    const done = ids.has(`${arc.season}:${number}`);
+    button.setAttribute('aria-pressed', String(done));
+    button.title = done ? 'Mark unwatched' : 'Mark watched';
+  }
+}
+
+function setWatchMenu(open) {
+  $('watch-more').setAttribute('aria-expanded', String(open));
+  $('watch-previous').classList.toggle('hidden', !open);
+}
+
+function setupArcWatch(arc) {
+  const previous = state.data.arcs.slice(0, state.data.arcs.indexOf(arc));
+  const more = $('watch-more');
+  const main = $('watch-arc');
+  const previousButton = $('watch-previous');
+  if (arcIsWatched(arc, watchedEpisodes())) main.textContent = 'Mark arc as unwatched';
+  main.addEventListener('click', () => {
+    setWatchMenu(false);
+    const ids = watchedEpisodes();
+    const done = arcIsWatched(arc, ids);
+    for (const e of arc.episodes) {
+      const id = `${arc.season}:${e.ep}`;
+      if (done) ids.delete(id);
+      else ids.add(id);
+    }
+    saveWatched(ids);
+    refreshWatchControls(arc, ids);
+  });
+  more.addEventListener('click', () => setWatchMenu(previousButton.classList.contains('hidden')));
+  previousButton.addEventListener('click', () => {
+    const ids = watchedEpisodes();
+    for (const earlier of previous) {
+      for (const e of earlier.episodes) ids.add(`${earlier.season}:${e.ep}`);
+    }
+    saveWatched(ids);
+    setWatchMenu(false);
+    more.focus();
+    showToast('All previous arcs marked as watched.');
+  });
+}
+
+for (const type of ['click', 'focusin']) {
+  document.addEventListener(type, event => {
+    if ($('watch-more')?.getAttribute('aria-expanded') === 'true' && !event.target.closest('.arc-watch')) {
+      setWatchMenu(false);
+    }
+  });
 }
 
 function sortedEps(arc, lang, preferred = preferences.audio) {
@@ -424,11 +502,12 @@ function episodesHTML(list, arc) {
   const map = getCW();
   return list.map(e => {
     const both = arc && arc.episodes.some(x => x.ep === e.ep && x.lang !== e.lang);
+    const done = watched.has(`${arc.season}:${e.ep}`);
     const langLabel = both ? 'Dub/Sub' : e.lang;
     const langClass = both ? 'both' : (e.lang === 'Dub' ? 'dub' : 'sub');
     return `
-    <div class="ep-card" data-ep="${e.ep}" data-audio="${e.lang}" tabindex="0" role="button" onclick="openEpisode(${e.ep}, '${e.lang}')">
-      <div class="ep-num">${String(e.ep).padStart(2, '0')}</div>
+    <div class="ep-card" data-ep="${e.ep}" data-audio="${e.lang}">
+      <button type="button" class="ep-num" aria-label="Episode ${e.ep} · ${esc(e.title)}">${String(e.ep).padStart(2, '0')}</button>
       <div class="ep-body">
         <div class="ep-title">${esc(e.title || 'Episode ' + e.ep)}</div>
         <div class="ep-tags">
@@ -439,7 +518,13 @@ function episodesHTML(list, arc) {
           ${e.url ? '' : '<span class="tag">Video unavailable</span>'}
         </div>
       </div>
-      ${e.url ? '<div class="ep-play">▶</div>' : ''}
+      ${e.url ? '<div class="ep-play" aria-hidden="true">▶</div>' : ''}
+      <button type="button" class="ep-watch" aria-label="Episode ${e.ep} watched"
+              aria-pressed="${done}" title="${done ? 'Mark unwatched' : 'Mark watched'}">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
     </div>`;
   }).join('');
 }
@@ -450,8 +535,19 @@ function setLangFilter(season, lang) {
   document.querySelectorAll('.filter-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
 }
 
+app.addEventListener('click', event => {
+  const card = event.target.closest('.ep-card');
+  if (!card) return;
+  const ep = Number(card.dataset.ep);
+  const toggle = event.target.closest('.ep-watch');
+  if (!toggle) return openEpisode(ep, card.dataset.audio);
+  const arc = state.currentArc;
+  const ids = setWatched(arc.season, ep, toggle.getAttribute('aria-pressed') !== 'true');
+  refreshWatchControls(arc, ids, ep);
+});
+
 app.addEventListener('keydown', event => {
-  if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('.ep-card, .cw-card')) {
+  if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('.cw-card')) {
     event.preventDefault();
     event.target.click();
   }
@@ -498,13 +594,9 @@ function openEpisode(ep, lang) {
   toggle.title = 'Saved on this device only. Does not update AniList.';
   toggle.addEventListener('click', () => {
     watched = !watched;
-    setWatched(arc.season, e.ep, watched);
+    const ids = setWatched(arc.season, e.ep, watched);
     toggle.textContent = watched ? 'Mark unwatched' : 'Mark watched';
-    const card = document.querySelector(`.ep-card[data-ep="${e.ep}"]`);
-    if (card) {
-      const displayed = arc.episodes.find(row => row.ep === e.ep && row.lang === card.dataset.audio);
-      card.querySelector('.episode-status').innerHTML = watchLabel(arc.season, displayed, watchedEpisodes(), getCW());
-    }
+    refreshWatchControls(arc, ids, e.ep);
   });
   modalBody.append(toggle);
   presentDialog(modal);
@@ -654,6 +746,7 @@ function hideLoading() {
 }
 
 function updatePlayerUI() {
+  clearEpisodeShortcut();
   cancelAutoplay();
   renderSyncStatus();
   $('player-error').classList.add('hidden');
@@ -691,6 +784,7 @@ function updatePlayerUI() {
 }
 
 function closePlayer(navigate = true) {
+  clearEpisodeShortcut();
   cancelAutoplay();
   if (overlay.classList.contains('hidden')) return;
   app.inert = false;
@@ -728,6 +822,28 @@ function closePlayer(navigate = true) {
     }
   }
 }
+
+let pendingShortcut;
+let shortcutTimer;
+function clearEpisodeShortcut() {
+  clearTimeout(shortcutTimer);
+  pendingShortcut = null;
+  $('episode-shortcut').textContent = '';
+}
+function requestEpisodeShortcut(key) {
+  const next = key === 'n';
+  const index = state.index + (next ? 1 : -1);
+  const confirmed = pendingShortcut === key;
+  clearEpisodeShortcut();
+  if (!state.playlist[index]) return;
+  if (confirmed) return playIndex(index);
+  cancelAutoplay();
+  pendingShortcut = key;
+  $('episode-shortcut').textContent = `Press ${key.toUpperCase()} again to go to the ${next ? 'next' : 'previous'} episode`;
+  shortcutTimer = setTimeout(clearEpisodeShortcut, 3000);
+}
+window.addEventListener('blur', clearEpisodeShortcut);
+overlay.addEventListener('click', clearEpisodeShortcut, true);
 
 function playIndex(i) {
   if (i < 0 || i >= state.playlist.length) return;
@@ -1777,6 +1893,7 @@ $('btn-next-arc').addEventListener('click', () => {
 });
 video.addEventListener('ended', () => {
   if (overlay.classList.contains('hidden')) return;
+  clearEpisodeShortcut();
   saveProgress();
   flushProgress();
   checkEpisodeCompletion();
@@ -1813,6 +1930,13 @@ $('modal-backdrop').addEventListener('click', closeModal);
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
   if ($('acknowledgments-dialog').open) return;
+  if (pendingShortcut && !['n', 'b'].includes(e.key.toLowerCase())) {
+    clearEpisodeShortcut();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      return;
+    }
+  }
   const dialog = document.querySelector('.modal:not(.hidden), .player-info.showing');
   if (e.key === 'Tab' && dialog) {
     const items = [...dialog.querySelectorAll('input,button,a[href]')].filter(item =>
@@ -1826,6 +1950,11 @@ document.addEventListener('keydown', (e) => {
   }
   if (dialog?.classList.contains('modal') && e.key !== 'Escape') return;
   if (e.key === 'Escape') {
+    if ($('watch-more')?.getAttribute('aria-expanded') === 'true') {
+      setWatchMenu(false);
+      $('watch-more').focus();
+      return;
+    }
     if (autoplayTimer) {
       e.preventDefault();
       cancelAutoplay();
@@ -1882,8 +2011,12 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'k') { e.preventDefault(); togglePlay(); return; }
   if (e.key === 'm') { e.preventDefault(); $('btn-volume').click(); return; }
-  if (e.key === 'n') { e.preventDefault(); playIndex(state.index + 1); return; }
-  if (e.key === 'b') { e.preventDefault(); playIndex(state.index - 1); return; }
+  const key = e.key.toLowerCase();
+  if (key === 'n' || key === 'b') {
+    e.preventDefault();
+    if (!e.repeat) requestEpisodeShortcut(key);
+    return;
+  }
   if (e.key === 'f') { e.preventDefault(); $('btn-full').click(); return; }
   if (e.key === 'p') { e.preventDefault(); togglePiP(); return; }
   if (e.key === 'c' || e.key === 'C') {
