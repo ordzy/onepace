@@ -1,5 +1,4 @@
 const app = document.getElementById('app');
-const navLinks = document.getElementById('nav-links');
 const modal = document.getElementById('ep-modal');
 const modalBody = document.getElementById('modal-body');
 const overlay = document.getElementById('player-overlay');
@@ -7,25 +6,35 @@ const video = document.getElementById('video');
 const CW_KEY = 'onepace.continueWatching';
 const CW_SYNC_INTERVAL = 1000;
 const VOL_KEY = 'onepace.volume';
+// Fall back to tab memory if storage is blocked or full.
+const memory = new Map();
+function readSetting(key) {
+  if (memory.has(key)) return memory.get(key);
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function writeSetting(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    memory.delete(key);
+  } catch { memory.set(key, value); }
+}
+const savedCols = readSetting('gridCols');
 const state = {
   data: null,
   playlist: [],
   index: 0,
   currentArc: null,
   prevHash: null,
-  viewMode: localStorage.getItem('viewMode') || 'grid',
-  gridCols: localStorage.getItem('gridCols') || 'auto',
-  anilistToken: localStorage.getItem('anilist.token') || null,
+  viewMode: readSetting('viewMode') === 'list' ? 'list' : 'grid',
+  gridCols: /^(?:[2-9]|10)$/.test(savedCols) ? savedCols : 'auto',
+  anilistToken: null,
   anilistUser: null
 };
-try {
-  state.viewMode = localStorage.getItem('viewMode') || 'grid';
-  state.gridCols = localStorage.getItem('gridCols') || 'auto';
-} catch {}
 
 window.setViewMode = function(mode) {
   state.viewMode = mode;
-  try { localStorage.setItem('viewMode', mode); } catch {}
+  writeSetting('viewMode', mode);
   updateViewControls('arc');
   updateViewControls('ep');
   document.querySelectorAll('.view-btn').forEach(b => {
@@ -37,7 +46,7 @@ window.setViewMode = function(mode) {
 
 window.setGridCols = function(cols) {
   state.gridCols = cols;
-  try { localStorage.setItem('gridCols', cols); } catch {}
+  writeSetting('gridCols', cols);
   updateViewControls('arc');
   updateViewControls('ep');
   document.querySelectorAll('.cols-select').forEach(s => s.value = cols);
@@ -47,17 +56,47 @@ function updateViewControls(type) {
   const container = document.getElementById(type + '-grid');
   if (!container) return;
   container.className = type + '-grid ' + state.viewMode + '-view';
+  container.classList.toggle('fixed-cols', state.viewMode === 'grid' && state.gridCols !== 'auto');
   if (state.viewMode === 'grid' && state.gridCols !== 'auto') {
-    container.style.setProperty('--cols', state.gridCols);
+    const gap = parseFloat(getComputedStyle(container).columnGap) || 0;
+    const minWidth = type === 'arc' ? 120 : 250;
+    const limit = Math.max(1, Math.floor((container.clientWidth + gap) / (minWidth + gap)));
+    container.style.setProperty('--cols', Math.min(Number(state.gridCols), limit));
   } else {
     container.style.removeProperty('--cols');
   }
 }
 
+window.addEventListener('resize', () => {
+  updateViewControls('arc');
+  updateViewControls('ep');
+});
+
 // Supabase Init
 const supabaseUrl = 'https://bdunmrvqcjdbpjozljyh.supabase.co';
 const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJkdW5tcnZxY2pkYnBqb3psanloIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYzMTcwODcsImV4cCI6MjEwMTg5MzA4N30.wFO7Uhv1YVvwY9aGGGBx_eNMnUe27GlwwYa7AGZsVjA';
-const supabaseClient = window.supabase ? window.supabase.createClient(supabaseUrl, supabaseKey) : null;
+// Consume only the AniList fragment here. Supabase handles its own recovery links.
+const linkKey = 'onepace.anilist.connect';
+function takeAniListCallback() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (!params.has('access_token') || params.has('type') || params.has('refresh_token')) return null;
+  history.replaceState(null, '', '#/');
+  try {
+    const intent = JSON.parse(sessionStorage.getItem(linkKey));
+    sessionStorage.removeItem(linkKey);
+    if (intent?.expires > Date.now()) return { userId: intent.userId, token: params.get('access_token') };
+  } catch {}
+  return null;
+}
+let pendingLink = takeAniListCallback();
+// A previous release cached a token without any account identifier.
+writeSetting('anilist.token', null);
+let supabaseClient = null;
+try {
+  supabaseClient = window.supabase?.createClient(supabaseUrl, supabaseKey) || null;
+} catch (err) {
+  console.warn('Account services unavailable', err);
+}
 let currentUser = null;
 
 const $ = (id) => document.getElementById(id);
@@ -77,7 +116,10 @@ function fmt(sec) {
 
 async function loadData() {
   const res = await fetch('data.json');
-  state.data = await res.json();
+  if (res.ok === false) throw new Error('Catalog request failed');
+  const catalog = await res.json();
+  if (!Array.isArray(catalog?.arcs) || !catalog.arcs.length) throw new Error('Missing catalog');
+  state.data = catalog;
 }
 
 /* ============ Continue watching persistence ============ */
@@ -87,25 +129,35 @@ function progressStorageKey() {
 function getCW() {
   try {
     const key = progressStorageKey();
-    const saved = localStorage.getItem(key);
-    if (saved) return JSON.parse(saved);
-    // Older clients used one device-wide cache. Keep it local until playback resumes.
-    const legacy = localStorage.getItem(CW_KEY);
-    if (legacy) {
-      const map = JSON.parse(legacy);
-      for (const item of Object.values(map)) {
+    const saved = readSetting(key);
+    const raw = saved ?? (currentUser ? null : readSetting(CW_KEY));
+    if (!raw) return {};
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+    const map = {};
+    for (const [id, item] of Object.entries(data)) {
+      if (!item || !Number.isInteger(item.season) || !Number.isInteger(item.ep) ||
+          !['Dub', 'Sub'].includes(item.lang) || !Number.isFinite(item.time) ||
+          id !== cwKey(item.season, item.ep, item.lang)) continue;
+      if (!Number.isFinite(item.duration) || item.duration <= 0) item.duration = null;
+      if (!Number.isFinite(item.lastWatched)) item.lastWatched = 0;
+      item.pct = Math.max(0, Math.min(100, Number(item.pct) || 0));
+      if (!saved) {
         if (item.duration === 1000 && item.pct === 0) item.duration = null;
         item.legacy = true;
+        item.pending = false;
       }
-      setCW(map);
-      localStorage.removeItem(CW_KEY);
-      return map;
+      map[id] = item;
     }
-  } catch {}
-  return {};
+    if (!saved) {
+      setCW(map);
+      if (!memory.has(key)) writeSetting(CW_KEY, null);
+    }
+    return map;
+  } catch { return {}; }
 }
 function setCW(map) {
-  try { localStorage.setItem(progressStorageKey(), JSON.stringify(map)); } catch {}
+  writeSetting(progressStorageKey(), JSON.stringify(map));
 }
 function cwKey(arcSeason, ep, lang) { return `${arcSeason}:${ep}:${lang}`; }
 function isClearedProgress(item) {
@@ -133,7 +185,12 @@ function removeCW(arcSeason, ep, lang) {
 
 /* ============ Home ============ */
 function renderHome() {
+  const previousSearch = $('arc-search');
+  const query = previousSearch?.value || '';
+  const refocus = previousSearch && document.activeElement === previousSearch;
+  const selection = previousSearch?.selectionStart;
   const arcs = state.data.arcs;
+  const playable = arcs.reduce((count, arc) => count + sortedEps(arc, 'all').filter(e => e.url).length, 0);
   const cwMap = getCW();
   const cwItems = Object.values(cwMap)
     .filter(isInProgress)
@@ -146,7 +203,7 @@ function renderHome() {
     html += `<h2 class="section-title">Continue Watching</h2>
       <div class="cw-strip">
         ${cwItems.map(it => `
-          <div class="cw-card" onclick="playEpisode(${it.season}, ${it.ep}, '${it.lang}', true)">
+          <div class="cw-card" tabindex="0" role="group" onclick="playEpisode(${it.season}, ${it.ep}, '${it.lang}', true)">
             <button class="cw-remove" title="Remove from Continue Watching" onclick="event.stopPropagation(); removeCW(${it.season}, ${it.ep}, '${it.lang}')">✕</button>
             <div class="cw-thumb">
               <img src="${esc(it.poster)}" alt="" loading="lazy" />
@@ -163,15 +220,15 @@ function renderHome() {
   }
 
   html += `<h2 class="section-title">All Arcs</h2>
-    <p class="section-sub">${arcs.length} arcs · ${totalEps()} episodes</p>
+    <p class="section-sub">${arcs.length} arcs · ${totalEps()} episodes · ${playable} playable</p>
     <div class="search-wrap" style="display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-      <input class="search-input" type="text" id="arc-search" placeholder="Search arcs..." autocomplete="off" />
+      <input class="search-input" type="text" id="arc-search" aria-label="Search arcs" placeholder="Search arcs..." autocomplete="off" />
       <div class="view-controls" style="display: flex; gap: 8px; align-items: center;">
         <div class="view-toggle" style="display: flex; background: var(--bg-3); border-radius: 8px; overflow: hidden; border: 1px solid var(--border);">
           <button class="nav-btn view-btn ${state.viewMode === 'grid' ? 'active' : ''}" data-view="grid" onclick="setViewMode('grid')" style="border-radius: 0; padding: 6px 12px; font-size: 12px;">Grid</button>
           <button class="nav-btn view-btn ${state.viewMode === 'list' ? 'active' : ''}" data-view="list" onclick="setViewMode('list')" style="border-radius: 0; padding: 6px 12px; font-size: 12px;">List</button>
         </div>
-        <select class="cols-select search-input" style="width: auto; padding: 5px 10px; font-size: 12px; border-radius: 8px;" onchange="setGridCols(this.value)" ${state.viewMode === 'list' ? 'disabled' : ''}>
+        <select aria-label="Grid columns" class="cols-select search-input" style="width: auto; padding: 5px 10px; font-size: 12px; border-radius: 8px;" onchange="setGridCols(this.value)" ${state.viewMode === 'list' ? 'disabled' : ''}>
           <option value="auto" ${state.gridCols === 'auto' ? 'selected' : ''}>Auto</option>
           <option value="2" ${state.gridCols === '2' ? 'selected' : ''}>2 Cols</option>
           <option value="3" ${state.gridCols === '3' ? 'selected' : ''}>3 Cols</option>
@@ -191,18 +248,19 @@ function renderHome() {
         const s = a.episodes.filter(e => e.lang === 'Sub').length;
         const lang = `${uniqueEps(a)} Episodes · ${d} Dub · ${s} Sub`;
         return `
-        <div class="arc-card" onclick="location.hash='#/arc/${a.season}'">
+        <a class="arc-card" href="#/arc/${a.season}">
           <img class="arc-poster" src="${esc(a.poster)}" alt="${esc(a.name)}" loading="lazy" />
           <div class="arc-meta">
             <div class="arc-name">${esc(a.name)}</div>
             <div class="arc-sub">${lang}</div>
           </div>
-        </div>`;
+        </a>`;
       }).join('')}
     </div>
   </div>`;
 
   app.innerHTML = html;
+  updateViewControls('arc');
   const searchInput = document.getElementById('arc-search');
   if (searchInput) {
     searchInput.addEventListener('input', () => {
@@ -212,11 +270,19 @@ function renderHome() {
         card.style.display = name.includes(q) ? '' : 'none';
       });
     });
+    if (query) {
+      searchInput.value = query;
+      searchInput.dispatchEvent(new Event('input'));
+    }
+    if (refocus) {
+      searchInput.focus({ preventScroll: true });
+      searchInput.setSelectionRange(selection, selection);
+    }
   }
 }
 
 function totalEps() {
-  return state.data.arcs.reduce((n, a) => n + a.episodes.length, 0);
+  return state.data.arcs.reduce((n, a) => n + uniqueEps(a), 0);
 }
 
 function uniqueEps(arc) {
@@ -248,7 +314,7 @@ function renderArc(season) {
           <div class="arc-banner-info">
             <div class="arc-banner-number">Arc ${arc.number} · Season ${arc.season}</div>
             <h1 class="arc-banner-title">${esc(arc.name)}</h1>
-            <div class="arc-stats-line"><b>${uniqueEps(arc)}</b> Episodes · <b>${dub.length}</b> Dub · <b>${sub.length}</b> Sub</div>
+            <div class="arc-stats-line"><b>${uniqueEps(arc)}</b> Episodes · <b>${dub.length}</b> Dub · <b>${sub.length}</b> Sub · <b>${list.filter(e => e.url).length}</b> playable</div>
             <p class="arc-banner-overview">${esc(arc.overview)}</p>
             ${resume ? `
               <button class="btn btn-primary cw-resume" onclick="playEpisode(${resume.season}, ${resume.ep}, '${resume.lang}', true)">
@@ -265,7 +331,7 @@ function renderArc(season) {
             <button class="nav-btn view-btn ${state.viewMode === 'grid' ? 'active' : ''}" data-view="grid" onclick="setViewMode('grid')" style="border-radius: 0; padding: 6px 12px; font-size: 12px;">Grid</button>
             <button class="nav-btn view-btn ${state.viewMode === 'list' ? 'active' : ''}" data-view="list" onclick="setViewMode('list')" style="border-radius: 0; padding: 6px 12px; font-size: 12px;">List</button>
           </div>
-          <select class="cols-select search-input" style="width: auto; padding: 5px 10px; font-size: 12px; border-radius: 8px;" onchange="setGridCols(this.value)" ${state.viewMode === 'list' ? 'disabled' : ''}>
+          <select aria-label="Grid columns" class="cols-select search-input" style="width: auto; padding: 5px 10px; font-size: 12px; border-radius: 8px;" onchange="setGridCols(this.value)" ${state.viewMode === 'list' ? 'disabled' : ''}>
             <option value="auto" ${state.gridCols === 'auto' ? 'selected' : ''}>Auto</option>
             <option value="2" ${state.gridCols === '2' ? 'selected' : ''}>2 Cols</option>
             <option value="3" ${state.gridCols === '3' ? 'selected' : ''}>3 Cols</option>
@@ -291,25 +357,20 @@ function renderArc(season) {
   `;
   state.currentArc = arc;
   
-  setTimeout(() => {
-    updateViewControls('ep');
-  }, 0);
+  updateViewControls('ep');
 }
 
-function sortedEps(arc, lang) {
-  let list = arc.episodes.slice();
-  if (lang === 'all') {
-    // show each episode once, prefer Dub when both exist
-    const seen = {};
-    list.sort((a, b) => a.ep - b.ep || (a.lang === 'Dub' ? -1 : 1));
-    return list.filter(e => {
-      if (seen[e.ep]) return false;
-      seen[e.ep] = true;
-      return true;
-    });
+function sortedEps(arc, lang, preferred = 'Dub') {
+  const choices = new Map();
+  for (const ep of arc.episodes) {
+    if (lang !== 'all' && ep.lang !== lang) continue;
+    const current = choices.get(ep.ep);
+    if (!current || (!current.url && ep.url) ||
+        (!!current.url === !!ep.url && ep.lang === preferred && current.lang !== preferred)) {
+      choices.set(ep.ep, ep);
+    }
   }
-  list = list.filter(e => e.lang === lang);
-  return list.sort((a, b) => a.ep - b.ep);
+  return [...choices.values()].sort((a, b) => a.ep - b.ep);
 }
 
 function episodesHTML(list, arc) {
@@ -320,10 +381,10 @@ function episodesHTML(list, arc) {
     const langLabel = both ? 'Dub/Sub' : e.lang;
     const langClass = both ? 'both' : (e.lang === 'Dub' ? 'dub' : 'sub');
     return `
-    <div class="ep-card" onclick="openEpisode(${e.ep}, '${e.lang}')">
+    <div class="ep-card" tabindex="0" role="button" onclick="openEpisode(${e.ep}, '${e.lang}')">
       <div class="ep-num">${String(e.ep).padStart(2, '0')}</div>
       <div class="ep-body">
-        <div class="ep-title">${esc(e.title)}</div>
+        <div class="ep-title">${esc(e.title || 'Episode ' + e.ep)}</div>
         <div class="ep-tags">
           <span class="tag tag-${langClass}">${langLabel}</span>
           ${e.filler ? '<span class="tag tag-filler">Filler</span>' : ''}
@@ -342,6 +403,13 @@ function setLangFilter(season, lang) {
   document.querySelectorAll('.filter-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
 }
 
+app.addEventListener('keydown', event => {
+  if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('.ep-card, .cw-card')) {
+    event.preventDefault();
+    event.target.click();
+  }
+});
+
 /* ============ Episode overview modal ============ */
 function openEpisode(ep, lang) {
   const arc = state.currentArc;
@@ -359,7 +427,7 @@ function openEpisode(ep, lang) {
       <img class="ep-modal-poster" src="${esc(arc.poster)}" alt="" />
       <div class="ep-modal-meta">
         <div class="ep-modal-arc">${esc(arc.name)} · Episode ${String(ep).padStart(2, '0')}</div>
-        <h2 class="ep-modal-title">${esc(e.title)}</h2>
+        <h2 class="ep-modal-title">${esc(e.title || 'Episode ' + e.ep)}</h2>
         <div class="ep-modal-lang">${lang} audio${e.filler ? ' · Filler' : ''}${e.alt ? ' · Alt' : ''}</div>
       </div>
     </div>
@@ -376,7 +444,8 @@ function openEpisode(ep, lang) {
       ${langBtns}
     </div>
   `;
-  modal.classList.remove('hidden');
+  presentDialog(modal);
+  $('modal-close').focus({ preventScroll: true });
 }
 
 function playFromModal(ep, lang) {
@@ -384,7 +453,20 @@ function playFromModal(ep, lang) {
   playEpisode(state.currentArc.season, ep, lang);
 }
 
-function closeModal() { modal.classList.add('hidden'); }
+function closeModal() { dismissDialog(modal); }
+
+const dialogOrigins = new WeakMap();
+function presentDialog(dialog) {
+  if (dialog.classList.contains('hidden')) dialogOrigins.set(dialog, document.activeElement);
+  dialog.classList.remove('hidden');
+}
+function dismissDialog(dialog) {
+  if (dialog.classList.contains('hidden')) return;
+  dialog.classList.add('hidden');
+  const origin = dialogOrigins.get(dialog);
+  if (origin?.isConnected) origin.focus({ preventScroll: true });
+  dialogOrigins.delete(dialog);
+}
 
 /* ============ Player ============ */
 const INTRO_END_BY_SEASON = new Map([
@@ -423,47 +505,69 @@ function playEpisode(season, ep, lang, resume) {
     flushProgress();
   }
   state.currentArc = arc;
-  state.playlist = sortedEps(playable, 'all');
+  state.playlist = sortedEps(playable, 'all', lang);
   state.index = state.playlist.findIndex(episode => episode.ep === target.ep);
   state.playlist[state.index] = target;
-  state.resumeFrom = resume ? getCW()[cwKey(arc.season, target.ep, target.lang)] : null;
+  const checkpoint = resume && getCW()[cwKey(arc.season, target.ep, target.lang)];
+  state.resumeFrom = checkpoint && !isClearedProgress(checkpoint) ? checkpoint : null;
   openPlayer();
 }
 
 function openPlayer() {
   overlay.classList.remove('hidden');
   overlay.classList.remove('controls-hidden');
-  playerInfo.classList.remove('showing');
+  setPlayerInfoVisible(false);
   const ep = state.playlist[state.index];
-  video.src = ep.url;
-  updatePlayerUI();
-  bufferEl.style.width = '0%';
-  setProgressUI(0);
-  showLoading();
-  const saved = state.resumeFrom;
-  const onReady = () => {
-    if (saved && saved.time > 3 && saved.time < (video.duration || 999999) - 5) {
-      video.currentTime = saved.time;
-      updateSkipIntro();
-    }
-    video.play();
-    video.oncanplay = null;
-  };
-  video.oncanplay = onReady;
-  video.load();
-  document.body.style.overflow = 'hidden';
-  resetIdleTimer();
-  // reflect /watch in the url
   const want = `#/watch/${state.currentArc.season}/${ep.ep}/${ep.lang}`;
-  if (location.hash !== want) {
-    if (!location.hash.startsWith('#/watch/')) state.prevHash = location.hash || '#/';
-    location.hash = want;
+  if (!location.hash.startsWith('#/watch/')) {
+    state.prevHash = location.hash || '#/';
+    history.pushState(null, '', want);
+  } else if (location.hash !== want) {
+    history.replaceState(null, '', want);
+  }
+  document.body.style.overflow = 'hidden';
+  app.inert = true;
+  document.querySelector('.nav').inert = true;
+  updatePlayerUI();
+  video.src = ep.url;
+  video.defaultPlaybackRate = selectedSpeed;
+  video.load();
+  video.playbackRate = selectedSpeed;
+  startPlayback();
+}
+
+async function startPlayback() {
+  const src = video.src;
+  try {
+    if (boostGainValue !== 1 && navigator.userActivation?.isActive) ensureBoostGraph();
+    if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
+    await video.play();
+  } catch (err) {
+    if (err.name === 'AbortError' || video.src !== src || overlay.classList.contains('hidden')) return;
+    hideLoading();
+    showControls();
+    if (err.name === 'NotAllowedError') showToast('Press play to start the episode.');
+    else showPlaybackError();
   }
 }
+
+function showPlaybackError() {
+  if (overlay.classList.contains('hidden') || !video.hasAttribute('src')) return;
+  hideLoading();
+  $('player-error').classList.remove('hidden');
+  showControls();
+}
+
+$('player-retry').addEventListener('click', () => {
+  const ep = state.playlist[state.index];
+  state.resumeFrom = getCW()[cwKey(state.currentArc.season, ep.ep, ep.lang)];
+  openPlayer();
+});
 
 let bufferingTimer;
 function showLoading() {
   clearTimeout(bufferingTimer);
+  if (overlay.classList.contains('hidden') || !$('player-error').classList.contains('hidden')) return;
   const l = $('player-loading');
   if (l) l.classList.remove('hidden');
 }
@@ -474,9 +578,16 @@ function hideLoading() {
 }
 
 function updatePlayerUI() {
+  $('player-error').classList.add('hidden');
+  settingsMenu.classList.add('hidden');
+  bufferEl.style.width = '0%';
+  setProgressUI(0);
+  timeEl.textContent = '0:00 / 0:00';
+  showLoading();
   clearScrubPreviews();
   closeEpisodePicker();
   savedPlaybackStart = false;
+  lastPlaybackSave = -Infinity;
   lastSample = null;
   endSpeedHold();
   clearTouchGesture();
@@ -501,7 +612,12 @@ function updatePlayerUI() {
   $('btn-next').disabled = state.index >= state.playlist.length - 1;
 }
 
-function closePlayer() {
+function closePlayer(navigate = true) {
+  if (overlay.classList.contains('hidden')) return;
+  app.inert = false;
+  document.querySelector('.nav').inert = false;
+  settingsMenu.classList.add('hidden');
+  hideLoading();
   clearScrubPreviews();
   closeEpisodePicker();
   saveProgress();
@@ -510,18 +626,28 @@ function closePlayer() {
   clearTimeout(playerClickTimer);
   endSpeedHold();
   clearTouchGesture();
-  playerInfo.classList.remove('showing');
+  setPlayerInfoVisible(false);
   overlay.classList.add('hidden');
   overlay.classList.remove('controls-hidden');
   video.pause();
   if (navigator.mediaSession) navigator.mediaSession.metadata = null;
-  video.oncanplay = null;
+  savedPlaybackStart = false;
+  state.resumeFrom = null;
   video.removeAttribute('src');
   video.load();
   document.body.style.overflow = '';
-  if (document.fullscreenElement) document.exitFullscreen();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else if (document.webkitFullscreenElement) document.webkitExitFullscreen?.();
   if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
-  if (location.hash.startsWith('#/watch')) location.hash = state.prevHash || '#/';
+  const previous = state.prevHash;
+  state.prevHash = null;
+  if (navigate && location.hash.startsWith('#/watch/')) {
+    if (previous) history.back();
+    else {
+      history.replaceState(null, '', '#/');
+      router();
+    }
+  }
 }
 
 function playIndex(i) {
@@ -529,27 +655,23 @@ function playIndex(i) {
   saveProgress();
   flushProgress();
   state.index = i;
-  video.oncanplay = null;
-  video.src = state.playlist[i].url;
-  bufferEl.style.width = '0%';
-  setProgressUI(0);
-  showLoading();
-  video.load();
-  video.play();
-  updatePlayerUI();
-  const epData = state.playlist[i];
-  const want = `#/watch/${state.currentArc.season}/${epData.ep}/${epData.lang}`;
-  if (location.hash !== want) location.hash = want;
+  const ep = state.playlist[i];
+  const checkpoint = getCW()[cwKey(state.currentArc.season, ep.ep, ep.lang)];
+  state.resumeFrom = checkpoint && !isClearedProgress(checkpoint) ? checkpoint : null;
+  openPlayer();
 }
 
-function togglePlay() { if (video.paused) video.play(); else video.pause(); }
+function togglePlay() {
+  if (video.paused) startPlayback();
+  else video.pause();
+}
 
 let progressTimer;
 let writingProgress = false;
 let storeDuration = true;
 
 function scheduleProgress() {
-  if (!currentUser || progressTimer) return;
+  if (!currentUser || progressTimer || !navigator.onLine) return;
   progressTimer = setTimeout(flushProgress, CW_SYNC_INTERVAL);
 }
 
@@ -583,7 +705,7 @@ async function flushProgress() {
   clearTimeout(progressTimer);
   progressTimer = null;
   const userId = currentUser?.id;
-  if (writingProgress || !userId || !supabaseClient) return;
+  if (writingProgress || !userId || !supabaseClient || !navigator.onLine) return;
   writingProgress = true;
   try {
     for (const [key, item] of Object.entries(getCW())) {
@@ -594,6 +716,7 @@ async function flushProgress() {
       const map = getCW();
       if (map[key]?.lastWatched === item.lastWatched && map[key].time === item.time) {
         if (isClearedProgress(item)) {
+          progressRead++;
           delete map[key];
         } else {
           map[key].pending = false;
@@ -615,10 +738,10 @@ let lastSample;
 let savedPlaybackStart = false;
 function saveProgress({ starting = false } = {}) {
   const arc = state.currentArc;
-  if (!arc) return;
+  if (!arc || overlay.classList.contains('hidden') || !savedPlaybackStart || seeking) return;
   const ep = state.playlist[state.index];
   if (!ep || video.currentSrc !== new URL(ep.url, document.baseURI).href ||
-      !Number.isFinite(video.duration) || (!starting && video.currentTime <= 0)) return;
+      !Number.isFinite(video.duration) || video.duration <= 0 || (!starting && video.currentTime <= 0)) return;
   // Zero clears Continue Watching, so a newly started episode saves at one second.
   const time = Math.max(1, video.currentTime);
   const key = cwKey(arc.season, ep.ep, ep.lang);
@@ -684,19 +807,30 @@ document.addEventListener('click', (e) => {
 
 /* ============ Router ============ */
 function router() {
+  if (!state.data || !bootReady) return;
   const h = location.hash;
-  if (h.startsWith('#/watch')) {
-    if (overlay.classList.contains('hidden')) {
-      const parts = h.split('/');
-      if (parts.length >= 5) {
-        playEpisode(parts[2], parts[3], parts[4]);
-      } else {
-        location.hash = '#/';
+  const watch = /^#\/watch\/(\d+)\/(\d+)\/(Dub|Sub)$/.exec(h);
+  if (watch) {
+    const [, season, number, lang] = watch;
+    const arc = state.data.arcs.find(a => a.season === Number(season));
+    if (arc?.episodes.some(ep => ep.ep === Number(number) && ep.lang === lang && ep.url)) {
+      const active = state.playlist[state.index];
+      if (overlay.classList.contains('hidden') || state.currentArc !== arc ||
+          active?.ep !== Number(number) || active?.lang !== lang) {
+        closeModal();
+        closeSyncModal();
+        playEpisode(season, number, lang, true);
       }
+      return;
     }
-    return;
+    showToast('This episode is unavailable.');
+    history.replaceState(null, '', arc ? '#/arc/' + arc.season : '#/');
+  } else if (h.startsWith('#/watch')) {
+    history.replaceState(null, '', '#/');
   }
-  if (h.startsWith('#/arc/')) renderArc(h.split('/')[2]);
+  closePlayer(false);
+  closeModal();
+  if (location.hash.startsWith('#/arc/')) renderArc(location.hash.split('/')[2]);
   else renderHome();
   renderNav();
   window.scrollTo(0, 0);
@@ -742,9 +876,12 @@ function showControls() {
   overlay.classList.remove('controls-hidden');
   resetIdleTimer();
 }
+overlay.addEventListener('focusin', showControls);
 function resetIdleTimer() {
   clearTimeout(idleTimer);
-  if (video.paused || video.ended || tooltipEl.classList.contains('visible') || !episodeMenu.classList.contains('hidden')) return;
+  if (video.paused || video.ended || !$('player-error').classList.contains('hidden') ||
+      tooltipEl.classList.contains('visible') ||
+      !episodeMenu.classList.contains('hidden') || !settingsMenu.classList.contains('hidden')) return;
   idleTimer = setTimeout(() => {
     if (!video.paused && !video.ended) overlay.classList.add('controls-hidden');
   }, CONTROLS_IDLE_MS);
@@ -775,7 +912,12 @@ function handleTouchTap(event) {
   tapTimer = setTimeout(() => {
     lastTap = null;
     if (holdSource !== null) return;
-    if (overlay.classList.contains('controls-hidden')) showControls();
+    if (!settingsMenu.classList.contains('hidden')) {
+      settingsMenu.classList.add('hidden');
+      showControls();
+      return;
+    }
+    if (video.paused || video.ended || overlay.classList.contains('controls-hidden')) showControls();
     else overlay.classList.add('controls-hidden');
   }, 300);
 }
@@ -853,7 +995,7 @@ for (const surface of [video, $('player-clicklayer')]) {
   });
 }
 
-$('player-back').addEventListener('click', closePlayer);
+$('player-back').addEventListener('click', () => closePlayer());
 $('btn-play').addEventListener('click', togglePlay);
 $('btn-prev').addEventListener('click', () => playIndex(state.index - 1));
 $('btn-next').addEventListener('click', () => playIndex(state.index + 1));
@@ -865,13 +1007,24 @@ $('btn-skip-intro').addEventListener('click', () => {
   video.currentTime = introEnd;
   updateSkipIntro();
 });
-$('btn-volume').addEventListener('click', () => { video.muted = !video.muted; syncVolumeUI(); });
+let lastAudibleVolume = 1;
+$('btn-volume').addEventListener('click', () => {
+  if (!video.volume) {
+    video.volume = lastAudibleVolume;
+    video.muted = false;
+  } else video.muted = !video.muted;
+  syncVolumeUI();
+});
 $('volume').addEventListener('input', () => {
   video.volume = Number($('volume').value);
   video.muted = video.volume === 0;
   syncVolumeUI();
-  try { localStorage.setItem(VOL_KEY, String(video.volume)); } catch {}
-});$('btn-full').addEventListener('click', () => {
+});
+video.addEventListener('volumechange', () => {
+  syncVolumeUI();
+  writeSetting(VOL_KEY, String(video.volume));
+});
+$('btn-full').addEventListener('click', () => {
   if (document.fullscreenElement || document.webkitFullscreenElement) {
     if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
     else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
@@ -972,6 +1125,13 @@ for (const type of ['click', 'focusin']) {
 /* Episode overview in player */
 const playerInfo = $('player-info');
 let piWasPlaying = false;
+function setPlayerInfoVisible(visible) {
+  playerInfo.classList.toggle('showing', visible);
+  playerInfo.inert = !visible;
+  controls.inert = visible;
+  topbar.inert = visible;
+  if (visible) $('pi-close').focus();
+}
 function showPlayerInfo(ep, lang) {
   closeEpisodePicker();
   const arc = state.currentArc;
@@ -987,7 +1147,7 @@ function showPlayerInfo(ep, lang) {
       <img class="ep-modal-poster" src="${esc(arc.poster)}" alt="" />
       <div class="ep-modal-meta">
         <div class="ep-modal-arc">${esc(arc.name)} · Episode ${String(ep).padStart(2, '0')}</div>
-        <h2 class="ep-modal-title">${esc(e.title)}</h2>
+        <h2 class="ep-modal-title">${esc(e.title || 'Episode ' + e.ep)}</h2>
         <div class="ep-modal-lang">${lang} audio${e.filler ? ' · Filler' : ''}${e.alt ? ' · Alt' : ''}</div>
       </div>
     </div>
@@ -1000,24 +1160,30 @@ function showPlayerInfo(ep, lang) {
         ${e.manga ? `<div class="adapt-row"><span class="adapt-icon">📖</span> Manga Chapters: <b>${esc(e.manga)}</b></div>` : ''}
       </div>` : ''}
     <div class="ep-modal-actions">
-      <button class="btn btn-primary" onclick="piPlay(${ep},'${lang}')">▶ &nbsp;Play</button>
+      <button class="btn btn-primary" onclick="piPlay(${ep},'${lang}')" ${e.url ? '' : 'disabled'}>${e.url ? '▶ Play' : 'Video unavailable'}</button>
       ${langBtns}
     </div>
   `;
-  piWasPlaying = !video.paused;
+  if (!playerInfo.classList.contains('showing')) piWasPlaying = !video.paused;
+  settingsMenu.classList.add('hidden');
   video.pause();
-  playerInfo.classList.add('showing');
+  setPlayerInfoVisible(true);
 }
 window.switchPlayerInfo = function (ep, lang) { showPlayerInfo(ep, lang); };
 function hidePlayerInfo() {
-  playerInfo.classList.remove('showing');
-  if (piWasPlaying && !video.ended) video.play();
+  setPlayerInfoVisible(false);
+  $('player-overview').focus();
+  if (piWasPlaying && !video.ended) startPlayback();
 }
 window.piPlay = function (ep, lang) {
-  hidePlayerInfo();
-  const epObj = state.playlist.find(p => p.ep === ep && p.lang === lang);
-  const idx = epObj ? state.playlist.indexOf(epObj) : state.index;
-  if (idx >= 0) playIndex(idx);
+  const active = state.playlist[state.index];
+  if (ep === active.ep && lang === active.lang) {
+    setPlayerInfoVisible(false);
+    $('player-overview').focus();
+    startPlayback();
+    return;
+  }
+  playEpisode(state.currentArc.season, ep, lang, true);
 };
 $('pi-close').addEventListener('click', hidePlayerInfo);
 playerInfo.addEventListener('click', (e) => { if (e.target === playerInfo) hidePlayerInfo(); });
@@ -1033,8 +1199,10 @@ $('btn-pip').addEventListener('click', togglePiP);
 function togglePiP() {
   if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); return; }
   if (video.requestPictureInPicture) {
-    video.requestPictureInPicture().catch((err) => console.warn('PiP error:', err));
-  }
+    video.requestPictureInPicture().catch(() => showToast('Picture in Picture is unavailable.'));
+  } else if (video.webkitSupportsPresentationMode?.('picture-in-picture')) {
+    video.webkitSetPresentationMode(video.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
+  } else showToast('Picture in Picture is unavailable.');
 }
 video.addEventListener('enterpictureinpicture', () => $('btn-pip').classList.add('is-paused'));
 video.addEventListener('leavepictureinpicture', () => $('btn-pip').classList.remove('is-paused'));
@@ -1064,35 +1232,47 @@ $('btn-settings').addEventListener('click', (e) => {
     settingsRoot.classList.remove('hidden');
   }
   settingsMenu.classList.toggle('hidden');
+  showControls();
 });
 document.addEventListener('click', (e) => {
-  if (!settingsWrap.contains(e.target)) settingsMenu.classList.add('hidden');
+  if (!settingsMenu.classList.contains('hidden') && !settingsWrap.contains(e.target)) {
+    settingsMenu.classList.add('hidden');
+    resetIdleTimer();
+  }
 });
 let selectedSpeed = 1;
 settingsMenu.querySelectorAll('.speed-opts .speed-opt[data-speed]').forEach(btn => {
   btn.addEventListener('click', () => {
     selectedSpeed = Number(btn.dataset.speed);
+    video.defaultPlaybackRate = selectedSpeed;
     video.playbackRate = selectedSpeed;
     settingsMenu.querySelectorAll('.speed-opts .speed-opt[data-speed]').forEach(b => b.classList.toggle('active', b === btn));
   });
 });
 // Volume boost via a WebAudio gain node (allows >100%)
-let boostGainValue = Number(localStorage.getItem('onepace.boost') || '1');
+const savedGain = Number(readSetting('onepace.boost'));
+let boostGainValue = savedGain >= 0.5 && savedGain <= 3 ? savedGain : 1;
 let audioCtx = null, gainNode = null, mediaSource = null;
 function ensureBoostGraph() {
   if (audioCtx) return;
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
-  audioCtx = new AC();
-  mediaSource = audioCtx.createMediaElementSource(video);
-  gainNode = audioCtx.createGain();
-  gainNode.gain.value = boostGainValue;
-  mediaSource.connect(gainNode);
-  gainNode.connect(audioCtx.destination);
+  try {
+    audioCtx = new AC();
+    gainNode = audioCtx.createGain();
+    gainNode.gain.value = boostGainValue;
+    gainNode.connect(audioCtx.destination);
+    mediaSource = audioCtx.createMediaElementSource(video);
+    mediaSource.connect(gainNode);
+  } catch {
+    audioCtx?.close().catch(() => {});
+    audioCtx = gainNode = null;
+    showToast('Volume boost is unavailable on this device.');
+  }
 }
 function setVolumeBoost(val) {
   boostGainValue = val;
-  localStorage.setItem('onepace.boost', String(val));
+  writeSetting('onepace.boost', String(val));
   if (gainNode) gainNode.gain.value = val;
 }
 const boostSlider = $('boost');
@@ -1103,13 +1283,15 @@ function updateBoostUI() {
 }
 boostSlider.addEventListener('input', () => {
   ensureBoostGraph();
-  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  if (!audioCtx) { updateBoostUI(); return; }
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
   setVolumeBoost(Number(boostSlider.value));
   boostValueEl.textContent = Math.round(boostGainValue * 100) + '%';
 });
 updateBoostUI();
 
 function syncVolumeUI() {
+  if (video.volume > 0) lastAudibleVolume = video.volume;
   const muted = video.muted || video.volume === 0;
   $('volume').value = video.muted ? 0 : video.volume;
   $('vol-icon-on').style.display = muted ? 'none' : 'block';
@@ -1229,14 +1411,18 @@ function hideScrubTooltip() {
 
 function seekFromEvent(clientX) {
   const r = progress.getBoundingClientRect();
+  if (!r.width) return 0;
   const frac = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
   return frac;
 }
-function setProgressUI(frac, seekTime) {
+function setProgressUI(frac) {
   playedEl.style.width = (frac * 100) + '%';
   handleEl.style.left = (frac * 100) + '%';
+  progress.setAttribute('aria-valuenow', Math.round(frac * 100));
+  progress.setAttribute('aria-valuetext', fmt(frac * video.duration));
 }
 function updateProgressUI() {
+  if (seeking) return;
   const dur = video.duration || 0;
   const cur = video.currentTime || 0;
   const frac = dur ? cur / dur : 0;
@@ -1245,12 +1431,13 @@ function updateProgressUI() {
 }
 
 progress.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || seeking || !Number.isFinite(video.duration) || !video.duration) return;
   seeking = true;
   progress.classList.add('dragging');
   progress.setPointerCapture(e.pointerId);
   const frac = seekFromEvent(e.clientX);
+  // Preview during a drag. Commit only the released position to playback and sync.
   showScrubTooltip(frac);
-  if (video.duration) video.currentTime = frac * video.duration;
   setProgressUI(frac);
   showControls();
   e.preventDefault();
@@ -1258,10 +1445,7 @@ progress.addEventListener('pointerdown', (e) => {
 progress.addEventListener('pointermove', (e) => {
   const frac = seekFromEvent(e.clientX);
   showScrubTooltip(frac);
-  if (seeking) {
-    if (video.duration) video.currentTime = frac * video.duration;
-    setProgressUI(frac);
-  }
+  if (seeking) setProgressUI(frac);
 });
 progress.addEventListener('pointerleave', () => {
   if (!seeking) hideScrubTooltip();
@@ -1278,6 +1462,7 @@ progress.addEventListener('pointerup', (e) => {
 });
 function cancelScrub() {
   seeking = false;
+  updateProgressUI();
   progress.classList.remove('dragging');
   hideScrubTooltip();
 }
@@ -1297,15 +1482,33 @@ video.addEventListener('timeupdate', () => {
   }
   queueAniListProgress();
 });
-video.addEventListener('progress', () => {
+function updateBuffer() {
   const dur = video.duration || 0;
-  if (!dur || !video.buffered.length) return;
-  const buffered = video.buffered.end(video.buffered.length - 1);
+  if (!dur || !video.buffered.length) {
+    bufferEl.style.width = '0%';
+    return;
+  }
+  let buffered = video.currentTime;
+  for (let i = 0; i < video.buffered.length; i++) {
+    if (video.buffered.start(i) <= video.currentTime && video.buffered.end(i) >= video.currentTime) {
+      buffered = video.buffered.end(i);
+      break;
+    }
+  }
   bufferEl.style.width = Math.min(100, buffered / dur * 100) + '%';
-});
-video.addEventListener('error', clearScrubPreviews);
-video.addEventListener('loadedmetadata', () => {
+}
+video.addEventListener('progress', updateBuffer);
+video.addEventListener('error', () => {
   clearScrubPreviews();
+  showPlaybackError();
+});
+video.addEventListener('loadedmetadata', () => {
+  if (overlay.classList.contains('hidden')) return;
+  clearScrubPreviews();
+  const saved = state.resumeFrom;
+  state.resumeFrom = null;
+  if (saved?.time > 3 && saved.time < video.duration - 5) video.currentTime = saved.time;
+  video.playbackRate = boosting ? 2 : selectedSpeed;
   if (video.currentSrc && Number.isFinite(video.duration) && video.duration > 0) {
     scrubPreviews = loadScrubPreviews(video.currentSrc, video.duration);
   }
@@ -1314,6 +1517,8 @@ video.addEventListener('loadedmetadata', () => {
   resetIdleTimer();
 });
 video.addEventListener('playing', () => {
+  if (overlay.classList.contains('hidden') || video.paused) return;
+  $('player-error').classList.add('hidden');
   hideLoading();
   $('btn-next-arc').classList.add('hidden');
   if (!savedPlaybackStart) {
@@ -1332,6 +1537,9 @@ video.addEventListener('waiting', () => {
 video.addEventListener('seeking', showLoading);
 video.addEventListener('seeked', () => {
   hideLoading();
+  updateBuffer();
+  updateProgressUI();
+  updateSkipIntro();
   saveProgress();
   queueAniListProgress();
 });
@@ -1349,15 +1557,17 @@ function upcomingArc() {
 $('btn-next-arc').addEventListener('click', () => {
   const arc = upcomingArc();
   if (!arc) return;
-  const first = sortedEps({ episodes: arc.episodes.filter(ep => ep.url) }, 'all')[0];
+  const first = sortedEps({ episodes: arc.episodes.filter(ep => ep.url) }, 'all', state.playlist[state.index].lang)[0];
   if (first) {
     playEpisode(arc.season, first.ep, first.lang, true);
   } else {
-    closePlayer();
-    location.hash = `#/arc/${arc.season}`;
+    closePlayer(false);
+    history.replaceState(null, '', `#/arc/${arc.season}`);
+    router();
   }
 });
 video.addEventListener('ended', () => {
+  if (overlay.classList.contains('hidden')) return;
   saveProgress();
   flushProgress();
   queueAniListProgress();
@@ -1374,11 +1584,10 @@ function moveToastContainer() {
   const parent = document.fullscreenElement || document.webkitFullscreenElement || document.body;
   if (container.parentNode !== parent) parent.appendChild(container);
 }
-document.addEventListener('webkitfullscreenchange', moveToastContainer);
-document.addEventListener('fullscreenchange', () => {
+function updateFullscreen() {
   moveToastContainer();
   resetIdleTimer();
-  const isFS = !!document.fullscreenElement;
+  const isFS = !!(document.fullscreenElement || document.webkitFullscreenElement);
   const expandIcon = document.querySelector('#btn-full .ico:not(.ico-fullscreen-exit)');
   const collapseIcon = document.querySelector('#btn-full .ico-fullscreen-exit');
   if (expandIcon) expandIcon.style.display = isFS ? 'none' : '';
@@ -1387,10 +1596,40 @@ document.addEventListener('fullscreenchange', () => {
   if (!isFS && !overlay.classList.contains('hidden') && playerInfo.classList.contains('showing')) {
     hidePlayerInfo();
   }
-});
+}
+document.addEventListener('webkitfullscreenchange', updateFullscreen);
+document.addEventListener('fullscreenchange', updateFullscreen);
 $('modal-close').addEventListener('click', closeModal);
 $('modal-backdrop').addEventListener('click', closeModal);
 document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+  if ($('acknowledgments-dialog').open) return;
+  const dialog = document.querySelector('.modal:not(.hidden), .player-info.showing');
+  if (e.key === 'Tab' && dialog) {
+    const items = [...dialog.querySelectorAll('input,button,a[href]')].filter(item =>
+      !item.disabled && !item.closest('.hidden'));
+    const index = items.indexOf(document.activeElement);
+    if (index === -1 || (e.shiftKey ? index === 0 : index === items.length - 1)) {
+      e.preventDefault();
+      items[e.shiftKey ? items.length - 1 : 0]?.focus();
+    }
+    return;
+  }
+  if (dialog?.classList.contains('modal') && e.key !== 'Escape') return;
+  if (e.key === 'Escape') {
+    if (!$('auth-modal').classList.contains('hidden')) return closeAuthModal();
+    if (!$('sync-modal').classList.contains('hidden')) return closeSyncModal();
+    if ($('profile-menu')?.classList.contains('hidden') === false) {
+      $('profile-menu').classList.add('hidden');
+      return;
+    }
+    if (!settingsMenu.classList.contains('hidden')) {
+      settingsMenu.classList.add('hidden');
+      $('btn-settings').focus();
+      showControls();
+      return;
+    }
+  }
   if (!episodeMenu.classList.contains('hidden')) {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -1409,7 +1648,7 @@ document.addEventListener('keydown', (e) => {
       if (playerInfo.classList.contains('showing')) {
         e.preventDefault();
         hidePlayerInfo();
-      } else {
+      } else if (!document.fullscreenElement && !document.webkitFullscreenElement) {
         closePlayer();
       }
       return;
@@ -1418,9 +1657,11 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (overlay.classList.contains('hidden')) return;
+  if (e.target.matches?.('input, select, textarea, [contenteditable]')) return;
+  if (playerInfo.classList.contains('showing') && e.key.toLowerCase() !== 'c') return;
   // space: tap toggles pause, hold = 2x speed (after a short delay)
   if (e.key === ' ') {
-    if (e.target === $('btn-skip-intro') || e.target === $('btn-next-arc') || e.target === episodeToggle) return;
+    if (e.target.matches?.('button:focus-visible')) return;
     e.preventDefault();
     if (!e.repeat) startSpeedHold('space');
     return;
@@ -1436,14 +1677,29 @@ document.addEventListener('keydown', (e) => {
     $('player-overview').click();
     return;
   }
+  if (e.target === progress && ['Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+    e.preventDefault();
+    if (!Number.isFinite(video.duration)) return;
+    if (e.key === 'Home' || e.key === 'End') video.currentTime = e.key === 'Home' ? 0 : video.duration;
+    else video.currentTime = Math.max(0, Math.min(video.duration,
+      video.currentTime + (e.key === 'ArrowUp' ? 5 : -5) * video.playbackRate));
+    showControls();
+    return;
+  }
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
     e.preventDefault();
+    showControls();
     const direction = e.key === 'ArrowLeft' ? -1 : 1;
     const target = video.currentTime + direction * 5 * video.playbackRate;
     video.currentTime = Math.max(0, Math.min(video.duration || 0, target));
   }
-  else if (e.key === 'ArrowUp') { video.volume = Math.min(1, video.volume + 0.1); syncVolumeUI(); }
-  else if (e.key === 'ArrowDown') { video.volume = Math.max(0, video.volume - 0.1); syncVolumeUI(); }
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    video.volume = Math.max(0, Math.min(1, video.volume + (e.key === 'ArrowUp' ? 0.1 : -0.1)));
+    video.muted = video.volume === 0;
+    syncVolumeUI();
+    showControls();
+  }
 });
 document.addEventListener('keyup', (e) => {
   if (e.key !== ' ' || holdSource !== 'space') return;
@@ -1479,8 +1735,10 @@ async function fetchAniListUser() {
       state.anilistUser = json.data.Viewer.name;
       renderNav();
     } else if (res.status === 401) {
-      localStorage.removeItem('anilist.token');
-      state.anilistToken = null;
+      rejectedToken = token;
+      setAniListToken(null);
+      renderNav();
+      showToast('AniList session expired. Please reconnect from your profile.');
     }
   } catch (e) {
     console.error('AniList fetch error:', e);
@@ -1488,39 +1746,77 @@ async function fetchAniListUser() {
 }
 
 function connectAniList() {
-  const clientId = '48239';
-  const redirectUri = window.location.origin + window.location.pathname; 
-  window.location.href = `https://anilist.co/api/v2/oauth/authorize?client_id=${clientId}&response_type=token`;
+  if (!currentUser) return;
+  try {
+    sessionStorage.setItem(linkKey, JSON.stringify({ userId: currentUser.id, expires: Date.now() + 15 * 60000 }));
+  } catch {
+    showToast('Allow session storage to connect AniList.');
+    return;
+  }
+  location.href = 'https://anilist.co/api/v2/oauth/authorize?client_id=48239&response_type=token';
 }
 
-async function disconnectAniList() {
-  if (confirm('Are you sure you want to disconnect AniList?')) {
-    state.anilistToken = null;
-    state.anilistUser = null;
-    localStorage.removeItem('anilist.token');
-    if (supabaseClient && currentUser) {
-      await supabaseClient.auth.updateUser({ data: { anilistToken: null } });
-    }
+function setAniListToken(token) {
+  if (token === state.anilistToken) return;
+  state.anilistToken = token;
+  state.anilistUser = null;
+  aniListQueue = null;
+  aniListRetryAt = 0;
+  syncedAniListToken = null;
+  syncedAniListProgress = 0;
+  aniListLookup?.abort();
+  $('sync-anilist').classList.toggle('hidden', !token);
+  $('sync-input').value = '';
+  $('sync-result').textContent = '';
+  $('sync-anilist-status').textContent = '';
+  if (token) fetchAniListUser();
+}
+
+async function saveAniListLink(userId, token) {
+  if (currentUser?.id !== userId) return;
+  try {
+    const { error } = await supabaseClient.auth.updateUser({ data: { anilistToken: token } });
+    if (error) throw error;
+    if (currentUser?.id !== userId) return;
+    rejectedToken = null;
+    setAniListToken(token);
     renderNav();
-    showToast('AniList disconnected.');
+    showToast(token ? 'AniList connected.' : 'AniList disconnected.');
+  } catch {
+    if (currentUser?.id === userId) showToast('Could not update your AniList connection. Try again.');
+  }
+}
+
+function disconnectAniList() {
+  if (currentUser && confirm('Are you sure you want to disconnect AniList?')) {
+    return saveAniListLink(currentUser.id, null);
   }
 }
 
 let aniListQueue;
+let rejectedToken;
+let aniListRetryAt = 0;
+let aniListLookup;
 let syncedAniListToken;
 let syncedAniListProgress = 0;
 const ANILIST_SYNC_THRESHOLD = 0.975;
 
+function animeRanges(value) {
+  // Ignore labelled references such as "312 (Intro)".
+  return (value || '').split(',').flatMap(part => {
+    const match = part.trim().match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/);
+    return match ? [[Number(match[1]), Number(match[2] || match[1])]] : [];
+  });
+}
+
 function getAniListEpisodeProgress(arc, episode) {
-  const ranges = value => Array.from((value || '').matchAll(/(\d+)(?:\s*-\s*(\d+))?/g),
-    ([, start, end]) => [Number(start), Number(end ?? start)]);
-  const episodeRanges = ranges(episode.anime);
+  const episodeRanges = animeRanges(episode.anime);
   if (!episodeRanges.length) return 0;
 
   // Credit a shared anime episode when its last One Pace cut is watched.
   const laterRanges = state.data.arcs.slice(state.data.arcs.indexOf(arc)).flatMap(laterArc =>
     laterArc.episodes.filter(later => laterArc !== arc || later.ep > episode.ep)
-      .flatMap(later => ranges(later.anime)));
+      .flatMap(later => animeRanges(later.anime)));
   episodeRanges.sort((a, b) => b[1] - a[1]);
   let progress = 0;
   for (const [start, end] of episodeRanges) {
@@ -1535,14 +1831,14 @@ function getAniListEpisodeProgress(arc, episode) {
 }
 
 function queueAniListProgress() {
-  if (!savedPlaybackStart || !Number.isFinite(video.duration) || video.duration <= 0 ||
+  if (seeking || video.seeking || !savedPlaybackStart || !Number.isFinite(video.duration) || video.duration <= 0 ||
       video.currentTime < video.duration * ANILIST_SYNC_THRESHOLD) return;
   const token = state.anilistToken;
   const ep = state.playlist[state.index];
   if (!token || !ep?.anime || overlay.classList.contains('hidden') ||
       video.currentSrc !== new URL(ep.url, document.baseURI).href) return;
   const progress = state.aniListEpisodeProgress;
-  if (!progress || (token === syncedAniListToken && progress <= syncedAniListProgress)) return;
+  if (!progress || Date.now() < aniListRetryAt || (token === syncedAniListToken && progress <= syncedAniListProgress)) return;
   if (aniListQueue?.token === token) {
     aniListQueue.progress = Math.max(aniListQueue.progress, progress);
     return;
@@ -1586,7 +1882,10 @@ async function drainAniListQueue(queue) {
       }
     }
   } catch (error) {
-    if (token === state.anilistToken) showToast('Could not sync progress to AniList.');
+    if (token === state.anilistToken) {
+      aniListRetryAt = Date.now() + 30000;
+      showToast('Could not sync progress to AniList.');
+    }
     console.error('AniList sync error:', error);
   } finally {
     if (aniListQueue === queue) aniListQueue = null;
@@ -1608,48 +1907,48 @@ function showToast(msg) {
 }
 
 /* ============ Boot ============ */
+let bootReady = false;
+let resolveInitialSession;
+const initialSession = new Promise(resolve => { resolveInitialSession = resolve; });
+async function prepareWatchRoute() {
+  await initialSession;
+  if (currentUser) await syncProgressFromDB();
+}
+
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch((err) => console.warn('SW error:', err));
 }
 (async () => {
   try {
-    const hash = location.hash;
-    if (hash.includes('access_token=')) {
-      const params = new URLSearchParams(hash.substring(1));
-      const token = params.get('access_token');
-      if (token && !params.has('type')) {
-        try { localStorage.setItem('anilist.token', token); state.anilistToken = token; } catch {}
-        location.hash = '#/';
-      }
+    await loadData();
+    // Give a direct watch URL a chance to restore this account's latest checkpoint.
+    // A disconnected account service must not hold the player on the splash screen.
+    const watchRoute = location.hash.startsWith('#/watch/') && supabaseClient;
+    if (watchRoute) {
+      await Promise.race([prepareWatchRoute(), new Promise(resolve => setTimeout(resolve, 2500))]);
     }
-    if (state.anilistToken) {
-      fetchAniListUser();
-    }
-
-    const [data] = await Promise.all([
-      loadData(),
-      new Promise((res) => setTimeout(res, 1000))
-    ]);
+    bootReady = true;
     try {
-      const savedVol = localStorage.getItem(VOL_KEY);
-      if (savedVol !== null) {
+      const savedVol = readSetting(VOL_KEY);
+      if (savedVol !== null && Number(savedVol) >= 0 && Number(savedVol) <= 1) {
         video.volume = Number(savedVol);
         $('volume').value = savedVol;
         syncVolumeUI();
       }
     } catch {}
     
-    if (currentUser) {
-      await syncProgressFromDB();
-    }
-    
     router();
     hideSplash();
+    if (currentUser && !watchRoute) syncProgressFromDB();
   } catch (err) {
-    const s = document.getElementById('splash');
-    if (s) {
-      s.innerHTML += `<div style="color:red; background: black; padding: 20px; position: relative; z-index: 9999;">BOOT ERROR: ${err.message || err}<br/>${err.stack || ''}</div>`;
-    }
+    console.error('Catalog startup failed', err);
+    const splash = $('splash');
+    splash.textContent = 'Could not load the episode catalog.';
+    const retry = document.createElement('button');
+    retry.className = 'btn btn-primary';
+    retry.textContent = 'Retry';
+    retry.onclick = () => location.reload();
+    splash.append(retry);
   }
 })();
 
@@ -1698,12 +1997,12 @@ function setAuthMode(mode) {
 
 window.openAuthModal = function(mode = 'signin') {
   setAuthMode(mode);
-  authModal.classList.remove('hidden');
+  presentDialog(authModal);
   (mode === 'recovery' ? authPassword : authEmail).focus();
 };
 window.closeAuthModal = function() {
   authPassword.value = '';
-  authModal.classList.add('hidden');
+  dismissDialog(authModal);
 };
 $('auth-close').addEventListener('click', closeAuthModal);
 $('auth-backdrop').addEventListener('click', closeAuthModal);
@@ -1770,10 +2069,13 @@ authForm.addEventListener('submit', async (e) => {
 });
 
 window.signOut = async function() {
-  state.anilistToken = null;
-  state.anilistUser = null;
-  localStorage.removeItem('anilist.token');
-  if (supabaseClient) await supabaseClient.auth.signOut();
+  if (!supabaseClient) return;
+  try {
+    const { error } = await supabaseClient.auth.signOut();
+    if (error) throw error;
+  } catch {
+    showToast('Could not sign out. Try again.');
+  }
 };
 
 let progressRead = 0;
@@ -1782,35 +2084,36 @@ async function syncProgressFromDB() {
   if (!userId || !supabaseClient || !state.data) return;
   const read = ++progressRead;
   const beforeRead = getCW();
-  const { data, error } = await supabaseClient.from('user_progress').select('*').eq('user_id', userId);
-  if (userId !== currentUser?.id || read !== progressRead) return;
-  if (error) {
+  let rows;
+  try {
+    const { data, error } = await supabaseClient.from('user_progress').select('*').eq('user_id', userId);
+    if (error) throw error;
+    rows = data;
+  } catch (error) {
     console.error('Failed to fetch progress:', error);
     return;
   }
+  if (userId !== currentUser?.id || read !== progressRead) return;
+  if (!Array.isArray(rows)) return;
 
   const map = getCW();
   let changed = false;
   const remoteKeys = new Set();
-  for (const row of data) {
+  for (const row of rows) {
     const key = cwKey(row.season, row.ep, row.lang);
     remoteKeys.add(key);
     const local = map[key];
     const lastWatched = Date.parse(row.updated_at) || 0;
-    if (local && local.lastWatched > lastWatched) {
-      if (local.legacy && local.time > 0) {
-        delete local.legacy;
-        local.pending = true;
-        changed = true;
-      }
-      continue;
-    }
+    // Do not resurrect a removal confirmed while this read was in flight.
+    if (!local && beforeRead[key] && beforeRead[key].lastWatched >= lastWatched) continue;
+    if (local && (local.lastWatched > lastWatched ||
+        (local.pending && local.lastWatched === lastWatched))) continue;
     if (local?.synced && local.lastWatched === lastWatched &&
         (!row.duration || local.duration === row.duration)) continue;
     const arc = state.data.arcs.find(a => a.season === Number(row.season));
     const ep = arc?.episodes.find(e => e.ep === Number(row.ep) && e.lang === row.lang);
-    if (!ep) continue;
-    const duration = row.duration || local?.duration || null;
+    if (!ep || row.time == null || !Number.isFinite(Number(row.time)) || row.time < 0) continue;
+    const duration = Number(row.duration) || local?.duration || null;
     changed = true;
     map[key] = {
       synced: true, season: arc.season, ep: ep.ep, lang: ep.lang,
@@ -1836,11 +2139,16 @@ async function syncProgressFromDB() {
 function refreshContinueWatching() {
   if (!state.data) return;
   if (!location.hash || location.hash === '#/') renderHome();
-  else if (location.hash.startsWith('#/arc/')) renderArc(location.hash.split('/')[2]);
+  else if (location.hash.startsWith('#/arc/')) {
+    const lang = document.querySelector('.filter-btn.active')?.dataset.lang;
+    const season = location.hash.split('/')[2];
+    renderArc(season);
+    if (lang && lang !== 'all') setLangFilter(season, lang);
+  }
 }
 
 setInterval(() => {
-  if (!document.hidden && !location.hash.startsWith('#/watch')) syncProgressFromDB();
+  if (navigator.onLine && !document.hidden && !location.hash.startsWith('#/watch')) syncProgressFromDB();
 }, 30000);
 window.addEventListener('online', syncProgressFromDB);
 document.addEventListener('visibilitychange', () => {
@@ -1858,9 +2166,13 @@ window.addEventListener('pagehide', () => {
 
 if (supabaseClient) {
   supabaseClient.auth.onAuthStateChange((event, session) => {
+    resolveInitialSession();
     const previousUserId = currentUser?.id;
     currentUser = session?.user || null;
-    if (previousUserId !== currentUser?.id) refreshContinueWatching();
+    if (previousUserId !== currentUser?.id) {
+      progressRead++;
+      refreshContinueWatching();
+    }
     if (event === 'PASSWORD_RECOVERY' && currentUser) openAuthModal('recovery');
     if (event === 'SIGNED_OUT' && authMode === 'recovery') {
       openAuthModal('reset');
@@ -1868,37 +2180,31 @@ if (supabaseClient) {
       authError.classList.remove('hidden');
     }
     
-    if (currentUser) {
-      const localToken = localStorage.getItem('anilist.token');
-      const metaToken = currentUser.user_metadata?.anilistToken;
-      
-      if (localToken && localToken !== metaToken) {
-        state.anilistToken = localToken;
-        const userId = currentUser.id;
-        // Supabase still holds the auth lock while it dispatches this event.
-        setTimeout(() => {
-          if (currentUser?.id === userId && state.anilistToken === localToken &&
-              currentUser.user_metadata?.anilistToken !== localToken) {
-            supabaseClient.auth.updateUser({ data: { anilistToken: localToken } });
-          }
-        }, 0);
-      } else if (metaToken) {
-        state.anilistToken = metaToken;
-        localStorage.setItem('anilist.token', metaToken);
+    if (previousUserId !== currentUser?.id) {
+      // Never attribute a running episode to a different account.
+      if (previousUserId && !overlay.classList.contains('hidden')) {
+        savedPlaybackStart = false;
+        closePlayer();
       }
-      
-      if (state.anilistToken && !state.anilistUser) fetchAniListUser();
-      if (!video.paused && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) queueAniListProgress();
-    } else if (event === 'SIGNED_OUT') {
-      state.anilistToken = null;
-      state.anilistUser = null;
-      localStorage.removeItem('anilist.token');
+      lastSample = null;
+      setAniListToken(null);
     }
-    
+    const token = currentUser?.user_metadata?.anilistToken || null;
+    setAniListToken(token === rejectedToken ? null : token);
+    if (pendingLink && (currentUser || event === 'INITIAL_SESSION')) {
+      const link = pendingLink;
+      pendingLink = null;
+      if (link.userId === currentUser?.id && link.token) {
+        // Wait for the auth callback to release its lock.
+        setTimeout(() => saveAniListLink(link.userId, link.token), 0);
+      } else showToast('Sign back into the original profile to connect AniList.');
+    }
+    if (currentUser && !video.paused) queueAniListProgress();
+
     renderNav();
     if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'PASSWORD_RECOVERY') {
-      if (state.data) {
-        syncProgressFromDB();
+      if (bootReady) {
+        setTimeout(syncProgressFromDB, 0);
       }
     }
   });
@@ -1912,17 +2218,17 @@ function hideSplash() {
 }
 
 /* ============ Sync Feature ============ */
-let aniListLookup;
-
 function openSyncModal() {
   $('sync-anilist').classList.toggle('hidden', !state.anilistToken);
-  document.getElementById('sync-modal').classList.remove('hidden');
-  setTimeout(() => document.getElementById('sync-input').focus(), 50);
+  presentDialog($('sync-modal'));
+  $('sync-input').focus();
 }
 function closeSyncModal() {
   aniListLookup?.abort();
   $('sync-anilist-status').textContent = '';
-  document.getElementById('sync-modal').classList.add('hidden');
+  $('sync-input').value = '';
+  $('sync-result').textContent = '';
+  dismissDialog($('sync-modal'));
 }
 
 async function findAniListEpisode() {
@@ -1976,69 +2282,39 @@ function findSyncEpisode(fromAniList = false) {
   aniListLookup?.abort();
   $('sync-anilist-status').textContent = '';
   const input = document.getElementById('sync-input').value;
-  const num = parseInt(input, 10);
+  const num = Number(input);
   const resultDiv = document.getElementById('sync-result');
-  if (isNaN(num) || num <= 0) {
+  if (!Number.isSafeInteger(num) || num <= 0) {
     resultDiv.innerHTML = `<div style="color: var(--red);">Please enter a valid episode number.</div>`;
     return;
   }
   
-  let match = null;
-  let isEnd = false;
-  for (const arc of state.data.arcs) {
-    for (const ep of arc.episodes) {
-      if (!ep.anime) continue;
-      
-      let maxNum = 0;
-      const parts = ep.anime.split(',').map(s => s.trim());
-      for (const part of parts) {
-        if (part.includes('-')) {
-          const end = parseInt(part.split('-')[1], 10);
-          if (end > maxNum) maxNum = end;
-        } else {
-          const single = parseInt(part, 10);
-          if (single > maxNum) maxNum = single;
-        }
-      }
-
-      for (const part of parts) {
-        if (part.includes('-')) {
-          const [start, end] = part.split('-').map(s => parseInt(s, 10));
-          if (num >= start && num <= end) {
-            match = { arc, ep };
-            isEnd = (num === maxNum);
-            break;
-          }
-        } else {
-          const single = parseInt(part, 10);
-          if (num === single) {
-            match = { arc, ep };
-            isEnd = (num === maxNum);
-            break;
-          }
-        }
-      }
-      if (match) break;
+  // Primary coverage wins over a flash-forward or recap in another cut.
+  const catalog = state.data.arcs.flatMap(arc => sortedEps(arc, 'all').map(ep => ({ arc, ep })));
+  let match;
+  for (const entry of catalog) {
+    const ranges = animeRanges(entry.ep.anime);
+    const part = ranges.findIndex(([start, end]) => num >= start && num <= end);
+    if (part < 0) continue;
+    if (!match) match = entry;
+    if (part === 0) {
+      match = entry;
+      break;
     }
-    if (match) break;
   }
 
-  let nextEp = null;
-  if (match && isEnd) {
-    const arcIdx = state.data.arcs.indexOf(match.arc);
-    let next = match.arc.episodes.find(e => e.ep === match.ep.ep + 1 && e.lang === match.ep.lang);
-    if (!next) next = match.arc.episodes.find(e => e.ep === match.ep.ep + 1);
-    
-    let nextArc = match.arc;
-    if (!next && arcIdx + 1 < state.data.arcs.length) {
-      nextArc = state.data.arcs[arcIdx + 1];
-      next = nextArc.episodes.find(e => e.ep === 1 && e.lang === match.ep.lang) || nextArc.episodes.find(e => e.ep === 1);
+  let nextEp;
+  if (match) {
+    const bounds = animeRanges(match.ep.anime).map(([, end]) => end);
+    const end = fromAniList ? getAniListEpisodeProgress(match.arc, match.ep) : Math.max(...bounds);
+    if (num >= end) {
+      const next = catalog[catalog.indexOf(match) + 1];
+      if (next?.ep.url) nextEp = next;
     }
-    if (next?.url) nextEp = { arc: nextArc, ep: next };
   }
 
   if (match) {
-    const highlightNext = fromAniList && nextEp !== null;
+    const highlightNext = fromAniList && Boolean(nextEp);
     resultDiv.innerHTML = `
       <div class="cw-card" style="flex-direction: row; align-items: stretch; height: auto; cursor: default; background: rgba(255,255,255,0.03);">
         <div class="cw-thumb" style="width: 120px;">
@@ -2046,19 +2322,24 @@ function findSyncEpisode(fromAniList = false) {
         </div>
         <div class="cw-body" style="padding: 16px;">
           <div class="cw-arc">${esc(match.arc.name)}</div>
-          <div class="cw-title">${esc(match.ep.title)}</div>
+          <div class="cw-title">${esc(match.ep.title || 'Episode ' + match.ep.ep)}</div>
           <div style="font-size: 11px; color: var(--text-dim); margin-top: 6px;">Covers anime eps: ${esc(match.ep.anime)}</div>
           <button class="btn ${highlightNext ? 'btn-secondary' : 'btn-primary'}" style="margin-top: 16px; align-self: flex-start; padding: 6px 14px; font-size: 13px;" onclick="closeSyncModal(); playEpisode(${match.arc.season}, ${match.ep.ep}, '${match.ep.lang}', true)" ${match.ep.url ? '' : 'disabled'}>
             ${match.ep.url ? `▶ Play Episode ${match.ep.ep}` : "Video unavailable"}
           </button>
           ${nextEp ? `
           <button class="btn ${highlightNext ? 'btn-primary' : 'btn-secondary'}" style="margin-top: 8px; align-self: flex-start; padding: 6px 14px; font-size: 13px;" onclick="closeSyncModal(); playEpisode(${nextEp.arc.season}, ${nextEp.ep.ep}, '${nextEp.ep.lang}', true)">
-            ▶ Play Next Episode (${nextEp.ep.ep})
+            ▶ Play Next Episode (${nextEp.arc === match.arc ? '' : esc(nextEp.arc.name) + ' · '}${nextEp.ep.ep})
           </button>` : ''}
         </div>
       </div>
     `;
   } else {
+    const arc = state.data.arcs.find(a => animeRanges(a.anime).some(([start, end]) => num >= start && num <= end));
+    if (arc) {
+      resultDiv.textContent = `Episode ${num} is in ${arc.name}. An exact One Pace cut is unavailable.`;
+      return;
+    }
     resultDiv.innerHTML = `
       <div style="color: var(--text-dim); font-size: 14px; text-align: center; padding: 24px; background: rgba(255,255,255,0.03); border-radius: 8px; border: 1px solid var(--border);">
         Unfortunately no One Pace episode has been released to cover episode ${num} at the moment.<br><br>

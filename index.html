@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
   <div id="splash" class="splash">
@@ -41,7 +41,7 @@
     <div class="modal-body">
       <h2 id="acknowledgments-title">Acknowledgments</h2>
       <ul>
-        <li><strong><a href="https://onepace.net/en/about" target="_blank" rel="noopener noreferrer">One Pace team</a></strong> - Ten-plus years of shortening One Piece into a actually watchable format.</li>
+        <li><strong><a href="https://onepace.net/en/about" target="_blank" rel="noopener noreferrer">One Pace team</a></strong> - Ten-plus years of shortening One Piece into an actually watchable format.</li>
         <li><strong>Muhny</strong> - Editing Muhn Pace, so all the arcs can be watched in dub.</li>
         <li><strong><a href="https://www.reddit.com/r/OnePiece/comments/1cllxos/one_pace_custom_season_posters_full_set_link_in/" target="_blank" rel="noopener noreferrer">u/Mizzoufan523</a></strong> - Arc images/posters.</li>
         <li><strong><a href="https://github.com/Nicolaslahri/onepacedownloader" target="_blank" rel="noopener noreferrer">Nicolaslahri</a></strong> - Great help in downloading all the media fast.</li>
@@ -50,24 +50,24 @@
   </dialog>
 
   <!-- Episode detail / overview modal -->
-  <div id="ep-modal" class="modal hidden">
+  <div id="ep-modal" role="dialog" aria-modal="true" aria-label="Episode details" class="modal hidden">
     <div class="modal-backdrop" id="modal-backdrop"></div>
     <div class="modal-card">
-      <button class="modal-close" id="modal-close">✕</button>
+      <button class="modal-close" aria-label="Close episode details" id="modal-close">✕</button>
       <div class="modal-body" id="modal-body"></div>
     </div>
   </div>
 
   <!-- Sync Modal -->
-  <div id="sync-modal" class="modal hidden">
+  <div id="sync-modal" role="dialog" aria-modal="true" aria-label="Sync with One Piece or AniList" class="modal hidden">
     <div class="modal-backdrop" onclick="closeSyncModal()"></div>
     <div class="modal-card" style="max-width: 500px;">
-      <button class="modal-close" onclick="closeSyncModal()">✕</button>
+      <button class="modal-close" aria-label="Close sync" onclick="closeSyncModal()">✕</button>
       <div class="modal-body" style="padding: 32px 24px;">
         <h2 style="margin-bottom: 12px; font-size: 20px;">Sync with One Piece/AniList</h2>
         <p style="color: var(--text-dim); font-size: 14px; margin-bottom: 24px; line-height: 1.5;">Enter an original One Piece episode number to instantly find the corresponding One Pace episode.</p>
         <div style="display: flex; gap: 12px; margin-bottom: 24px;">
-          <input type="number" id="sync-input" class="search-input" placeholder="e.g. 5" style="flex: 1; max-width: none;" onkeydown="if(event.key==='Enter') findSyncEpisode()" />
+          <input type="number" id="sync-input" min="1" step="1" aria-label="One Piece episode number" class="search-input" placeholder="e.g. 5" style="flex: 1; max-width: none;" onkeydown="if(event.key==='Enter') findSyncEpisode()" />
           <button class="btn btn-primary" onclick="findSyncEpisode()" style="padding: 0 24px;">Find</button>
         </div>
         <div id="sync-anilist" class="hidden" style="margin-bottom: 16px;">
@@ -82,10 +82,10 @@
   <div id="toast-container" role="status" style="position: fixed; bottom: 24px; right: 24px; z-index: 9999; display: flex; flex-direction: column; gap: 12px; pointer-events: none;"></div>
 
   <!-- Auth Modal -->
-  <div class="modal hidden" id="auth-modal">
+  <div class="modal hidden" id="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
     <div class="modal-backdrop" id="auth-backdrop"></div>
     <div class="modal-card auth-card">
-      <div class="modal-close" id="auth-close">✕</div>
+      <button type="button" class="modal-close" id="auth-close" aria-label="Close account dialog">✕</button>
       <div class="modal-body auth-body">
         <h2 class="auth-title" id="auth-title">Welcome Back</h2>
         <p class="auth-sub" id="auth-sub">Sign in to sync your progress.</p>
@@ -107,7 +107,7 @@
   </div>
 
   <!-- Custom video player overlay -->
-  <div id="player-overlay" class="player-overlay hidden">
+  <div id="player-overlay" role="dialog" aria-label="Video player" aria-modal="true" class="player-overlay hidden">
     <div class="player-topbar">
       <button id="player-back" class="icon-btn" title="Back (Esc)">
         <svg class="ico" viewBox="0 0 24 24"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2z"/></svg>
@@ -139,6 +139,11 @@
       <div class="loader-ring"></div>
     </div>
 
+    <div id="player-error" class="player-error hidden" role="alert">
+      <span>Couldn’t load this episode.</span>
+      <button class="btn btn-primary" id="player-retry">Retry</button>
+    </div>
+
     <div class="player-clicklayer" id="player-clicklayer"></div>
 
     <button type="button" class="btn btn-secondary player-skip-intro hidden" id="btn-skip-intro">Skip Intro</button>
@@ -150,15 +155,15 @@
       2x
     </div>
 
-    <div class="player-info" id="player-info">
+    <div class="player-info" id="player-info" role="dialog" aria-label="Episode overview" inert>
       <div class="pi-card">
-        <button class="pi-close" id="pi-close">✕</button>
+        <button class="pi-close" id="pi-close" aria-label="Close overview">✕</button>
         <div class="pi-body" id="pi-body"></div>
       </div>
     </div>
 
     <div class="player-controls" id="player-controls">
-      <div class="player-progress" id="player-progress">
+      <div class="player-progress" id="player-progress" role="slider" aria-label="Playback position" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
         <div class="progress-buffer" id="progress-buffer"></div>
         <div class="progress-played" id="progress-played"></div>
         <div class="progress-handle" id="progress-handle"></div>
@@ -175,7 +180,7 @@
               <svg class="ico" id="vol-icon-on" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M17.5091 24.6595C17.5091 25.2066 16.8864 25.5208 16.4463 25.1956L9.44847 20.0252C9.42553 20.0083 9.39776 19.9992 9.36923 19.9992H4.66667C4.29848 19.9992 4 19.7007 4 19.3325V12.6658C4 12.2976 4.29848 11.9992 4.66667 11.9992H9.37115C9.39967 11.9992 9.42745 11.99 9.45039 11.9731L16.4463 6.80363C16.8863 6.47845 17.5091 6.79262 17.5091 7.3398L17.5091 24.6595Z" fill="currentColor"></path><path d="M27.5091 9.33336C27.8773 9.33336 28.1758 9.63184 28.1758 10V22C28.1758 22.3682 27.8773 22.6667 27.5091 22.6667H26.1758C25.8076 22.6667 25.5091 22.3682 25.5091 22V10C25.5091 9.63184 25.8076 9.33336 26.1758 9.33336L27.5091 9.33336Z" fill="currentColor"></path><path d="M22.1758 12C22.544 12 22.8424 12.2985 22.8424 12.6667V19.3334C22.8424 19.7016 22.544 20 22.1758 20H20.8424C20.4743 20 20.1758 19.7016 20.1758 19.3334V12.6667C20.1758 12.2985 20.4743 12 20.8424 12H22.1758Z" fill="currentColor"></path></svg>
               <svg class="ico" id="vol-icon-mute" viewBox="0 0 32 32" fill="none" aria-hidden="true" style="display:none"><path d="M17.5091 24.6595C17.5091 25.2066 16.8864 25.5208 16.4463 25.1956L9.44847 20.0252C9.42553 20.0083 9.39776 19.9992 9.36923 19.9992H4.66667C4.29848 19.9992 4 19.7007 4 19.3325V12.6658C4 12.2976 4.29848 11.9992 4.66667 11.9992H9.37115C9.39967 11.9992 9.42745 11.99 9.45039 11.9731L16.4463 6.80363C16.8863 6.47845 17.5091 6.79262 17.5091 7.3398L17.5091 24.6595Z" fill="currentColor"></path><path d="M22.7071 15.2929L25 13L26.4142 14.4142L24.1213 16.7071L26.7071 19.2929L25.2929 20.7071L22.7071 18.1213L20.1213 20.7071L18.7071 19.2929L21.2929 16.7071L19 14.4142L20.4142 13L22.7071 15.2929Z" fill="currentColor"></path></svg>
             </button>
-            <input type="range" id="volume" class="volume-slider" min="0" max="1" step="0.05" value="1" />
+            <input type="range" id="volume" aria-label="Volume" class="volume-slider" min="0" max="1" step="0.05" value="1" />
             <span class="vol-pct" id="vol-pct">100%</span>
           </div>
           <div class="time" id="time">0:00 / 0:00</div>
@@ -239,7 +244,7 @@
                 </div>
                 <div class="speed-opts boost-opts">
                   <div class="boost-value" id="boost-value">100%</div>
-                  <input type="range" id="boost" class="boost-slider" min="0.5" max="3" step="0.05" value="1" />
+                  <input type="range" id="boost" aria-label="Volume boost" class="boost-slider" min="0.5" max="3" step="0.05" value="1" />
                   <div class="boost-scale"><span>0.5x</span><span>3x</span></div>
                 </div>
               </div>
@@ -257,7 +262,7 @@
     </div>
   </div>
 
-  <script src="version.js"></script>
-  <script src="app.js"></script>
+  <script defer src="version.js"></script>
+  <script defer src="app.js"></script>
 </body>
 </html>

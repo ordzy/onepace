@@ -1,0 +1,525 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { JSDOM, VirtualConsole } = require('jsdom');
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8').trim();
+const catalog = JSON.parse(read('data.json'));
+const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
+const hidden = node => node.classList.contains('hidden');
+
+async function site(t, hash = '#/', setup = () => {}) {
+  const errors = [];
+  const console = new VirtualConsole();
+  console.on('jsdomError', err => errors.push(err.message));
+  const dom = new JSDOM(read('index.html'), {
+    url: 'https://test.invalid/' + hash, pretendToBeVisual: true,
+    runScripts: 'outside-only', virtualConsole: console
+  });
+  const w = dom.window, doc = w.document, $ = id => doc.getElementById(id);
+  t.after(() => {
+    w.close();
+    assert.deepEqual(errors, []);
+  });
+  w.fetch = async url => url === 'data.json'
+    ? { ok: true, json: async () => catalog }
+    : { ok: false, status: 404 };
+  w.scrollTo = () => {};
+  w.HTMLElement.prototype.scrollIntoView = () => {};
+  const video = $('video');
+  const emit = type => video.dispatchEvent(new w.Event(type));
+  let paused = true;
+  Object.defineProperties(video, {
+    currentSrc: { get() { return this.src; } },
+    duration: { value: 1500 },
+    paused: { get: () => paused }
+  });
+  video.load = () => { paused = true; video.currentTime = 0; };
+  video.play = async () => { paused = false; emit('play'); };
+  video.pause = () => { paused = true; emit('pause'); };
+  const bar = $('player-progress');
+  bar.getBoundingClientRect = () => ({ left: 0, width: 1500 });
+  bar.setPointerCapture = bar.releasePointerCapture = () => {};
+  const pointer = (type, clientX) => bar.dispatchEvent(new w.MouseEvent(type, { clientX, bubbles: true }));
+  const key = name => doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: name, cancelable: true }));
+  setup(w);
+  w.eval(read('version.js') + '\n' + read('app.js'));
+  await tick();
+  return { w, doc, $, video, emit, pointer, key };
+}
+
+test('catalog has distinct episode/language rows, valid posters and routes', async t => {
+  const { w, doc } = await site(t);
+  assert.equal(new Set(catalog.arcs.map(a => a.season)).size, catalog.arcs.length);
+  const links = [...doc.querySelectorAll('.arc-card')];
+  assert.equal(links.length, catalog.arcs.length);
+  for (const [index, arc] of catalog.arcs.entries()) {
+    assert.ok(fs.existsSync(path.join(__dirname, '..', arc.poster)));
+    assert.equal(links[index].hash, '#/arc/' + arc.season);
+    assert.equal(new Set(arc.episodes.map(e => [e.ep, e.lang].join('/'))).size, arc.episodes.length);
+    w.renderArc(arc.season);
+    assert.equal(doc.querySelectorAll('.ep-card').length, w.uniqueEps(arc));
+    assert.ok([...doc.querySelectorAll('.ep-title')].every(el => el.textContent.trim()));
+  }
+  assert.equal(w.totalEps(), catalog.arcs.reduce((n, a) => n + w.uniqueEps(a), 0));
+});
+
+test('blocked storage still allows guest progress and grid changes', async t => {
+  const { w, video, emit, $ } = await site(t, '#/', w => {
+    Object.defineProperty(w, 'localStorage', { get() { throw new Error('blocked'); } });
+  });
+  w.setGridCols('4');
+  w.playEpisode(24, 1, 'Dub');
+  emit('playing');
+  assert.equal(w.getCW()['24:1:Dub'].time, 1);
+  video.currentTime = 300;
+  emit('pause');
+  assert.equal(w.getCW()['24:1:Dub'].time, 300);
+  assert.equal($('player-title').textContent.includes('Impel Down'), true);
+});
+
+test('refresh preserves a typed search and a responsive saved grid', async t => {
+  const { w, $, doc } = await site(t, '#/', w => w.localStorage.setItem('gridCols', '10'));
+  const input = $('arc-search');
+  input.focus();
+  input.value = 'sabaody';
+  w.refreshContinueWatching();
+  assert.equal(doc.activeElement, $('arc-search'));
+  assert.equal($('arc-search').value, 'sabaody');
+  assert.equal([...doc.querySelectorAll('.arc-card')].filter(c => c.style.display !== 'none').length, 2);
+  Object.defineProperty($('arc-grid'), 'clientWidth', { value: 300 });
+  w.dispatchEvent(new w.Event('resize'));
+  assert.equal($('arc-grid').style.getPropertyValue('--cols'), '2');
+});
+
+test('bad routes recover and browser Back stops playback after multiple episodes', async t => {
+  const { w, $, video } = await site(t, '#/watch/999/1/Dub');
+  assert.ok($('arc-grid'));
+  w.playEpisode(24, 1, 'Dub');
+  w.playIndex(2);
+  assert.equal(w.location.hash, '#/watch/24/3/Dub');
+  const changed = new Promise(resolve => w.addEventListener('hashchange', resolve, { once: true }));
+  w.history.back();
+  await changed;
+  assert.ok(video.paused && !video.hasAttribute('src'));
+  assert.ok(hidden($('player-overlay')));
+  assert.ok($('arc-grid'));
+});
+
+test('deep link resumes once, overview resumes in place, settings stay consistent', async t => {
+  const { w, video, emit, $, doc, key } = await site(t, '#/watch/24/1/Dub', w => {
+    w.localStorage.setItem('onepace.continueWatching.guest', JSON.stringify({
+      '24:1:Dub': { season: 24, ep: 1, lang: 'Dub', time: 123, duration: 1500 }
+    }));
+  });
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 123);
+  $('player-overview').click();
+  assert.equal($('player-info').inert, false);
+  assert.ok(video.paused);
+  w.piPlay(1, 'Dub');
+  assert.equal(video.currentTime, 123);
+  assert.ok(!video.paused);
+  $('btn-settings').click();
+  doc.querySelector('[data-speed="1.5"]').click();
+  key('Escape');
+  assert.ok(hidden($('settings-menu')) && !hidden($('player-overlay')));
+  w.playIndex(1);
+  emit('loadedmetadata');
+  assert.equal(video.playbackRate, 1.5);
+  key('ArrowRight');
+  assert.equal(video.currentTime, 7.5);
+  $('btn-skip-intro').click();
+  assert.equal(video.currentTime, 150);
+});
+
+test('scrubbing commits once and never saves a canceled position', async t => {
+  const { w, video, emit, pointer, $ } = await site(t, '#/watch/24/1/Dub');
+  emit('loadedmetadata');
+  emit('playing');
+  video.currentTime = 87;
+  pointer('pointerdown', 800);
+  pointer('pointermove', 1499);
+  assert.equal(video.currentTime, 87);
+  assert.equal($('progress-time').textContent, '24:59');
+  assert.ok(hidden($('progress-thumbnail')));
+  pointer('pointercancel', 1499);
+  assert.equal(video.currentTime, 87);
+  pointer('pointerdown', 850);
+  pointer('pointerup', 900);
+  emit('seeked');
+  assert.equal(w.getCW()['24:1:Dub'].time, 900);
+  assert.equal($('player-progress').getAttribute('aria-valuenow'), '60');
+});
+
+test('media errors offer retry and preserve playback position', async t => {
+  const { video, emit, $ } = await site(t, '#/watch/24/1/Dub');
+  emit('playing');
+  video.currentTime = 220;
+  video.pause();
+  emit('error');
+  assert.ok(hidden($('player-loading')) && !hidden($('player-error')));
+  $('player-retry').click();
+  emit('loadedmetadata');
+  assert.ok(hidden($('player-error')));
+  assert.equal(video.currentTime, 220);
+});
+
+test('lookup handles fragments, shared bounds, annotations and invalid input', async t => {
+  const { w, $ } = await site(t);
+  const lookup = (num, auto = true) => {
+    $('sync-input').value = num;
+    w.findSyncEpisode(auto);
+    return $('sync-result').querySelector('.btn-primary')?.getAttribute('onclick');
+  };
+  assert.match(lookup(389), /playEpisode\(22, 4,/);
+  assert.match(lookup(389, false), /playEpisode\(22, 3,/);
+  assert.match(lookup(423), /playEpisode\(24, 2,/);
+  assert.match(lookup(424), /playEpisode\(24, 3,/);
+  assert.match(lookup(446), /playEpisode\(24, 9,/);
+  assert.match(lookup(454), /playEpisode\(25, 1,/);
+  assert.match(lookup(312), /playEpisode\(19, 25,/);
+  assert.equal(lookup(389.5), undefined);
+  assert.match($('sync-result').textContent, /valid episode/);
+});
+
+test('AniList only sends credited progress after 97.5% and ignores drag previews', async t => {
+  const { w, video, emit, pointer } = await site(t, '#/watch/24/1/Dub');
+  const writes = [];
+  w.fetch = async (url, options) => {
+    const { query, variables } = JSON.parse(options.body);
+    if (query.includes('mutation')) writes.push(variables.progress);
+    return { ok: true, json: async () => ({ data: { Viewer: { name: 'test' },
+      Media: { mediaListEntry: { progress: 400 } }, SaveMediaListEntry: { progress: variables?.progress } } }) };
+  };
+  w.setAniListToken('fake');
+  emit('playing');
+  video.currentTime = 1462;
+  emit('timeupdate');
+  pointer('pointerdown', 1499);
+  emit('seeked');
+  pointer('pointercancel', 1499);
+  await tick();
+  assert.deepEqual(writes, []);
+  video.currentTime = 1462.5;
+  emit('timeupdate');
+  await tick();
+  emit('timeupdate');
+  await tick();
+  assert.deepEqual(writes, [423]);
+});
+
+test('account changes clear AniList and never attach an unowned token', async t => {
+  let authEvent;
+  let updates = 0;
+  const { w, $, emit } = await site(t, '#/', w => {
+    w.localStorage.setItem('anilist.token', 'unowned');
+    w.supabase = { createClient: () => ({
+      auth: { onAuthStateChange: fn => { authEvent = fn; }, updateUser: () => { updates++; } },
+      from: () => ({select: () => ({eq: async () => ({data: []})})})
+    }) };
+  });
+  authEvent('SIGNED_IN', { user: { id: 'a', user_metadata: { anilistToken: 'a-token' } } });
+  w.openSyncModal();
+  assert.ok(!hidden($('sync-anilist')));
+  w.closeSyncModal();
+  w.playEpisode(24, 1, 'Dub');
+  emit('playing');
+  authEvent('SIGNED_IN', { user: { id: 'b' } });
+  await tick(30);
+  w.openSyncModal();
+  assert.ok(hidden($('sync-anilist')));
+  assert.ok(hidden($('player-overlay')));
+  assert.equal(Object.keys(w.getCW()).length, 0);
+  assert.equal(updates, 0);
+});
+
+test('supabase login restores the remote checkpoint before opening a watch link', async t => {
+  const { video, emit } = await site(t, '#/watch/24/1/Dub', w => {
+    const row = { season: 24, ep: 1, lang: 'Dub', time: 345, duration: 1500, updated_at: new Date().toISOString() };
+    w.supabase = { createClient: () => ({
+      auth: { onAuthStateChange: fn => fn('INITIAL_SESSION', { user: { id: 'a' } }) },
+      from: () => ({select: () => ({eq: async () => ({data: [row]})})})
+    }) };
+  });
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 345);
+});
+
+test('a stale remote read cannot restore a removed episode, zero-time rows are untouched', async t => {
+  let rows = [1, 2].map(ep => ({
+    season: 24, ep, lang: 'Dub', time: ep === 1 ? 345 : 0, duration: 1500,
+    updated_at: new Date(1000).toISOString()
+  }));
+  const removed = [];
+  let select = async () => ({ data: rows });
+  const { w, doc } = await site(t, '#/', w => {
+    w.supabase = { createClient: () => ({
+      auth: { onAuthStateChange: fn => fn('INITIAL_SESSION', { user: { id: 'a' } }) },
+      from: () => ({
+        select: () => ({eq: () => select()}),
+        delete: () => ({match: key => ({or: async () => { removed.push(key.ep); return {}; }})})
+      })
+    }) };
+  });
+  assert.equal(doc.querySelectorAll('.cw-card').length, 1);
+  let finish;
+  select = () => new Promise(resolve => { finish = resolve; });
+  const read = w.syncProgressFromDB();
+  w.removeCW(24, 1, 'Dub');
+  await tick();
+  finish({ data: rows });
+  await read;
+  assert.equal(doc.querySelectorAll('.cw-card').length, 0);
+  assert.equal(w.getCW()['24:2:Dub'].time, 0);
+  assert.equal(w.getCW()['24:1:Dub'], undefined);
+  assert.deepEqual(removed, [1]);
+});
+
+test('offline progress survives a reload of older remote data and is flushed on reconnect', async t => {
+  const written = [];
+  const { w, emit, video } = await site(t, '#/', w => {
+    Object.defineProperty(w.navigator, 'onLine', { value: false, configurable: true });
+    w.supabase = { createClient: () => ({
+      auth: { onAuthStateChange: fn => fn('INITIAL_SESSION', { user: { id: 'a' } }) },
+      from: () => ({
+        select: () => ({eq: async () => ({data: [
+          {season: 24, ep: 1, lang: 'Dub', time: 10, updated_at: new Date(5000).toISOString()}
+        ]})}),
+        upsert: item => ({select: async () => { written.push(item); return { data: [{user_id:'a'}] }; }})
+      })
+    }) };
+  });
+  w.playEpisode(24, 1, 'Dub');
+  emit('playing');
+  video.currentTime = 37;
+  video.pause();
+  assert.equal(w.getCW()['24:1:Dub'].pending, true);
+  assert.equal(written.length, 0);
+  Object.defineProperty(w.navigator, 'onLine', {value: true});
+  w.dispatchEvent(new w.Event('online'));
+  await tick();
+  assert.equal(written.length, 1);
+  assert.equal(written[0].time, 37);
+  assert.equal(written[0].user_id, 'a');
+  assert.equal(w.getCW()['24:1:Dub'].pending, false);
+});
+
+test('OAuth response is removed from history and bound to the initiating profile', async t => {
+  for (const account of ['a', 'b']) {
+    const updates = [];
+    const { w } = await site(t, '#access_token=fake&token_type=Bearer', w => {
+      w.sessionStorage.setItem('onepace.anilist.connect', JSON.stringify({userId:'a',expires:Date.now()+60000}));
+      w.supabase = { createClient: () => ({
+        auth: {
+          onAuthStateChange: fn => fn('INITIAL_SESSION', {user:{id:account}}),
+          updateUser: async ({data}) => {updates.push(data.anilistToken);return {};}
+        },
+        from: () => ({select: () => ({eq: async () => ({data: []})})})
+      }) };
+    });
+    await tick();
+    assert.equal(w.location.hash, '#/');
+    assert.deepEqual(updates, account === 'a' ? ['fake'] : []);
+    assert.equal(w.sessionStorage.getItem('onepace.anilist.connect'), null);
+  }
+});
+
+test('password recovery uses the password field, while reset only requires the email', async t => {
+  let authEvent;
+  const { w, $, key } = await site(t, '#/', w => {
+    w.supabase = { createClient: () => ({
+      auth: { onAuthStateChange: fn => {authEvent = fn;} },
+      from: () => ({select: () => ({eq: async () => ({data: []})})})
+    }) };
+  });
+  w.openAuthModal('reset');
+  assert.equal($('auth-password').disabled, true);
+  authEvent('PASSWORD_RECOVERY', { user: {id:'user'} });
+  assert.equal($('auth-password').disabled, false);
+  assert.equal($('auth-email').disabled, true);
+  key('Escape');
+  assert.ok(hidden($('auth-modal')));
+});
+
+test('failure to fetch the catalog offers retry instead of showing internal errors', async t => {
+  const { $ } = await site(t, '#/', w => {
+    w.fetch = async () => { throw new Error('mock internal error'); };
+  });
+  assert.equal($('splash').querySelector('button').textContent, 'Retry');
+  assert.doesNotMatch($('splash').textContent, /internal error/);
+});
+
+test('unavailable and out-of-order preview sheets never replace the active image', async t => {
+  const { w, video, emit, pointer, $ } = await site(t, '#/watch/24/1/Dub');
+  const sheets = [], draws = [];
+  const manifest = {version:1, sourceKey:'ImpelDown/ID01.mp4', width:180, height:102, columns:10, rows:10,
+    intervalSeconds:5, sheets:['000.jpg','001.jpg','002.jpg']};
+  w.fetch = async () => ({ok:true,json:async()=>manifest});
+  w.Image = class {
+    set src(value) { this.url = value; sheets.push(this); }
+    removeAttribute() {}
+    loaded() {
+      this.complete = true;
+      this.naturalWidth = 1800;
+      this.naturalHeight = 1020;
+      this.onload?.();
+    }
+  };
+  $('progress-thumbnail').getContext = () => ({drawImage: (image,x,y) => draws.push([image.url.split('/').pop(),x,y])});
+  emit('loadedmetadata');
+  await tick();
+  assert.equal(sheets.length, 0);
+  pointer('pointermove', 499);
+  pointer('pointermove', 500);
+  sheets[1].loaded();
+  sheets[0].loaded();
+  assert.deepEqual(draws, [['001.jpg',0,0]]);
+  pointer('pointermove', 499);
+  assert.deepEqual(draws.at(-1), ['000.jpg',1620,918]);
+  pointer('pointermove', 1500);
+  assert.ok(hidden($('progress-thumbnail')));
+  sheets[2].loaded();
+  assert.deepEqual(draws.at(-1), ['002.jpg',1620,918]);
+  assert.equal(video.currentTime, 0);
+  w.playIndex(1);
+  assert.ok(hidden($('progress-thumbnail')));
+});
+
+test('service worker scopes cache cleanup and bypasses video, range and token requests', async () => {
+  const listeners = {}, deleted = [], shell = [];
+  const self = {
+    location: new URL('https://test.invalid/site/sw.js'),
+    skipWaiting() {}, clients:{claim() {}},
+    addEventListener(name, listener) { listeners[name] = listener; }
+  };
+  const cache = {addAll: async urls => shell.push(...urls),match: async () => 'cached'};
+  const caches = {
+    keys: async () => ['different-app','one-pace-old','one-pace-' + read('version.js').split("'")[1]],
+    open: async () => cache,
+    delete: async key => deleted.push(key)
+  };
+  require('node:vm').runInNewContext(read('version.js') + '\n' + read('sw.js'), {
+    importScripts() {}, self, caches, URL, Request
+  });
+  for (const name of ['install','activate']) {
+    let pending;
+    listeners[name]({waitUntil: task => { pending = task; }});
+    await pending;
+  }
+  assert.deepEqual(deleted, ['one-pace-old']);
+  for (const request of shell) {
+    const file = new URL(request.url).pathname.slice('/site/'.length) || 'index.html';
+    assert.ok(fs.existsSync(path.join(__dirname, '..', file)));
+  }
+  const fetchEvent = (file, init) => {
+    let result;
+    listeners.fetch({request: new Request(new URL(file, self.location), init), respondWith: task => { result = task; }});
+    return result;
+  };
+  assert.equal(await fetchEvent('app.js'), 'cached');
+  assert.equal(fetchEvent('app.js', {headers:{Range:'bytes=0-20'}}), undefined);
+  assert.equal(fetchEvent('video.mp4'), undefined);
+  assert.equal(fetchEvent('index.html?code=mock'), undefined);
+  assert.equal(fetchEvent('https://other.invalid/app.js'), undefined);
+});
+
+test('all playable episodes support direct selection, picker order and intro presets', async t => {
+  const { w, video, $, emit } = await site(t);
+  let count = 0;
+  for (const arc of catalog.arcs) {
+    const playable = w.sortedEps({episodes:arc.episodes.filter(e => e.url)}, 'all');
+    for (const [i, ep] of playable.entries()) {
+      w.playEpisode(arc.season, ep.ep, ep.lang);
+      emit('loadedmetadata');
+      assert.equal(video.src, ep.url);
+      assert.equal($('btn-prev').disabled, i === 0);
+      assert.equal($('btn-next').disabled, i === playable.length - 1);
+      if ([21,22,23,24].includes(arc.season)) {
+        $('btn-skip-intro').click();
+        assert.equal(video.currentTime, arc.season === 24 && ep.ep === 1 ? 212 : 150);
+      }
+      count++;
+    }
+    if (playable.length) {
+      $('player-episodes').click();
+      const list = $('episode-list');
+      assert.equal(list.children.length, playable.length);
+      assert.ok(list.querySelector('[aria-current]').textContent.includes(playable.at(-1).title));
+      list.querySelector('.episode-details').click();
+      assert.ok(!hidden($('episode-preview')));
+      list.querySelector('.episode-play').click();
+      assert.equal(video.src, playable[0].url);
+    }
+  }
+  assert.ok(count > 0);
+});
+
+test('automatic advance and next arc use one watch history entry', async t => {
+  const { w, $, emit, video } = await site(t, '#/arc/22');
+  w.playEpisode(22, 10, 'Dub');
+  const historySize = w.history.length;
+  emit('ended');
+  assert.match(video.src, /SA11.mp4$/);
+  emit('ended');
+  assert.ok(!hidden($('btn-next-arc')));
+  $('btn-next-arc').click();
+  assert.match(video.src, /AL01.mp4$/);
+  assert.equal(w.history.length, historySize);
+});
+
+test('zero-volume unmute, disconnected buffered ranges and range-input shortcuts', async t => {
+  const { w, video, emit, $ } = await site(t, '#/watch/22/1/Dub');
+  video.volume = 0.65;
+  emit('volumechange');
+  video.volume = 0;
+  $('btn-volume').click();
+  assert.equal(video.volume, 0.65);
+  video.currentTime = 100;
+  Object.defineProperty(video, 'buffered', {
+    value: {length: 2, start: i => [0,1000][i], end: i => [150,1500][i]}
+  });
+  emit('progress');
+  assert.equal($('progress-buffer').style.width, '10%');
+  $('volume').dispatchEvent(new w.KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}));
+  assert.equal(video.currentTime, 100);
+});
+
+test('language preference survives playlist building and falls back to playable audio', async t => {
+  const { w } = await site(t);
+  const choices = [
+    {ep:1,lang:'Dub',url:'a'}, {ep:1,lang:'Sub',url:'b'},
+    {ep:2,lang:'Dub',url:null}, {ep:2,lang:'Sub',url:'c'}
+  ];
+  const arc = {episodes:choices};
+  assert.equal(w.sortedEps(arc,'all','Sub')[0].lang, 'Sub');
+  assert.equal(w.sortedEps(arc,'all')[1].lang, 'Sub');
+});
+
+test('a malformed progress cache and invalid stored preferences cannot block startup', async t => {
+  const { $, w } = await site(t, '#/', w => {
+    w.localStorage.setItem('onepace.continueWatching.guest', JSON.stringify({bad:null}));
+    w.localStorage.setItem('viewMode','unknown');
+    w.localStorage.setItem('gridCols','0');
+    w.localStorage.setItem('onepace.boost','infinity');
+  });
+  assert.ok($('arc-grid').classList.contains('grid-view'));
+  assert.equal(Object.keys(w.getCW()).length,0);
+  assert.equal($('boost-value').textContent,'100%');
+});
+
+test('manual lookup keeps the focus cycle inside the modal and restores the trigger', async t => {
+  const { w, $, doc, key } = await site(t);
+  const button = $('nav-links').querySelector('button');
+  button.focus();
+  w.openSyncModal();
+  assert.equal(doc.activeElement, $('sync-input'));
+  $('sync-input').value = '74';
+  w.findSyncEpisode();
+  assert.match($('sync-result').textContent,/Foul Play/);
+  $('sync-input').value = '314';
+  w.findSyncEpisode();
+  assert.match($('sync-result').textContent,/Post-Enies Lobby/);
+  key('Escape');
+  assert.equal(doc.activeElement, button);
+});
