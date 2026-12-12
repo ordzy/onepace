@@ -1140,7 +1140,7 @@ test('subtitle appearance updates live, persists and resets without restarting p
   $('btn-settings').click();
   doc.querySelector('[data-sub="captions"]').click();
   assert.ok(!hidden(doc.querySelector('[data-panel="captions"]')));
-  const values = {color:'#ffee00', size:'125', outline:'1.5', opacity:'0'};
+  const values = {color:'#ffee00', size:'125', outline:'100', opacity:'0'};
   for (const [key, value] of Object.entries(values)) {
     const control = $('caption-' + key);
     control.value = value;
@@ -1148,7 +1148,7 @@ test('subtitle appearance updates live, persists and resets without restarting p
   }
   const styles = doc.querySelector('head style').textContent;
   assert.match(styles, /#video::cue.*#ffee00.*rgba\(0,0,0,0\).*\* 1\)/);
-  assert.match(styles, /-webkit-text-stroke: 0\.06em black; paint-order: stroke fill/);
+  assert.match(styles, /-webkit-text-stroke: 0\.12em black; paint-order: stroke fill/);
   const shadows = styles.match(/text-shadow: ([^;]+)/)[1].split(', ');
   assert.ok(shadows.every(shadow => shadow.startsWith('0 0 ')));
   assert.doesNotMatch(styles.split('.caption-sample')[1], /text-shadow/);
@@ -1162,7 +1162,7 @@ test('subtitle appearance updates live, persists and resets without restarting p
   again.$('caption-reset').click();
   assert.equal(again.$('caption-color').value, '#ffffff');
   assert.equal(again.$('caption-size-value').textContent, '100%');
-  assert.equal(again.$('caption-outline-value').textContent, 'Off');
+  assert.equal(again.$('caption-outline').value, '0');
   assert.equal(again.$('caption-opacity-value').textContent, '0%');
 });
 
@@ -1380,7 +1380,7 @@ test('caption preview, player and loaded WebVTT cues share style and height', as
   $('open-settings').click();
   doc.querySelector('[data-control="english-captions"]').click();
   assert.equal(video.querySelector('track'),null);
-  for (const [choice, value] of [['size','125'],['color','#ffff00'],['outline','1.5']]) {
+  for (const [choice, value] of [['size','125'],['color','#ffff00'],['outline','100']]) {
     const button = doc.querySelector('[data-choice="caption-' + choice + '"] [value="' + value + '"]');
     button.click();
     assert.equal(button.getAttribute('aria-pressed'),'true');
@@ -1928,13 +1928,13 @@ test('subtitle style presets and defaults match between player, Settings and act
   doc.querySelector('[data-sub="captions"]').click();
   const player = doc.querySelector('.caption-editor');
   const style = () => doc.querySelector('head style').textContent;
-  assert.equal(cues[0].line, 96);
-  assert.match(style(), /bottom: 4%/);
+  assert.equal(cues[0].line, 98);
+  assert.match(style(), /bottom: 2%/);
   assert.match(style(), /#video::cue.*rgba\(0,0,0,0\).*\* 0\.8\)/);
   assert.equal($('caption-height-value').textContent, '10%');
   assert.equal($('caption-size-value').textContent, '100%');
   assert.equal(player.querySelector('[data-choice="caption-size"] [aria-pressed="true"]').textContent, 'Normal');
-  for (const [name, value] of [['size','150'], ['outline','1.5'], ['color','#00ffff']]) {
+  for (const [name, value] of [['size','150'], ['outline','100'], ['color','#00ffff']]) {
     const selector = '[data-choice="caption-' + name + '"] [value="' + value + '"]';
     player.querySelector(selector).click();
     assert.equal($('settings-modal').querySelector(selector).getAttribute('aria-pressed'), 'true');
@@ -1962,7 +1962,7 @@ test('captions stack from the bottom, follow cue changes and hand off to native 
   cue.text = 'Top\nBottom';
   element.dispatchEvent(new w.Event('cuechange'));
   assert.equal(captions.textContent, 'Top\nBottom');
-  assert.equal(w.getComputedStyle(captions).bottom, '4%');
+  assert.equal(w.getComputedStyle(captions).bottom, '2%');
   video.webkitPresentationMode = 'picture-in-picture';
   emit('webkitpresentationmodechanged');
   assert.equal(track.mode, 'showing');
@@ -1985,4 +1985,33 @@ test('blocked autoplay leaves controls visible without a toast or error', async 
   assert.ok(!$('player-overlay').classList.contains('controls-hidden'));
   assert.ok(hidden($('player-loading')) && hidden($('player-error')));
   assert.equal($('toast-container').childElementCount, 0);
+});
+
+test('caption alignment follows the chosen edge at zero and old outline strengths become full', async t => {
+  const { w, $, video, doc } = await site(t, '#/watch/24/1/Dub', w => {
+    w.localStorage.setItem('onepace.caption-outline', '1.5');
+  });
+  const choice = (name, value) => doc.querySelector(
+    '.caption-editor [data-choice="caption-' + name + '"] [value="' + value + '"]');
+  assert.equal(choice('outline', '100').getAttribute('aria-pressed'), 'true');
+  assert.equal($('caption-outline').type, 'hidden');
+  $('english-captions').click();
+  const el = video.querySelector('track');
+  const cues = [{}];
+  Object.defineProperty(el, 'track', {value:{cues}});
+  el.dispatchEvent(new w.Event('load'));
+  $('caption-height').value = '0';
+  $('caption-height').dispatchEvent(new w.Event('input'));
+  assert.equal(cues[0].line, 100);
+  assert.equal(w.getComputedStyle($('player-captions')).bottom, '0%');
+  choice('alignment', 'top').click();
+  assert.deepEqual(cues[0], {snapToLines:false, line:0, lineAlign:'start'});
+  assert.equal(w.getComputedStyle($('player-captions')).top, '0%');
+  assert.equal(w.localStorage.getItem('onepace.caption-alignment'), 'top');
+  assert.equal($('settings-modal').querySelector('[data-choice="caption-alignment"] [value="top"]').getAttribute('aria-pressed'), 'true');
+  choice('outline', '0').click();
+  assert.match(doc.querySelector('head style').textContent, /text-shadow: none/);
+  $('caption-reset').click();
+  assert.equal(choice('alignment', 'bottom').getAttribute('aria-pressed'), 'true');
+  assert.equal(cues[0].lineAlign, 'end');
 });

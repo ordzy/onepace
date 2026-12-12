@@ -93,12 +93,17 @@
           <div class="option-title" id="outline-label">Text Outline</div>
           <div class="choice-row" role="group" aria-labelledby="outline-label" data-choice="caption-outline">
             <button value="0">Off</button>
-            <button value="1.5">On</button>
+            <button value="100">On</button>
           </div>
         </div>
         <div class="caption-example">
           <div class="option-title">Preview</div>
           <div class="caption-sample"><span>Sample Caption Text</span></div>
+          <div class="option-title" id="alignment-label">Subtitle Alignment</div>
+          <div class="choice-row" role="group" aria-labelledby="alignment-label" data-choice="caption-alignment">
+            <button value="bottom">Bottom</button>
+            <button value="top">Top</button>
+          </div>
           <label class="option-title" for="settings-height">Caption Height</label>
           <div class="range-row">
             <input id="settings-height" type="range" data-control="caption-height" />
@@ -345,12 +350,12 @@
                     <input type="range" id="caption-opacity" min="0" max="100" step="5" value="0" />
                     <output for="caption-opacity" id="caption-opacity-value"></output>
                   </div>
-                  <label class="option-title" for="caption-outline" id="player-outline-label">Text Outline</label>
+                  <input type="hidden" id="caption-outline" data-default="0" />
+                  <div class="option-title" id="player-outline-label">Text Outline</div>
                   <div class="choice-row" role="group" aria-labelledby="player-outline-label" data-choice="caption-outline"></div>
-                  <div class="range-row">
-                    <input type="range" id="caption-outline" min="0" max="3" step="0.5" value="0" />
-                    <output for="caption-outline" id="caption-outline-value"></output>
-                  </div>
+                  <input type="hidden" id="caption-alignment" data-default="bottom" />
+                  <div class="option-title" id="player-alignment-label">Subtitle Alignment</div>
+                  <div class="choice-row" role="group" aria-labelledby="player-alignment-label" data-choice="caption-alignment"></div>
                   <label class="option-title" for="caption-height">Caption Height</label>
                   <div class="range-row">
                     <input type="range" id="caption-height" min="0" max="50" step="1" value="10" />

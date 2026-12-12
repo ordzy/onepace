@@ -1340,9 +1340,7 @@ function syncCaptionSettings() {
   for (const group of document.querySelectorAll('[data-choice]')) {
     const value = $(group.dataset.choice).value;
     for (const button of group.querySelectorAll('button')) {
-      const selected = group.dataset.choice === 'caption-outline'
-        ? (button.value === '0') === (value === '0') : button.value === value;
-      button.setAttribute('aria-pressed', String(selected));
+      button.setAttribute('aria-pressed', String(button.value === value));
     }
     if (group.dataset.choice === 'caption-size' && settingsModal.contains(group)) {
       $('custom-size').textContent = group.querySelector('[aria-pressed="true"]') ? '' : value + '%';
@@ -1974,19 +1972,7 @@ const captionStyle = document.createElement('style');
 document.head.append(captionStyle);
 const captionInputs = document.querySelectorAll('[data-panel="captions"] input');
 let captionTrack;
-const captionFrame = $('caption-frame');
 const captionText = $('player-captions').firstElementChild;
-
-function fitCaptionFrame() {
-  if (!video.videoWidth || !video.videoHeight) return;
-  const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
-  captionFrame.style.width = video.videoWidth * scale + 'px';
-  captionFrame.style.height = video.videoHeight * scale + 'px';
-}
-video.addEventListener('resize', fitCaptionFrame);
-video.addEventListener('loadedmetadata', fitCaptionFrame);
-if (window.ResizeObserver) new ResizeObserver(fitCaptionFrame).observe(video);
-else window.addEventListener('resize', fitCaptionFrame);
 
 function renderActiveCaptions() {
   const track = captionTrack?.track;
@@ -2016,22 +2002,22 @@ document.addEventListener('webkitfullscreenchange', updateCaptionMode);
 function captionScale(value) {
   return value * 4 / 5;
 }
-// Give the low end finer control. The default 10% sits 4% above the
-// picture edge, while higher settings (20% and up) retain their positions.
-function captionBottom(height) {
-  if (height <= 10) return height * 4 / 10;
-  if (height < 20) return 4 + (height - 10) * 12 / 10;
+// The default 10% now sits 2% from the selected screen edge.
+function captionInset(height) {
+  if (height <= 10) return height / 5;
+  if (height < 20) return 2 + (height - 10) * 14 / 10;
   return captionScale(height);
 }
 function positionCaptionCues() {
   const cues = captionTrack?.track?.cues;
   if (!cues) return;
-  const line = 100 - captionBottom($('caption-height').valueAsNumber);
+  const top = $('caption-alignment').value === 'top';
+  const inset = captionInset($('caption-height').valueAsNumber);
   for (let i = 0; i < cues.length; i++) {
     const cue = cues[i];
     cue.snapToLines = false;
-    cue.lineAlign = 'end';
-    cue.line = line;
+    cue.lineAlign = top ? 'start' : 'end';
+    cue.line = top ? inset : 100 - inset;
   }
 }
 
@@ -2039,28 +2025,28 @@ function applyCaptionStyle() {
   const color = $('caption-color').value;
   const size = $('caption-size').valueAsNumber;
   const scale = captionScale(size) / 100;
-  const outline = $('caption-outline').valueAsNumber;
+  const outline = $('caption-outline').value === '100';
+  const edge = $('caption-alignment').value === 'top' ? 'top' : 'bottom';
   const opacity = $('caption-opacity').valueAsNumber;
   const height = $('caption-height').valueAsNumber;
   // A real stroke follows the glyphs at any preview scale. Native WebVTT
   // cues support text-shadow, so build contrast there with zero offset.
-  const stroke = outline * 0.04;
+  const stroke = outline ? 0.12 : 0;
   const shadow = outline ? Array(5).fill(`0 0 ${stroke}em black`).join(', ') : 'none';
   const shared = `color: ${color}; background-color: rgba(0,0,0,${opacity / 100});`;
   const fontSize = `calc(max(14px, min(5vh, 2.8125vw)) * ${scale})`;
   captionStyle.textContent = `
     #video::cue { ${shared} text-shadow: ${shadow}; font-size: ${fontSize}; }
-    #player-captions { bottom: ${captionBottom(height)}%; font-size: ${fontSize}; }
+    #player-captions { ${edge}: ${captionInset(height)}%; font-size: ${fontSize}; }
     #player-captions span { ${shared} -webkit-text-stroke: ${stroke}em black; }
     .caption-sample span {
-      ${shared} bottom: ${captionBottom(height)}%; font-size: ${16 * scale}px;
+      ${shared} ${edge}: ${captionInset(height)}%; font-size: ${16 * scale}px;
       -webkit-text-stroke: ${stroke}em black; paint-order: stroke fill;
     }
     @supports (font-size: 1cqw) {
       .caption-sample span { font-size: ${5.4 * scale}cqw; }
     }`;
   $('caption-size-value').textContent = size + '%';
-  $('caption-outline-value').textContent = outline ? Math.round(outline / $('caption-outline').max * 100) + '%' : 'Off';
   $('caption-opacity-value').textContent = opacity + '%';
   $('caption-height-value').textContent = height + '%';
   syncCaptionSettings();
@@ -2068,19 +2054,24 @@ function applyCaptionStyle() {
 for (const input of captionInputs) {
   const key = 'onepace.' + input.id;
   const saved = readSetting(key);
-  if (input.type === 'color' ? /^#[a-f0-9]{6}$/i.test(saved) :
+  if (input.id === 'caption-outline') {
+    // Older versions stored a stroke strength between 0 and 3.
+    input.value = Number(saved) > 0 ? '100' : '0';
+  } else if (input.id === 'caption-alignment') {
+    input.value = saved === 'top' ? 'top' : 'bottom';
+  } else if (input.type === 'color' ? /^#[a-f0-9]{6}$/i.test(saved) :
       saved && Number(saved) >= Number(input.min) && Number(saved) <= Number(input.max)) {
     input.value = saved;
   }
   input.addEventListener('input', () => {
     writeSetting(key, input.value);
     applyCaptionStyle();
-    if (input.id === 'caption-height') positionCaptionCues();
+    if (input.id === 'caption-height' || input.id === 'caption-alignment') positionCaptionCues();
   });
 }
 $('caption-reset').addEventListener('click', () => {
   for (const input of captionInputs) {
-    input.value = input.defaultValue;
+    input.value = input.dataset.default ?? input.defaultValue;
     writeSetting('onepace.' + input.id, null);
   }
   applyCaptionStyle();
