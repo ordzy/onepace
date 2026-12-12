@@ -685,9 +685,9 @@ test('player settings persist across loads, respect playable audio and keep manu
   assert.match($('player-sync').textContent, /device only/);
 });
 
-test('sync status waits for confirmation and distinguishes failure, offline and retry', async t => {
+test('player sync stays steady through upload cycles, shows failures and restores detail on pause', async t => {
   let finish, session;
-  const { w, $, emit } = await site(t, '#/', w => {
+  const { w, $, emit, video } = await site(t, '#/', w => {
     w.supabase = { createClient: () => ({
       auth: { onAuthStateChange(fn) { session = fn; fn('INITIAL_SESSION', {user:{id:'a'}}); } },
       from: () => ({
@@ -703,9 +703,12 @@ test('sync status waits for confirmation and distinguishes failure, offline and 
   finish({error: new Error('failed')});
   await tick();
   assert.match($('profile-sync').textContent, /Upload failed/);
+  assert.equal($('player-sync').dataset.state, 'error');
+  assert.match($('player-sync').textContent, /Upload failed/);
   Object.defineProperty(w.navigator,'onLine',{value:false, configurable:true});
   w.dispatchEvent(new w.Event('offline'));
   assert.match($('profile-sync').textContent, /Offline · Upload pending/);
+  assert.match($('player-sync').textContent, /Offline/);
   Object.defineProperty(w.navigator,'onLine',{value:true});
   w.dispatchEvent(new w.Event('online'));
   await tick();
@@ -713,7 +716,23 @@ test('sync status waits for confirmation and distinguishes failure, offline and 
   finish({data:[{user_id:'a'}]});
   await tick();
   assert.match($('profile-sync').textContent, /Synced at/);
-  assert.equal($('player-sync').textContent, $('profile-sync').textContent);
+  const status = $('player-sync');
+  assert.equal(status.textContent, 'Syncing…');
+  const observer = new w.MutationObserver(() => assert.fail('Player status changed during a normal upload'));
+  observer.observe(status, {childList:true, attributes:true});
+  video.currentTime = 12;
+  emit('timeupdate');
+  assert.equal($('profile-sync').textContent, 'Upload pending');
+  const upload = w.flushProgress();
+  finish({data:[{user_id:'a'}]});
+  await upload;
+  observer.disconnect();
+  assert.equal(status.textContent, 'Syncing…');
+  assert.equal(status.title, 'Continue Watching · Syncing…');
+  video.pause();
+  assert.match(status.textContent, /Synced at/);
+  await video.play();
+  assert.equal(status.textContent, 'Syncing…');
   session('SIGNED_OUT', null);
   assert.equal($('profile-sync'), null);
   assert.match($('player-sync').textContent, /device only/);

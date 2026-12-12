@@ -920,12 +920,12 @@ function renderSyncStatus(map = getCW()) {
     else if (syncState.writeError && pending) {
       message = 'Upload failed · Retrying';
       tone = 'error';
-    } else if (writingProgress === currentUser.id) message = 'Syncing…';
-    else if (pending) message = 'Upload pending';
-    else if (syncState.readError) {
+    } else if (syncState.readError) {
       message = 'Refresh failed · Retrying';
       tone = 'error';
-    } else if (syncState.lastUpload) {
+    } else if (writingProgress === currentUser.id) message = 'Syncing…';
+    else if (pending) message = 'Upload pending';
+    else if (syncState.lastUpload) {
       message = 'Synced at ' + syncState.lastUpload.toLocaleTimeString();
       tone = 'ok';
     } else if (syncState.checked) {
@@ -933,11 +933,18 @@ function renderSyncStatus(map = getCW()) {
       tone = 'ok';
     } else message = 'Checking…';
   }
-  for (const el of document.querySelectorAll('.sync-status')) {
-    el.dataset.state = tone;
-    if (el.textContent !== message) el.textContent = message;
-    el.title = 'Continue Watching · ' + message;
-  }
+  // Profile shows individual uploads. The player reports the ongoing sync session.
+  displaySyncStatus($('profile-sync'), message, tone);
+  const syncing = currentUser && navigator.onLine && tone !== 'error' &&
+    !video.paused && !video.ended && !video.error && !overlay.classList.contains('hidden');
+  displaySyncStatus($('player-sync'), syncing ? 'Syncing…' : message, syncing ? 'pending' : tone);
+}
+
+function displaySyncStatus(el, message, tone) {
+  if (!el || (el.dataset.state === tone && el.textContent === message)) return;
+  el.dataset.state = tone;
+  el.textContent = message;
+  el.title = 'Continue Watching · ' + message;
 }
 
 function scheduleProgress() {
@@ -1886,7 +1893,12 @@ video.addEventListener('waiting', () => {
   }, 400);
 });
 video.addEventListener('seeking', () => { cancelAutoplay(); showLoading(); });
-video.addEventListener('play', cancelAutoplay);
+video.addEventListener('play', () => {
+  cancelAutoplay();
+  renderSyncStatus();
+  $('btn-play').classList.add('is-paused');
+  showControls();
+});
 video.addEventListener('seeked', () => {
   hideLoading();
   updateBuffer();
@@ -1895,12 +1907,12 @@ video.addEventListener('seeked', () => {
   saveProgress();
   checkEpisodeCompletion();
 });
-video.addEventListener('play', () => { $('btn-play').classList.add('is-paused'); showControls(); });
 video.addEventListener('pause', () => {
   endSpeedHold();
   showControls();
   saveProgress();
   flushProgress();
+  renderSyncStatus();
   $('btn-play').classList.remove('is-paused');
 });
 let autoplayTimer;
