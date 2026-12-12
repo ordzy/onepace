@@ -1049,3 +1049,48 @@ test('settings remove both player gradients and closing restores them without pa
   assert.deepEqual(gradients(), [true, true]);
   assert.equal(video.paused, false);
 });
+
+test('speed slider snaps on drag and fine controls reach every hundredth between stops', async t => {
+  const {w, $, video, emit} = await site(t, '#/watch/24/1/Dub');
+  const slider = $('playback-speed');
+  const adjust = (speed, type = 'input') => {
+    slider.value = speed;
+    slider.dispatchEvent(new w.Event(type, {bubbles:true}));
+  };
+  assert.equal(slider.step, '0.01');
+  slider.dispatchEvent(new w.Event('pointerdown', {bubbles:true}));
+  for (const [raw, expected] of [[0.52,0.5],[0.74,0.75],[1.12,1.1],[1.24,1.25],[1.48,1.5],[1.76,1.75],[1.99,2],[1.37,1.37]]) {
+    adjust(raw);
+    assert.equal(slider.valueAsNumber, expected);
+    assert.equal(video.playbackRate, expected);
+    assert.equal(video.defaultPlaybackRate, expected);
+    assert.equal($('speed-value').textContent, expected + '×');
+  }
+  w.dispatchEvent(new w.Event('pointerup'));
+  adjust(1.24, 'change');
+  assert.equal(video.playbackRate, 1.24);
+  $('speed-up').click();
+  assert.equal(video.playbackRate, 1.25);
+  $('speed-up').click();
+  assert.equal(video.playbackRate, 1.26);
+  $('speed-down').click();
+  assert.equal(video.playbackRate, 1.25);
+  for (let i = 50; i <= 200; i++) {
+    adjust(i / 100);
+    assert.equal(video.playbackRate, i / 100);
+    assert.equal($('speed-down').disabled, i === 50);
+    assert.equal($('speed-up').disabled, i === 200);
+  }
+  adjust(1.37);
+  w.playIndex(1);
+  emit('loadedmetadata');
+  assert.equal(video.playbackRate, 1.37);
+  video.playbackRate = 1;
+  emit('playing');
+  assert.equal(video.playbackRate, 1.37);
+  const again = await site(t, '#/watch/24/2/Dub', next => {
+    next.localStorage.setItem('onepace.speed', w.localStorage.getItem('onepace.speed'));
+  });
+  assert.equal(again.video.playbackRate, 1.37);
+  assert.equal(again.$('playback-speed').value, '1.37');
+});

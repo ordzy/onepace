@@ -1585,9 +1585,18 @@ $('pref-autoplay').addEventListener('change', e => {
   if (!preferences.autoplay) cancelAutoplay();
 });
 const speedSlider = $('playback-speed');
+const speedMin = Number(speedSlider.min);
+const speedMax = Number(speedSlider.max);
+const speedStep = Number(speedSlider.step);
+const speedStops = [0.5, 0.75, 1.1, 1.25, 1.5, 1.75, 2];
+for (const speed of speedStops) {
+  const tick = document.createElement('i');
+  tick.style.left = (speed - speedMin) / (speedMax - speedMin) * 100 + '%';
+  $('speed-ticks').append(tick);
+}
+
 const savedSpeed = Number(readSetting('onepace.speed'));
-let selectedSpeed = savedSpeed >= Number(speedSlider.min) && savedSpeed <= Number(speedSlider.max)
-  ? Math.round(savedSpeed * 20) / 20 : 1;
+let selectedSpeed = savedSpeed >= speedMin && savedSpeed <= speedMax ? Number(savedSpeed.toFixed(2)) : 1;
 
 function updateSpeedUI() {
   speedSlider.value = selectedSpeed;
@@ -1595,15 +1604,32 @@ function updateSpeedUI() {
   speedSlider.setAttribute('aria-valuetext', label);
   $('speed-value').textContent = label;
   $('speed-summary').textContent = label;
+  $('speed-down').disabled = selectedSpeed <= speedMin;
+  $('speed-up').disabled = selectedSpeed >= speedMax;
 }
 function setPlaybackSpeed(speed) {
-  selectedSpeed = speed;
-  video.defaultPlaybackRate = speed;
-  if (!boosting) video.playbackRate = speed;
-  writeSetting('onepace.speed', String(speed));
+  selectedSpeed = Math.max(speedMin, Math.min(speedMax, Number(speed.toFixed(2))));
+  if (video.defaultPlaybackRate !== selectedSpeed) video.defaultPlaybackRate = selectedSpeed;
+  if (!boosting && video.playbackRate !== selectedSpeed) video.playbackRate = selectedSpeed;
+  writeSetting('onepace.speed', String(selectedSpeed));
   updateSpeedUI();
 }
-speedSlider.addEventListener('input', () => setPlaybackSpeed(speedSlider.valueAsNumber));
+
+// Snap only while dragging. Keyboard and fine adjustments can reach every hundredth.
+let draggingSpeed = false;
+speedSlider.addEventListener('pointerdown', () => { draggingSpeed = true; });
+for (const event of ['pointerup', 'pointercancel', 'blur']) {
+  window.addEventListener(event, () => { draggingSpeed = false; });
+}
+function applySliderSpeed() {
+  const speed = speedSlider.valueAsNumber;
+  const stop = draggingSpeed && speedStops.find(value => Math.round(Math.abs(value - speed) * 100) <= 2);
+  setPlaybackSpeed(stop || speed);
+}
+speedSlider.addEventListener('input', applySliderSpeed);
+speedSlider.addEventListener('change', applySliderSpeed);
+$('speed-down').addEventListener('click', () => setPlaybackSpeed(selectedSpeed - speedStep));
+$('speed-up').addEventListener('click', () => setPlaybackSpeed(selectedSpeed + speedStep));
 $('speed-reset').addEventListener('click', () => setPlaybackSpeed(1));
 updateSpeedUI();
 
@@ -1876,6 +1902,7 @@ video.addEventListener('loadedmetadata', () => {
 });
 video.addEventListener('playing', () => {
   if (overlay.classList.contains('hidden') || video.paused) return;
+  if (!boosting && video.playbackRate !== selectedSpeed) video.playbackRate = selectedSpeed;
   $('player-error').classList.add('hidden');
   hideLoading();
   $('btn-next-arc').classList.add('hidden');

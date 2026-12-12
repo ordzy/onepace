@@ -259,8 +259,13 @@
                   Playback Speed
                 </div>
                 <div class="slider-opts">
-                  <output id="speed-value" for="playback-speed" class="slider-value">1×</output>
-                  <input type="range" id="playback-speed" aria-label="Playback speed" min="0.5" max="2" step="0.05" value="1" />
+                  <div class="speed-adjust">
+                    <button type="button" id="speed-down" aria-label="Decrease speed by 0.01×">−</button>
+                    <output id="speed-value" for="playback-speed" class="slider-value">1×</output>
+                    <button type="button" id="speed-up" aria-label="Increase speed by 0.01×">+</button>
+                  </div>
+                  <input type="range" id="playback-speed" aria-label="Playback speed" min="0.5" max="2" step="0.01" value="1" />
+                  <div id="speed-ticks" aria-hidden="true"></div>
                   <div class="slider-scale"><span>0.5×</span><button type="button" id="speed-reset">Reset to 1×</button><span>2×</span></div>
                 </div>
               </div>

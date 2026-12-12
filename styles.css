@@ -807,7 +807,7 @@ select.search-input:disabled { opacity: 0.5; cursor: not-allowed; }
 .progress-played {
   position: absolute; left: 0;
   height: 3px; border-radius: 2px;
-  background: linear-gradient(90deg, var(--blue-soft), var(--blue));
+  background: linear-gradient(90deg, var(--blue), #d42127);
   width: 0%; transition: height .15s;
 }
 .player-progress:hover .progress-played { height: 5px; }
@@ -966,6 +966,15 @@ select.search-input:disabled { opacity: 0.5; cursor: not-allowed; }
 .slider-value { font-size: 15px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
 .slider-opts input { width: 100%; height: 28px; margin: 0; accent-color: var(--blue); cursor: pointer; }
 .slider-scale { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--text-dim); }
+.speed-adjust { display: flex; align-items: center; justify-content: space-between; }
+.speed-adjust button {
+  width: 36px; height: 36px; border-radius: 50%; font-size: 19px;
+  background: var(--bg-3); color: var(--blue);
+}
+.speed-adjust button:hover { background: var(--border-hover); }
+.speed-adjust button:disabled { opacity: .35; cursor: default; }
+#speed-ticks { position: relative; height: 5px; margin: -8px 8px 0; pointer-events: none; }
+#speed-ticks i { position: absolute; width: 2px; height: 5px; background: var(--text-dim); border-radius: 1px; transform: translateX(-50%); }
 #speed-reset { padding: 6px; font-size: 12px; color: var(--blue); }
 #speed-reset:hover { text-decoration: underline; }
 
