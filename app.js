@@ -792,24 +792,33 @@ const INTRO_END_BY_SEASON = new Map([
   [25, 98], // The Adventures of the Straw Hats
   [26, 145], // Marineford
 ]);
-const INTRO_END_BY_EPISODE = new Map([
-  ['24:1', 212], // Impel Down, episode 1
-  ['26:2', 222], // Marineford, episode 2
+const INTRO_BY_EPISODE = new Map([
+  ['24:1', { start: 0, end: 212 }], // Impel Down, episode 1
+  ['26:2', { start: 0, end: 222 }], // Marineford, episode 2
+  ['26:6', { start: 107, end: 251 }], // Marineford, episode 6
 ]);
 
 function pastIntro(item) {
-  return item.time > (introEndTime(item.season, item.ep) ?? 5);
+  return item.time > (introRange(item.season, item.ep).end ?? 5);
 }
 
-function introEndTime(season = state.currentArc?.season, episode = state.playlist[state.index]?.ep) {
-  return INTRO_END_BY_EPISODE.get(`${season}:${episode}`) ?? INTRO_END_BY_SEASON.get(season);
+function introRange(season = state.currentArc?.season, episode = state.playlist[state.index]?.ep) {
+  return INTRO_BY_EPISODE.get(`${season}:${episode}`) ?? { start: 0, end: INTRO_END_BY_SEASON.get(season) };
 }
 
+let previousIntroTime = 0;
 function updateSkipIntro() {
-  const introEnd = introEndTime();
-  const available = preferences.intro === 'manual' && video.currentTime < introEnd && introEnd < video.duration;
+  const { start, end } = introRange();
+  const time = video.currentTime;
+  const inIntro = time >= start && time < end && end < video.duration;
+  // Only auto-skip when playback crosses the start, so a seek into the intro sticks.
+  if (inIntro && preferences.intro === 'auto' && previousIntroTime < start && !video.seeking && !seeking) {
+    video.currentTime = end;
+  }
+  previousIntroTime = time;
+  const available = preferences.intro === 'manual' && inIntro;
   $('btn-skip-intro').classList.toggle('hidden', !available);
-  return available ? introEnd : null;
+  return available ? end : null;
 }
 
 function playEpisode(season, ep, lang, resume) {
@@ -846,9 +855,12 @@ function playingEpisode(ep) {
 
 function openPlayer(startAt, retry = false) {
   // Explicit restart and saved positions both take precedence over automatic intro skipping.
-  state.startAt = startAt ?? (preferences.intro === 'auto' ? introEndTime() : 0);
+  const intro = introRange();
+  state.startAt = startAt ?? (preferences.intro === 'auto' && !intro.start ? intro.end : 0);
+  previousIntroTime = state.startAt ?? 0;
   overlay.classList.remove('hidden');
   overlay.classList.remove('controls-hidden');
+  $('player-notices').appendChild($('sync-notices'));
   setPlayerInfoVisible(false);
   const ep = state.playlist[state.index];
   const want = `#/watch/${state.currentArc.season}/${ep.ep}/${ep.lang}`;
@@ -939,7 +951,7 @@ function hideLoading() {
 
 function updatePlayerUI() {
   clearEpisodeShortcut();
-  cancelAutoplay();
+  resetAutoplay();
   renderSyncStatus();
   $('player-error').classList.add('hidden');
   settingsMenu.classList.add('hidden');
@@ -978,7 +990,7 @@ function updatePlayerUI() {
 
 function closePlayer(navigate = true) {
   clearEpisodeShortcut();
-  cancelAutoplay();
+  resetAutoplay();
   if (overlay.classList.contains('hidden')) return;
   app.inert = false;
   document.querySelector('.nav').inert = false;
@@ -994,6 +1006,7 @@ function closePlayer(navigate = true) {
   clearTouchGesture();
   setPlayerInfoVisible(false);
   overlay.classList.add('hidden');
+  document.body.appendChild($('sync-notices'));
   overlay.classList.remove('controls-hidden');
   video.pause();
   if (navigator.mediaSession) navigator.mediaSession.metadata = null;
@@ -2193,7 +2206,8 @@ $('pref-autoplay').checked = preferences.autoplay;
 $('pref-autoplay').addEventListener('change', e => {
   preferences.autoplay = e.target.checked;
   writeSetting('onepace.autoplay', preferences.autoplay ? 'on' : 'off');
-  if (!preferences.autoplay) cancelAutoplay();
+  resetAutoplay();
+  updateAutoplay();
 });
 const speedSlider = $('playback-speed');
 const speedMin = Number(speedSlider.min);
@@ -2431,7 +2445,6 @@ function updateProgressUI() {
 
 progress.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || seeking || !Number.isFinite(video.duration) || !video.duration) return;
-  cancelAutoplay();
   seeking = true;
   progress.classList.add('dragging');
   progress.setPointerCapture(e.pointerId);
@@ -2475,6 +2488,7 @@ let lastPlaybackSave = -Infinity;
 video.addEventListener('timeupdate', () => { 
   updateProgressUI(); 
   updateSkipIntro();
+  updateAutoplay();
   trackReplay();
   const now = performance.now();
   if (now - lastPlaybackSave >= CW_SYNC_INTERVAL) {
@@ -2540,21 +2554,22 @@ video.addEventListener('waiting', () => {
 });
 video.addEventListener('seeking', () => {
   if (replay) replay.position = null;
-  cancelAutoplay();
   showLoading();
 });
 video.addEventListener('play', () => {
-  cancelAutoplay();
+  updateAutoplay();
   renderSyncStatus();
   $('btn-play').classList.add('is-paused');
   showControls();
 });
 video.addEventListener('seeked', () => {
+  previousIntroTime = video.currentTime;
   if (replay) replay.position = video.currentTime;
   hideLoading();
   updateBuffer();
   updateProgressUI();
   updateSkipIntro();
+  updateAutoplay();
   saveProgress();
   checkEpisodeCompletion();
 });
@@ -2567,32 +2582,38 @@ video.addEventListener('pause', () => {
   renderSyncStatus();
   $('btn-play').classList.remove('is-paused');
 });
-let autoplayTimer;
+const autoplay = $('autoplay');
+let autoplayDismissed = false;
+function resetAutoplay() {
+  autoplayDismissed = false;
+  autoplay.classList.add('hidden');
+}
 function cancelAutoplay() {
-  clearInterval(autoplayTimer);
-  autoplayTimer = null;
-  $('autoplay').classList.add('hidden');
+  if (autoplay.classList.contains('hidden')) return;
+  autoplayDismissed = true;
+  autoplay.classList.add('hidden');
+}
+function canAutoplay() {
+  return preferences.autoplay && !autoplayDismissed && !overlay.classList.contains('hidden') &&
+    episodeMenu.classList.contains('hidden') && !playerInfo.classList.contains('showing') &&
+    state.index + 1 < state.playlist.length;
 }
 function playUpcoming() {
-  if (!autoplayTimer) return;
-  cancelAutoplay();
+  if (!canAutoplay()) return;
   playIndex(state.index + 1);
 }
-function startAutoplay() {
-  cancelAutoplay();
-  if (!preferences.autoplay || !episodeMenu.classList.contains('hidden') || playerInfo.classList.contains('showing')) return;
+function updateAutoplay() {
+  const remaining = video.duration - video.currentTime;
+  if (!Number.isFinite(remaining) || remaining > 4) return resetAutoplay();
+  if (remaining <= 0 || seeking || !canAutoplay()) return;
+  $('autoplay-seconds').textContent = Math.ceil(remaining);
+  if (!autoplay.classList.contains('hidden')) return;
   settingsMenu.classList.add('hidden');
   const next = state.playlist[state.index + 1];
   const point = resumePoint(getCW(), state.currentArc.season, next);
   $('autoplay-title').textContent = `EP ${next.ep} · ${next.title || 'Untitled'}` +
     (point ? ` · Resume at ${fmt(point.time)}` : '');
-  let remaining = 5;
-  $('autoplay-seconds').textContent = remaining;
-  $('autoplay').classList.remove('hidden');
-  autoplayTimer = setInterval(() => {
-    if (--remaining === 0) playUpcoming();
-    else $('autoplay-seconds').textContent = remaining;
-  }, 1000);
+  autoplay.classList.remove('hidden');
 }
 $('autoplay-play').addEventListener('click', playUpcoming);
 $('autoplay-cancel').addEventListener('click', cancelAutoplay);
@@ -2621,7 +2642,7 @@ video.addEventListener('ended', () => {
   $('btn-play').classList.remove('is-paused');
   showControls();
   if (state.index + 1 < state.playlist.length) {
-    startAutoplay();
+    playUpcoming();
   } else {
     $('btn-next-arc').classList.toggle('hidden', !upcomingArc());
   }
@@ -2676,7 +2697,7 @@ document.addEventListener('keydown', (e) => {
       $('watch-more').focus();
       return;
     }
-    if (autoplayTimer) {
+    if (!autoplay.classList.contains('hidden')) {
       e.preventDefault();
       cancelAutoplay();
       return;
@@ -2969,7 +2990,7 @@ async function drainAniListQueue(queue) {
             throw new Error('AniList progress update failed.');
           }
           if (queue !== aniListQueue || token !== state.anilistToken) return;
-          showToast(`Synced episode ${progress} to AniList!`);
+          showToast(`Synced episode ${progress} to AniList!`, 'sync-notices');
         }
         syncedAniListToken = token;
         syncedAniListProgress = Math.max(current, progress);
@@ -2988,7 +3009,7 @@ async function drainAniListQueue(queue) {
     if (queue === aniListQueue && token === state.anilistToken) {
       aniListRetryAt = Date.now() + 30000;
       aniListRetryTimer = setTimeout(resumeAniListSync, 30000);
-      showToast('Could not sync progress to AniList.');
+      showToast('Could not sync progress to AniList.', 'sync-notices');
     }
     console.error('AniList sync error:', error);
   } finally {
@@ -2996,8 +3017,8 @@ async function drainAniListQueue(queue) {
   }
 }
 
-function showToast(msg) {
-  const container = document.getElementById('toast-container');
+function showToast(msg, target = 'toast-container') {
+  const container = $(target);
   if (!container) return;
   moveToastContainer();
   const t = document.createElement('div');

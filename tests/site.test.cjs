@@ -194,7 +194,7 @@ test('lookup handles fragments, shared bounds, annotations and invalid input', a
 });
 
 test('AniList only sends credited progress after 97.5% and ignores drag previews', async t => {
-  const { w, video, emit, pointer } = await site(t, '#/watch/24/1/Dub');
+  const { w, $, video, emit, pointer } = await site(t, '#/watch/24/1/Dub');
   const writes = [];
   w.fetch = async (url, options) => {
     const { query, variables } = JSON.parse(options.body);
@@ -217,6 +217,10 @@ test('AniList only sends credited progress after 97.5% and ignores drag previews
   emit('timeupdate');
   await tick();
   assert.deepEqual(writes, [423]);
+  assert.match($('sync-notices').lastChild.innerText, /Synced episode 423/);
+  assert.equal($('sync-notices').parentNode, $('autoplay').parentNode);
+  w.closePlayer(false);
+  assert.equal($('sync-notices').parentNode, w.document.body);
 });
 
 test('account changes clear AniList and never attach an unowned token', async t => {
@@ -472,7 +476,8 @@ test('automatic advance and next arc use one watch history entry', async t => {
   const { w, $, emit, video } = await site(t, '#/arc/22');
   w.playEpisode(22, 10, 'Dub');
   const historySize = w.history.length;
-  emit('ended');
+  video.currentTime = video.duration - 4;
+  emit('timeupdate');
   assert.ok(!hidden($('autoplay')));
   assert.match(video.src, /SA10.mp4$/);
   $('autoplay-play').click();
@@ -612,49 +617,55 @@ test('resume and start over override auto-skip in the details and picker', async
   assert.equal(w.getCW()['24:2:Dub'].time, 1);
 });
 
-test('countdown honors cancel, escape, replay, navigation, autoplay off and five seconds', async t => {
+test('countdown follows the final four media seconds and advances only at the end', async t => {
   const { w, $, key, emit, video } = await site(t, '#/watch/24/1/Dub');
-  const timers = new Map();
-  let id = 100;
-  w.setInterval = (callback, ms) => {
-    assert.equal(ms, 1000);
-    timers.set(++id, callback);
-    return id;
+  const remaining = seconds => {
+    video.currentTime = video.duration - seconds;
+    emit('timeupdate');
   };
-  w.clearInterval = id => timers.delete(id);
-  const advance = n => {
-    for (let i = 0; i < n; i++) [...timers.values()].forEach(fn => fn());
-  };
-  emit('ended');
-  advance(4);
+  remaining(4.1);
+  assert.ok(hidden($('autoplay')));
+  remaining(4);
+  assert.ok(!hidden($('autoplay')));
+  assert.equal($('autoplay-seconds').textContent, '4');
+  emit('pause');
+  emit('play');
+  remaining(2.2);
+  assert.equal($('autoplay-seconds').textContent, '3');
+  remaining(0.1);
   assert.equal($('autoplay-seconds').textContent, '1');
-  assert.match(video.src, /ID01.mp4$/);
   $('autoplay-cancel').click();
-  advance(5);
+  remaining(0);
+  emit('ended');
   assert.match(video.src, /ID01.mp4$/);
   assert.ok(hidden($('autoplay')));
-  emit('ended');
+  remaining(10);
+  remaining(3);
   key('Escape');
+  remaining(1);
   assert.ok(hidden($('autoplay')) && !hidden($('player-overlay')));
+  remaining(10);
+  remaining(2);
+  assert.ok(!hidden($('autoplay')));
+  remaining(6);
+  assert.ok(hidden($('autoplay')));
+  remaining(1);
+  remaining(0);
+  assert.match(video.src, /ID01.mp4$/);
   emit('ended');
-  emit('play');
-  assert.equal(timers.size, 0);
-  emit('ended');
-  advance(5);
   assert.match(video.src, /ID02.mp4$/);
-  assert.equal(timers.size, 0);
-  emit('ended');
+  assert.ok(hidden($('autoplay')));
+  remaining(2);
   $('btn-next').click();
-  advance(5);
   assert.match(video.src, /ID03.mp4$/);
   $('pref-autoplay').click();
+  remaining(2);
   emit('ended');
+  assert.match(video.src, /ID03.mp4$/);
   assert.ok(hidden($('autoplay')));
-  assert.equal(timers.size, 0);
   $('pref-autoplay').click();
-  emit('ended');
+  assert.ok(!hidden($('autoplay')));
   w.closePlayer(false);
-  assert.equal(timers.size, 0);
   assert.ok(hidden($('autoplay')));
 });
 
@@ -880,7 +891,8 @@ test('navigation prompt expires after three seconds and interrupts pending autop
     expire = fn;
     return 101;
   };
-  emit('ended');
+  video.currentTime = video.duration - 4;
+  emit('timeupdate');
   assert.ok(!hidden($('autoplay')));
   key('b');
   assert.ok(hidden($('autoplay')));
@@ -917,10 +929,11 @@ test('speed slider changes playback and seek distance, persists fine steps and r
   $('speed-reset').click();
   assert.equal(video.playbackRate, 1);
   assert.equal(slider.value, '1');
-  emit('ended');
+  video.currentTime = video.duration - 4;
+  emit('timeupdate');
   assert.ok(hidden($('settings-menu')));
   assert.ok(!hidden($('autoplay')));
-  assert.match($('autoplay').textContent, /Auto playing in 5…/);
+  assert.match($('autoplay').textContent, /Auto playing in 4…/);
   $('autoplay-cancel').click();
   assert.ok(hidden($('autoplay')));
 });
@@ -1776,6 +1789,35 @@ for (const [arc, season, episode, time, seconds] of [
     assert.equal(video.currentTime, seconds);
   });
 }
+
+test('Marineford 6 preserves the cold open and skips only 1:47–4:11', async t => {
+  const { w, $, video, emit } = await site(t, '#/watch/26/6/Dub');
+  const playTo = time => {
+    video.currentTime = time;
+    emit('timeupdate');
+  };
+  emit('loadedmetadata');
+  playTo(106.9);
+  assert.ok(hidden($('btn-skip-intro')));
+  playTo(107);
+  assert.ok(!hidden($('btn-skip-intro')));
+  $('btn-skip-intro').click();
+  assert.equal(video.currentTime, 251);
+  assert.ok(hidden($('btn-skip-intro')));
+  $('pref-intro').value = 'auto';
+  $('pref-intro').dispatchEvent(new w.Event('change'));
+  w.playEpisode(26, 6, 'Dub');
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 0);
+  playTo(106.9);
+  assert.equal(video.currentTime, 106.9);
+  playTo(107.1);
+  assert.equal(video.currentTime, 251);
+  video.currentTime = 140;
+  emit('seeked');
+  playTo(141);
+  assert.equal(video.currentTime, 141);
+});
 
 test('iOS home screen retries a failed video directly and retains progress and captions', async t => {
   const { w, video, emit, $ } = await site(t, '#/watch/24/1/Dub', w => {

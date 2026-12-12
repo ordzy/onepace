@@ -160,6 +160,7 @@
     </div>
   </div>
 
+  <div id="sync-notices" role="status"></div>
   <div id="toast-container" role="status"></div>
 
   <!-- Auth Modal -->
@@ -235,14 +236,16 @@
     <button type="button" class="btn btn-primary player-skip-intro hidden" id="btn-next-arc">Next Arc</button>
 
     <div id="episode-shortcut" role="status" aria-atomic="true"></div>
-    <section id="autoplay" class="autoplay hidden" aria-label="Next episode">
-      <p role="status">Auto playing in <span id="autoplay-seconds">5</span>…</p>
-      <strong id="autoplay-title"></strong>
-      <div>
-        <button type="button" class="btn btn-secondary" id="autoplay-cancel">Cancel</button>
-        <button type="button" class="btn btn-primary" id="autoplay-play">Play now</button>
-      </div>
-    </section>
+    <div id="player-notices">
+      <section id="autoplay" class="autoplay hidden" aria-label="Next episode">
+        <p role="status">Auto playing in <span id="autoplay-seconds">4</span>…</p>
+        <strong id="autoplay-title"></strong>
+        <div>
+          <button type="button" class="btn btn-secondary" id="autoplay-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary" id="autoplay-play">Play now</button>
+        </div>
+      </section>
+    </div>
 
     <div class="speed-badge hidden" id="speed-badge">
       <svg class="ico speed-badge-icon" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M4 8l12 8-12 8V8z" fill="currentColor"/><path d="M16 8l12 8-12 8V8z" fill="currentColor"/></svg>
