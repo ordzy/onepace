@@ -1112,7 +1112,7 @@ test('English dub subtitles load on demand, follow the source, and ignore stale 
   assert.equal(w.localStorage.getItem('onepace.captions'), 'on');
   w.playIndex(9);
   const current = video.querySelector('track');
-  assert.match(current.src, /ID010\.en\.vtt$/);
+  assert.match(current.src, /ID10\.en\.vtt$/);
   current.dispatchEvent(new w.Event('load'));
   old.dispatchEvent(new w.Event('error'));
   assert.equal($('caption-status').textContent, 'Auto-generated');
@@ -1254,6 +1254,7 @@ test('signed-in completion clears the old checkpoint without overwriting playbac
           return {data:[key]};
         }})})}),
         upsert: values => ({select: async () => {
+          if (Array.isArray(values)) return {data:values};
           inserted.push(values);
           return {data:[]};
         }})
@@ -1516,4 +1517,136 @@ test('launch refreshes the core files together and retains the previous release 
   offline = true;
   assert.equal(await load('index.html','navigate'),'fresh');
   assert.equal(batches.length,2);
+});
+
+// Two isolated browser stores sharing the same Supabase rows. Mirror the
+// deployed schema, including the absence of an optional duration column.
+function syncBackend() {
+  const rows = new Map();
+  const key = r => [r.user_id,r.season,r.ep,r.lang].join('/');
+  const matching = filter => [...rows.values()].filter(r =>
+    Object.entries(filter).every(([k,v]) => r[k] === v));
+  function table() {
+    return {
+      select: () => ({
+        eq: async (k,v) => ({data:matching({[k]:v})}),
+        match: async filter => ({data:matching(filter)})
+      }),
+      upsert: (values, options) => ({select:async () => {
+        assert.ok(options.ignoreDuplicates);
+        if (values.duration) return {error:{code:'42703',message:'missing duration'}};
+        const data = [];
+        for (const row of Array.isArray(values) ? values : [values]) {
+          if (rows.has(key(row))) continue;
+          rows.set(key(row),row);
+          data.push(row);
+        }
+        return {data};
+      }}),
+      update: values => ({match: filter => ({
+        in: (column, ids) => ({lte: (field, time) => ({select: async () => {
+          const data = matching(filter).filter(r => ids.includes(r[column]) && r[field] <= time)
+            .map(r => ({...r,...values}));
+          for (const row of data) rows.set(key(row),row);
+          return {data};
+        }})}),
+        or: () => ({select: async () => {
+          const data = matching(filter).map(r => ({...r,...values}));
+          for (const row of data) rows.set(key(row),row);
+          return {data};
+        }})
+      })}),
+      delete: () => ({match: filter => ({or: () => ({select:async () => {
+        const data = matching(filter);
+        for (const row of data) rows.delete(key(row));
+        return {data};
+      }})})})
+    };
+  }
+  function connect(w) {
+    w.supabase = {createClient:() => ({
+      auth:{onAuthStateChange(fn) {
+        w.changeUser = id => fn('SIGNED_IN',{user:{id}});
+        fn('INITIAL_SESSION',{user:{id:'shared'}});
+      }},
+      from:table
+    })};
+  }
+  return {rows,connect};
+}
+
+test('two devices sync manual marks, unmarks, arc actions, completion and a five-percent replay', async t => {
+  const db = syncBackend();
+  const a = await site(t,'#/arc/24',db.connect);
+  const b = await site(t,'#/arc/24',db.connect);
+  a.doc.querySelector('.ep-watch').click();
+  await tick();
+  await b.w.syncProgressFromDB();
+  assert.ok(b.w.watchedEpisodes().has('24:1'));
+  assert.match(b.doc.querySelector('.cw-resume').textContent,/EP 02/);
+  b.doc.querySelector('.ep-watch').click();
+  await tick();
+  await a.w.syncProgressFromDB();
+  assert.ok(!a.w.watchedEpisodes().has('24:1'));
+  a.$('watch-arc').click();
+  await tick();
+  await b.w.syncProgressFromDB();
+  assert.equal(b.w.watchedEpisodes().size,10);
+  b.$('watch-arc').click();
+  await tick();
+  await a.w.syncProgressFromDB();
+  assert.equal(a.w.watchedEpisodes().size,0);
+  a.w.playEpisode(24,3,'Dub');
+  a.emit('playing');
+  await tick();
+  a.video.currentTime = 1470;
+  a.emit('timeupdate');
+  await tick();
+  await b.w.syncProgressFromDB();
+  assert.ok(b.w.watchedEpisodes().has('24:3'));
+  b.w.playEpisode(24,3,'Dub');
+  b.emit('playing');
+  b.video.currentTime = 76;
+  b.emit('timeupdate');
+  await tick();
+  await a.w.syncProgressFromDB();
+  assert.ok(!a.w.watchedEpisodes().has('24:3'));
+  assert.equal(a.w.getCW()['24:3:Dub'].time,76);
+  assert.ok(a.w.getCW()['24:3:Dub'].duration > 0);
+  b.w.changeUser('different');
+  await tick();
+  assert.equal(b.w.watchedEpisodes().size,0);
+  assert.equal(b.w.getCW()['24:3:Dub'],undefined);
+});
+
+test('legacy watched flags migrate once and stale offline marks lose to later unmarks',async t => {
+  const db = syncBackend();
+  const a = await site(t,'#/arc/24',w => {
+    w.localStorage.setItem('onepace.continueWatching.shared.watched','["24:3"]');
+    db.connect(w);
+  });
+  const b = await site(t,'#/arc/24',db.connect);
+  assert.ok(b.w.watchedEpisodes().has('24:3'));
+  Object.defineProperty(a.w.navigator,'onLine',{value:false,configurable:true});
+  a.w.setWatched(24,4,true);
+  a.w.setWatched(24,5,true);
+  await tick(5);
+  b.w.setWatched(24,4,true);
+  await tick();
+  b.w.setWatched(24,4,false);
+  await tick();
+  Object.defineProperty(a.w.navigator,'onLine',{value:true});
+  a.w.dispatchEvent(new a.w.Event('online'));
+  await tick();
+  await b.w.syncProgressFromDB();
+  for (const client of [a,b]) {
+    assert.deepEqual([...client.w.watchedEpisodes()].sort(),['24:3','24:5']);
+    assert.equal(client.w.hasPending(),false);
+  }
+  a.$('watch-previous').click();
+  await tick();
+  await b.w.syncProgressFromDB();
+  assert.ok(b.w.watchedEpisodes().has('1:1'));
+  assert.ok(b.w.watchedEpisodes().has('23:5'));
+  assert.ok(!b.w.watchedEpisodes().has('24:4'));
 });

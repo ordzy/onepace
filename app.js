@@ -184,17 +184,66 @@ function isInProgress(item) {
     state.data.arcs.find(arc => arc.season === Number(item.season))
       ?.episodes.some(ep => ep.ep === Number(item.ep) && ep.lang === item.lang && ep.url);
 }
-// Completion is independent of resume points, which disappear at the end of playback.
-function watchedEpisodes() {
+// A separate, language-independent row survives removal of a resume point.
+// time acts as a boolean only in this namespace. Keep explicit unmarks so
+// an older offline device cannot reinstate a completion during migration.
+const WATCH_LANG = 'Watched';
+function watchState() {
   try {
-    const ids = JSON.parse(readSetting(progressStorageKey() + '.watched'));
-    if (Array.isArray(ids)) return new Set(ids.filter(id => typeof id === 'string'));
+    const saved = JSON.parse(readSetting(progressStorageKey() + '.watched'));
+    if (Array.isArray(saved)) {
+      // Original device-only flags have no timestamp. Any server edit wins.
+      return Object.fromEntries(saved.filter(id => /^\d+:\d+$/.test(id))
+        .map(id => [id, { done: true, at: 1, pending: Boolean(currentUser) }]));
+    }
+    if (saved && typeof saved === 'object') {
+      return Object.fromEntries(Object.entries(saved).filter(([id, item]) =>
+        /^\d+:\d+$/.test(id) && typeof item?.done === 'boolean' && Number.isFinite(item.at)));
+    }
   } catch {}
-  return new Set();
+  return {};
+}
+function storeWatchState(items) {
+  writeSetting(progressStorageKey() + '.watched', JSON.stringify(items));
+}
+function watchedEpisodes() {
+  return new Set(Object.entries(watchState()).filter(([, item]) => item.done).map(([id]) => id));
 }
 function saveWatched(ids) {
-  writeSetting(progressStorageKey() + '.watched', JSON.stringify([...ids]));
+  const items = watchState();
+  const now = Date.now();
+  for (const id of new Set([...Object.keys(items), ...ids])) {
+    const done = ids.has(id);
+    if (items[id]?.done === done) continue;
+    if (!currentUser && !done) delete items[id];
+    else items[id] = { done, at: Math.max(now, (items[id]?.at || 0) + 1), pending: Boolean(currentUser) };
+  }
+  storeWatchState(items);
+  if (currentUser) {
+    renderSyncStatus();
+    queueMicrotask(flushProgress);
+  }
 }
+function mergeWatchRows(rows) {
+  const items = watchState();
+  let changed = false;
+  let dirty = false;
+  for (const row of rows) {
+    if (row.lang !== WATCH_LANG) continue;
+    const id = row.season + ':' + row.ep;
+    const at = Date.parse(row.updated_at);
+    const done = Number(row.time) === 1;
+    const local = items[id];
+    if (!Number.isFinite(at) || local?.at > at) continue;
+    if (local?.at === at && (local.pending ? local.done !== done : local.done === done)) continue;
+    if (local?.done !== done) changed = true;
+    items[id] = { done, at, pending: false };
+    dirty = true;
+  }
+  if (dirty) storeWatchState(items);
+  return changed;
+}
+
 function setWatched(season, ep, watched) {
   const ids = watchedEpisodes();
   const id = `${season}:${ep}`;
@@ -1012,8 +1061,13 @@ let writingProgress = null;
 let storeDuration = true;
 let syncState = {};
 
+function hasPending(map = getCW()) {
+  return Object.values(map).some(it => it.pending) ||
+    Boolean(currentUser && Object.values(watchState()).some(it => it.pending));
+}
+
 function renderSyncStatus(map = getCW()) {
-  const pending = Object.values(map).some(it => it.pending);
+  const pending = hasPending(map);
   let message = 'This device only';
   let tone = 'local';
   if (currentUser) {
@@ -1051,7 +1105,7 @@ function displaySyncStatus(el, message, tone) {
 
 function scheduleProgress() {
   if (!currentUser || progressTimer || !navigator.onLine) return;
-  progressTimer = setTimeout(flushProgress, CW_SYNC_INTERVAL);
+  progressTimer = setTimeout(flushProgress, syncState.writeError ? 5000 : CW_SYNC_INTERVAL);
 }
 
 async function writeCheckpoint(userId, item) {
@@ -1095,49 +1149,109 @@ async function writeCheckpoint(userId, item) {
   }
 }
 
+async function uploadWatched(userId, pending) {
+  const rows = pending.map(([id, item]) => {
+    const [season, ep] = id.split(':').map(Number);
+    return { user_id: userId, season, ep, lang: WATCH_LANG,
+      time: Number(item.done), updated_at: new Date(item.at).toISOString() };
+  });
+  const table = supabaseClient.from('user_progress');
+  const fields = 'season,ep,lang,time,updated_at';
+  const inserted = await table.upsert(rows, {
+    onConflict: 'user_id,season,ep,lang', ignoreDuplicates: true
+  }).select(fields);
+  if (inserted.error) throw inserted.error;
+  if (currentUser?.id !== userId) return;
+  const confirmed = [...inserted.data];
+  const created = new Set(confirmed.map(r => r.season + ':' + r.ep));
+  // Batch an arc toggle into a single conditional update per season.
+  const groups = new Map();
+  for (const row of rows) {
+    if (created.has(row.season + ':' + row.ep)) continue;
+    const key = [row.season, row.updated_at, row.time].join('/');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  for (const group of groups.values()) {
+    if (currentUser?.id !== userId) return;
+    const { season, time, updated_at } = group[0];
+    const result = await table.update({ time, updated_at })
+      .match({ user_id: userId, lang: WATCH_LANG, season })
+      .in('ep', group.map(r => r.ep)).lte('updated_at', updated_at).select(fields);
+    if (result.error) throw result.error;
+    confirmed.push(...result.data);
+  }
+  if (currentUser?.id !== userId) return;
+  if (confirmed.length !== rows.length) {
+    // A newer remote action blocked a stale write. Read the winning values.
+    const result = await table.select(fields).match({ user_id: userId, lang: WATCH_LANG });
+    if (result.error) throw result.error;
+    if (currentUser?.id !== userId) return;
+    if (mergeWatchRows(result.data)) refreshContinueWatching();
+  } else mergeWatchRows(confirmed);
+  const latest = watchState();
+  if (pending.some(([id, item]) => latest[id]?.pending && latest[id].at === item.at)) {
+    throw new Error('Watched update unconfirmed');
+  }
+}
+
+async function uploadCheckpoints(userId, pending) {
+  for (const [key, item] of pending) {
+    if (currentUser?.id !== userId) break;
+    const newer = await writeCheckpoint(userId, item);
+    if (currentUser?.id !== userId) break;
+    const map = getCW();
+    if (map[key]?.lastWatched === item.lastWatched && map[key].time === item.time) {
+      if (newer) {
+        const duration = Number(newer.duration) || item.duration || (Number(newer.time) > 1 &&
+          state.data.arcs.find(a => a.season === item.season)?.episodes.find(e => e.ep === item.ep && e.lang === item.lang)?.duration) || null;
+        map[key] = { ...item, queuedFrom: undefined, suggestedAt: undefined,
+          pending: false, synced: true, time: Number(newer.time), duration,
+          lastWatched: Date.parse(newer.updated_at), pct: duration ? Math.round(newer.time / duration * 100) : 0 };
+        syncState.lastUpload = null;
+        syncState.checked = true;
+      } else if (isClearedProgress(item)) {
+        progressRead++;
+        delete map[key];
+      } else {
+        map[key].pending = false;
+        map[key].synced = true;
+      }
+      if (!newer) syncState.lastUpload = new Date();
+      setCW(map);
+      if (newer) refreshContinueWatching();
+    }
+  }
+}
+
 async function flushProgress() {
   clearTimeout(progressTimer);
   progressTimer = null;
   const userId = currentUser?.id;
   if (writingProgress || !userId || !supabaseClient || !navigator.onLine) return;
   const pending = Object.entries(getCW()).filter(([, item]) => item.pending);
-  if (!pending.length) return;
+  const watched = Object.entries(watchState()).filter(([, item]) => item.pending);
+  if (!pending.length && !watched.length) return;
   writingProgress = userId;
   renderSyncStatus();
   try {
-    for (const [key, item] of pending) {
-      if (currentUser?.id !== userId) break;
-      const newer = await writeCheckpoint(userId, item);
-      if (currentUser?.id !== userId) break;
-      syncState.writeError = false;
-      const map = getCW();
-      if (map[key]?.lastWatched === item.lastWatched && map[key].time === item.time) {
-        if (newer) {
-          const duration = Number(newer.duration) || item.duration;
-          map[key] = { ...item, queuedFrom: undefined, suggestedAt: undefined,
-            pending: false, synced: true, time: Number(newer.time), duration,
-            lastWatched: Date.parse(newer.updated_at), pct: duration ? Math.round(newer.time / duration * 100) : 0 };
-          syncState.lastUpload = null;
-          syncState.checked = true;
-        } else if (isClearedProgress(item)) {
-          progressRead++;
-          delete map[key];
-        } else {
-          map[key].pending = false;
-          map[key].synced = true;
-        }
-        if (!newer) syncState.lastUpload = new Date();
-        setCW(map);
-        if (newer) refreshContinueWatching();
-      }
-    }
+    // A failed resume write must not block completion changes (or vice versa).
+    const results = await Promise.allSettled([
+      uploadCheckpoints(userId, pending),
+      watched.length ? uploadWatched(userId, watched) : null
+    ]);
+    if (currentUser?.id !== userId) return;
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
+    syncState.writeError = false;
+    if (watched.length) syncState.lastUpload = new Date();
   } catch (error) {
     if (currentUser?.id === userId) syncState.writeError = true;
     console.error('Failed to sync progress:', error);
   } finally {
     writingProgress = null;
     renderSyncStatus();
-    if (currentUser && navigator.onLine && Object.values(getCW()).some(it => it.pending)) scheduleProgress();
+    if (currentUser && navigator.onLine && hasPending()) scheduleProgress();
   }
 }
 
@@ -2605,6 +2719,7 @@ function setAniListToken(token) {
   state.anilistUser = null;
   updateSettingsAccount();
   aniListQueue = null;
+  clearTimeout(aniListRetryTimer);
   aniListRetryAt = 0;
   syncedAniListToken = null;
   syncedAniListProgress = 0;
@@ -2615,6 +2730,7 @@ function setAniListToken(token) {
   $('sync-anilist-status').textContent = '';
   if (token) {
     fetchAniListUser();
+    resumeAniListSync();
     if (!$('sync-modal').classList.contains('hidden')) findAniListEpisode();
   }
 }
@@ -2626,6 +2742,7 @@ async function saveAniListLink(userId, token) {
     if (error) throw error;
     if (currentUser?.id !== userId) return;
     rejectedToken = null;
+    if (!token) writeSetting(progressStorageKey() + '.anilistPending', null);
     setAniListToken(token);
     renderNav();
     showToast(token ? 'AniList connected.' : 'AniList disconnected.');
@@ -2643,6 +2760,7 @@ function disconnectAniList() {
 let aniListQueue;
 let rejectedToken;
 let aniListRetryAt = 0;
+let aniListRetryTimer;
 let aniListLookup;
 let syncedAniListToken;
 let syncedAniListProgress = 0;
@@ -2682,10 +2800,25 @@ function checkEpisodeCompletion() {
     setWatched(state.currentArc.season, ep.ep, true);
   }
   replay = { seconds: 0, position: video.currentTime };
+  if (ep.anime) queueAniListProgress(state.aniListEpisodeProgress);
+}
+
+function resumeAniListSync() {
+  if (!currentUser || !state.anilistToken) return;
+  const pending = Number(readSetting(progressStorageKey() + '.anilistPending'));
+  if (Number.isSafeInteger(pending) && pending > 0) queueAniListProgress(pending);
+}
+
+function queueAniListProgress(progress) {
   const token = state.anilistToken;
-  if (!token || !ep.anime) return;
-  const progress = state.aniListEpisodeProgress;
-  if (!progress || Date.now() < aniListRetryAt || (token === syncedAniListToken && progress <= syncedAniListProgress)) return;
+  if (!token || !progress || (token === syncedAniListToken && progress <= syncedAniListProgress)) return;
+  if (currentUser) {
+    const key = progressStorageKey() + '.anilistPending';
+    const pending = Number(readSetting(key)) || 0;
+    if (progress > pending) writeSetting(key, String(progress));
+    progress = Math.max(pending, progress);
+  }
+  if (!navigator.onLine || Date.now() < aniListRetryAt) return;
   if (aniListQueue?.token === token) {
     aniListQueue.progress = Math.max(aniListQueue.progress, progress);
     return;
@@ -2721,7 +2854,11 @@ async function drainAniListQueue(queue) {
         }
         syncedAniListToken = token;
         syncedAniListProgress = Math.max(current, progress);
-        if (queue.progress <= syncedAniListProgress) return;
+        if (queue.progress <= syncedAniListProgress) {
+          const key = progressStorageKey() + '.anilistPending';
+          if (currentUser && Number(readSetting(key)) <= syncedAniListProgress) writeSetting(key, null);
+          return;
+        }
         failures = 0;
       } catch (error) {
         if (failures++ > 0) throw error;
@@ -2729,8 +2866,9 @@ async function drainAniListQueue(queue) {
       }
     }
   } catch (error) {
-    if (token === state.anilistToken) {
+    if (queue === aniListQueue && token === state.anilistToken) {
       aniListRetryAt = Date.now() + 30000;
+      aniListRetryTimer = setTimeout(resumeAniListSync, 30000);
       showToast('Could not sync progress to AniList.');
     }
     console.error('AniList sync error:', error);
@@ -2956,9 +3094,10 @@ async function syncProgressFromDB() {
   syncState.readError = false;
 
   const map = getCW();
-  let changed = false;
+  let changed = mergeWatchRows(rows);
   const remoteKeys = new Set();
   for (const row of rows) {
+    if (row.lang !== 'Dub' && row.lang !== 'Sub') continue;
     const key = cwKey(row.season, row.ep, row.lang);
     remoteKeys.add(key);
     const local = map[key];
@@ -2972,7 +3111,8 @@ async function syncProgressFromDB() {
     const arc = state.data.arcs.find(a => a.season === Number(row.season));
     const ep = arc?.episodes.find(e => e.ep === Number(row.ep) && e.lang === row.lang);
     if (!ep || row.time == null || !Number.isFinite(Number(row.time)) || row.time < 0) continue;
-    const duration = Number(row.duration) || local?.duration || null;
+    const duration = Number(row.duration) || local?.duration ||
+      (Number(row.time) > 1 ? ep.duration : null) || null;
     changed = true;
     map[key] = {
       synced: true, season: arc.season, ep: ep.ep, lang: ep.lang,
@@ -3009,9 +3149,14 @@ function refreshContinueWatching() {
 
 setInterval(() => {
   if (navigator.onLine && !document.hidden && !location.hash.startsWith('#/watch')) syncProgressFromDB();
-}, 30000);
+}, 10000);
+window.addEventListener('focus', () => {
+  if (!document.hidden && overlay.classList.contains('hidden')) syncProgressFromDB();
+});
 window.addEventListener('offline', () => renderSyncStatus());
 window.addEventListener('online', () => {
+  aniListRetryAt = 0;
+  resumeAniListSync();
   renderSyncStatus();
   syncProgressFromDB();
 });
@@ -3034,6 +3179,7 @@ if (supabaseClient) {
     const previousUserId = currentUser?.id;
     currentUser = session?.user || null;
     if (previousUserId !== currentUser?.id) {
+      storeDuration = true;
       progressRead++;
       syncState = {};
       closeModal();
