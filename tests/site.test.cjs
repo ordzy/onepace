@@ -1973,3 +1973,16 @@ test('captions stack from the bottom, follow cue changes and hand off to native 
   $('english-captions').click();
   assert.equal(captions.textContent, '');
 });
+
+test('blocked autoplay leaves controls visible without a toast or error', async t => {
+  const { $, video } = await site(t, '#/watch/24/1/Dub', w => {
+    w.document.getElementById('video').play = async () => {
+      throw new w.DOMException('Autoplay blocked', 'NotAllowedError');
+    };
+  });
+  assert.ok(video.paused);
+  assert.ok(!hidden($('player-overlay')));
+  assert.ok(!$('player-overlay').classList.contains('controls-hidden'));
+  assert.ok(hidden($('player-loading')) && hidden($('player-error')));
+  assert.equal($('toast-container').childElementCount, 0);
+});

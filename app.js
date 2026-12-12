@@ -887,9 +887,9 @@ async function startPlayback() {
     if (err.name === 'AbortError' || attempt !== mediaAttempt || overlay.classList.contains('hidden')) return;
     hideLoading();
     showControls();
-    if (err.name === 'NotAllowedError') showToast('Press play to start the episode.');
+    if (err.name === 'NotAllowedError') return;
     // A media error also dispatches an error event. Handle it only once.
-    else if (!video.error) showPlaybackError(err);
+    if (!video.error) showPlaybackError(err);
   }
 }
 
