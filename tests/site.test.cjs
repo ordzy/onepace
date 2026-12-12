@@ -258,7 +258,7 @@ test('a stale remote read cannot restore a removed episode, zero-time rows are u
       auth: { onAuthStateChange: fn => fn('INITIAL_SESSION', { user: { id: 'a' } }) },
       from: () => ({
         select: () => ({eq: () => select()}),
-        delete: () => ({match: key => ({or: async () => { removed.push(key.ep); return {}; }})})
+        delete: () => ({match: key => ({or: () => ({ select: async () => { removed.push(key.ep); return {data:[key]}; } })})})
       })
     }) };
   });
@@ -460,6 +460,9 @@ test('automatic advance and next arc use one watch history entry', async t => {
   w.playEpisode(22, 10, 'Dub');
   const historySize = w.history.length;
   emit('ended');
+  assert.ok(!hidden($('autoplay')));
+  assert.match(video.src, /SA10.mp4$/);
+  $('autoplay-play').click();
   assert.match(video.src, /SA11.mp4$/);
   emit('ended');
   assert.ok(!hidden($('btn-next-arc')));
@@ -522,4 +525,214 @@ test('manual lookup keeps the focus cycle inside the modal and restores the trig
   assert.match($('sync-result').textContent,/Post-Enies Lobby/);
   key('Escape');
   assert.equal(doc.activeElement, button);
+});
+
+test('watched markers survive completion and manual changes stay local to each profile', async t => {
+  let session;
+  const { w, $, doc, emit, video, pointer } = await site(t, '#/arc/24', w => {
+    w.supabase = { createClient: () => ({
+      auth: { onAuthStateChange(fn) { session = fn; fn('INITIAL_SESSION', null); } },
+      from: () => ({select: () => ({eq: async () => ({data: []})})})
+    }) };
+  });
+  w.playEpisode(24, 1, 'Dub');
+  emit('playing');
+  video.currentTime = 1462;
+  emit('timeupdate');
+  pointer('pointerdown', 1490);
+  emit('seeked');
+  pointer('pointercancel', 1490);
+  assert.equal(w.watchedEpisodes().size, 0);
+  video.currentTime = 1462.5;
+  emit('timeupdate');
+  assert.ok(w.watchedEpisodes().has('24:1'));
+  video.currentTime = 1500;
+  emit('ended');
+  $('player-episodes').click();
+  assert.match(doc.querySelector('.episode-play .complete').textContent, /Watched/);
+  w.closePlayer(false);
+  w.renderHome();
+  assert.equal(doc.querySelectorAll('.cw-card').length, 0);
+  assert.match(doc.querySelector('[href="#/arc/24"] .complete').textContent, /1\/\d+ watched/);
+  w.renderArc(24);
+  w.openEpisode(1, 'Dub');
+  const toggle = doc.querySelector('.watch-toggle');
+  assert.match(toggle.textContent, /unwatched/);
+  toggle.click();
+  assert.equal(doc.querySelectorAll('.ep-card .complete').length, 0);
+  toggle.click();
+  assert.equal(doc.querySelectorAll('.ep-card .complete').length, 1);
+  w.closeModal();
+  session('SIGNED_IN', {user: {id:'other'}});
+  assert.equal(w.watchedEpisodes().size, 0);
+  session('SIGNED_OUT', null);
+  assert.ok(w.watchedEpisodes().has('24:1'));
+});
+
+test('resume and start over override auto-skip in the details and picker', async t => {
+  const { w, $, emit, video, doc } = await site(t, '#/arc/24', w => {
+    w.localStorage.setItem('onepace.intro', 'auto');
+    w.localStorage.setItem('onepace.continueWatching.guest', JSON.stringify({
+      '24:2:Dub': {season:24, ep:2, lang:'Dub', time:90, duration:1500}
+    }));
+  });
+  assert.match(doc.querySelector('.ep-card[data-ep="2"]').textContent, /6% played/);
+  w.openEpisode(2, 'Dub');
+  assert.match($('modal-body').textContent, /Resume at 1:30/);
+  assert.match($('modal-body').textContent, /Start over/);
+  w.playFromModal(2, 'Dub', true);
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 90);
+  w.playIndex(0);
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 212);
+  $('player-episodes').click();
+  const row = doc.querySelectorAll('.episode-play')[1];
+  assert.match(row.textContent, /6% played/);
+  row.click();
+  assert.match($('pi-body').textContent, /Resume at 1:30/);
+  w.piPlay(2, 'Dub', false);
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 0);
+  assert.equal(w.getCW()['24:2:Dub'].time, 90);
+  emit('playing');
+  assert.equal(w.getCW()['24:2:Dub'].time, 1);
+});
+
+test('countdown honors cancel, escape, replay, navigation, autoplay off and five seconds', async t => {
+  const { w, $, key, emit, video } = await site(t, '#/watch/24/1/Dub');
+  const timers = new Map();
+  let id = 100;
+  w.setInterval = (callback, ms) => {
+    assert.equal(ms, 1000);
+    timers.set(++id, callback);
+    return id;
+  };
+  w.clearInterval = id => timers.delete(id);
+  const advance = n => {
+    for (let i = 0; i < n; i++) [...timers.values()].forEach(fn => fn());
+  };
+  emit('ended');
+  advance(4);
+  assert.equal($('autoplay-seconds').textContent, '1');
+  assert.match(video.src, /ID01.mp4$/);
+  $('autoplay-cancel').click();
+  advance(5);
+  assert.match(video.src, /ID01.mp4$/);
+  assert.ok(hidden($('autoplay')));
+  emit('ended');
+  key('Escape');
+  assert.ok(hidden($('autoplay')) && !hidden($('player-overlay')));
+  emit('ended');
+  emit('play');
+  assert.equal(timers.size, 0);
+  emit('ended');
+  advance(5);
+  assert.match(video.src, /ID02.mp4$/);
+  assert.equal(timers.size, 0);
+  emit('ended');
+  $('btn-next').click();
+  advance(5);
+  assert.match(video.src, /ID03.mp4$/);
+  $('pref-autoplay').click();
+  emit('ended');
+  assert.ok(hidden($('autoplay')));
+  assert.equal(timers.size, 0);
+  $('pref-autoplay').click();
+  emit('ended');
+  w.closePlayer(false);
+  assert.equal(timers.size, 0);
+  assert.ok(hidden($('autoplay')));
+});
+
+test('player settings persist across loads, respect playable audio and keep manual seeks', async t => {
+  const first = await site(t, '#/watch/24/1/Dub');
+  first.doc.querySelector('[data-speed="1.5"]').click();
+  for (const [id, value] of [['pref-intro', 'auto'], ['pref-audio','Sub']]) {
+    first.$(id).value = value;
+    first.$(id).dispatchEvent(new first.w.Event('change'));
+  }
+  first.$('pref-autoplay').click();
+  const { w, $, doc, emit, video } = await site(t, '#/watch/24/1/Dub', w => {
+    for (const key of Object.keys(first.w.localStorage)) w.localStorage.setItem(key, first.w.localStorage.getItem(key));
+  });
+  assert.equal($('pref-autoplay').checked, false);
+  assert.equal($('pref-audio').value, 'Sub');
+  assert.equal($('pref-intro').value, 'auto');
+  assert.ok(doc.querySelector('[data-speed="1.5"]').classList.contains('active'));
+  const tracks = {episodes:[{ep:1, lang:'Dub', url:'a'}, {ep:1, lang:'Sub', url:'b'}, {ep:2, lang:'Dub', url:'c'}]};
+  assert.equal(w.sortedEps(tracks, 'all')[0].lang, 'Sub');
+  assert.equal(w.sortedEps(tracks, 'all')[1].lang, 'Dub');
+  emit('loadedmetadata');
+  assert.equal(video.playbackRate, 1.5);
+  assert.equal(video.currentTime, 212);
+  video.currentTime = 5;
+  emit('seeked');
+  emit('timeupdate');
+  assert.equal(video.currentTime, 5);
+  w.playIndex(1);
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 150);
+  $('pref-intro').value = 'off';
+  $('pref-intro').dispatchEvent(new w.Event('change'));
+  w.playIndex(2);
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 0);
+  assert.ok(hidden($('btn-skip-intro')));
+  assert.match($('player-sync').textContent, /device only/);
+});
+
+test('sync status waits for confirmation and distinguishes failure, offline and retry', async t => {
+  let finish, session;
+  const { w, $, emit } = await site(t, '#/', w => {
+    w.supabase = { createClient: () => ({
+      auth: { onAuthStateChange(fn) { session = fn; fn('INITIAL_SESSION', {user:{id:'a'}}); } },
+      from: () => ({
+        select: () => ({eq: async () => ({data: []})}),
+        upsert: () => ({select: () => new Promise(resolve => { finish = resolve; })})
+      })
+    }) };
+  });
+  assert.equal($('profile-sync').textContent, 'Up to date');
+  w.playEpisode(24,1,'Dub');
+  emit('playing');
+  assert.equal($('player-sync').textContent, 'Syncing…');
+  finish({error: new Error('failed')});
+  await tick();
+  assert.match($('profile-sync').textContent, /Upload failed/);
+  Object.defineProperty(w.navigator,'onLine',{value:false, configurable:true});
+  w.dispatchEvent(new w.Event('offline'));
+  assert.match($('profile-sync').textContent, /Offline · Upload pending/);
+  Object.defineProperty(w.navigator,'onLine',{value:true});
+  w.dispatchEvent(new w.Event('online'));
+  await tick();
+  assert.doesNotMatch($('profile-sync').textContent, /Synced at/);
+  finish({data:[{user_id:'a'}]});
+  await tick();
+  assert.match($('profile-sync').textContent, /Synced at/);
+  assert.equal($('player-sync').textContent, $('profile-sync').textContent);
+  session('SIGNED_OUT', null);
+  assert.equal($('profile-sync'), null);
+  assert.match($('player-sync').textContent, /device only/);
+});
+
+test('a newer remote checkpoint wins a conditional write without reporting an upload', async t => {
+  const { w, $, emit } = await site(t, '#/', w => {
+    w.supabase = { createClient: () => ({
+      auth: { onAuthStateChange: fn => fn('INITIAL_SESSION', {user:{id:'a'}}) },
+      from: () => ({
+        select: () => ({
+          eq: async () => ({data: []}),
+          match: () => ({maybeSingle: async () => ({data:{time:120, updated_at:new Date(Date.now()+60000).toISOString()}})})
+        }),
+        upsert: () => ({select: async () => ({data: []})}),
+        update: () => ({match: () => ({or: () => ({select: async () => ({data:[]})})})})
+      })
+    }) };
+  });
+  w.playEpisode(24,1,'Dub');
+  emit('playing');
+  await tick();
+  assert.equal(w.getCW()['24:1:Dub'].time, 120);
+  assert.equal($('profile-sync').textContent, 'Up to date');
 });

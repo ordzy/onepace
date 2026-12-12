@@ -19,6 +19,12 @@ function writeSetting(key, value) {
     memory.delete(key);
   } catch { memory.set(key, value); }
 }
+const savedIntro = readSetting('onepace.intro');
+const preferences = {
+  audio: readSetting('onepace.audio') === 'Sub' ? 'Sub' : 'Dub',
+  intro: ['auto', 'off'].includes(savedIntro) ? savedIntro : 'manual',
+  autoplay: readSetting('onepace.autoplay') !== 'off'
+};
 const savedCols = readSetting('gridCols');
 const state = {
   data: null,
@@ -158,6 +164,7 @@ function getCW() {
 }
 function setCW(map) {
   writeSetting(progressStorageKey(), JSON.stringify(map));
+  renderSyncStatus(map);
 }
 function cwKey(arcSeason, ep, lang) { return `${arcSeason}:${ep}:${lang}`; }
 function isClearedProgress(item) {
@@ -167,6 +174,41 @@ function isInProgress(item) {
   return item.time > 0 && !isClearedProgress(item) &&
     state.data.arcs.find(arc => arc.season === Number(item.season))
       ?.episodes.some(ep => ep.ep === Number(item.ep) && ep.lang === item.lang && ep.url);
+}
+// Completion is independent of resume points, which disappear at the end of playback.
+function watchedEpisodes() {
+  try {
+    const ids = JSON.parse(readSetting(progressStorageKey() + '.watched'));
+    if (Array.isArray(ids)) return new Set(ids.filter(id => typeof id === 'string'));
+  } catch {}
+  return new Set();
+}
+function setWatched(season, ep, watched) {
+  const ids = watchedEpisodes();
+  const id = `${season}:${ep}`;
+  if (ids.has(id) === watched) return;
+  if (watched) ids.add(id);
+  else ids.delete(id);
+  writeSetting(progressStorageKey() + '.watched', JSON.stringify([...ids]));
+}
+function resumePoint(map, season, ep) {
+  const item = map[cwKey(season, ep.ep, ep.lang)];
+  return item && ep.url && item.time > 0 && !isClearedProgress(item) ? item : null;
+}
+function watchLabel(season, ep, watched, map) {
+  const item = resumePoint(map, season, ep);
+  const done = watched.has(`${season}:${ep.ep}`);
+  const progress = item && (item.duration && item.time >= item.duration / 100
+    ? `${Math.min(99, Math.floor(item.time / item.duration * 100))}%` : fmt(item.time));
+  return (done ? '<small class="watch-label complete">✓ Watched</small>' : '') +
+    (item ? `<small class="watch-label">${progress} played</small>` : '');
+}
+function arcWatchLabel(arc, watched, map) {
+  const episodes = new Set(arc.episodes.map(e => e.ep));
+  const done = [...episodes].filter(ep => watched.has(`${arc.season}:${ep}`)).length;
+  if (done) return `<div class="watch-label complete">✓ ${done}/${episodes.size} watched</div>`;
+  return arc.episodes.some(e => resumePoint(map, arc.season, e))
+    ? '<div class="watch-label">In progress</div>' : '';
 }
 function removeCW(arcSeason, ep, lang) {
   const map = getCW();
@@ -192,6 +234,7 @@ function renderHome() {
   const arcs = state.data.arcs;
   const playable = arcs.reduce((count, arc) => count + sortedEps(arc, 'all').filter(e => e.url).length, 0);
   const cwMap = getCW();
+  const watched = watchedEpisodes();
   const cwItems = Object.values(cwMap)
     .filter(isInProgress)
     .sort((a, b) => (b.lastWatched || 0) - (a.lastWatched || 0))
@@ -253,6 +296,7 @@ function renderHome() {
           <div class="arc-meta">
             <div class="arc-name">${esc(a.name)}</div>
             <div class="arc-sub">${lang}</div>
+            ${arcWatchLabel(a, watched, cwMap)}
           </div>
         </a>`;
       }).join('')}
@@ -360,7 +404,7 @@ function renderArc(season) {
   updateViewControls('ep');
 }
 
-function sortedEps(arc, lang, preferred = 'Dub') {
+function sortedEps(arc, lang, preferred = preferences.audio) {
   const choices = new Map();
   for (const ep of arc.episodes) {
     if (lang !== 'all' && ep.lang !== lang) continue;
@@ -376,17 +420,20 @@ function sortedEps(arc, lang, preferred = 'Dub') {
 function episodesHTML(list, arc) {
   if (!list.length) return '<div class="empty">No episodes in this language.</div>';
   arc = arc || state.currentArc;
+  const watched = watchedEpisodes();
+  const map = getCW();
   return list.map(e => {
     const both = arc && arc.episodes.some(x => x.ep === e.ep && x.lang !== e.lang);
     const langLabel = both ? 'Dub/Sub' : e.lang;
     const langClass = both ? 'both' : (e.lang === 'Dub' ? 'dub' : 'sub');
     return `
-    <div class="ep-card" tabindex="0" role="button" onclick="openEpisode(${e.ep}, '${e.lang}')">
+    <div class="ep-card" data-ep="${e.ep}" data-audio="${e.lang}" tabindex="0" role="button" onclick="openEpisode(${e.ep}, '${e.lang}')">
       <div class="ep-num">${String(e.ep).padStart(2, '0')}</div>
       <div class="ep-body">
         <div class="ep-title">${esc(e.title || 'Episode ' + e.ep)}</div>
         <div class="ep-tags">
           <span class="tag tag-${langClass}">${langLabel}</span>
+          <span class="episode-status">${watchLabel(arc.season, e, watched, map)}</span>
           ${e.filler ? '<span class="tag tag-filler">Filler</span>' : ''}
           ${e.alt ? '<span class="tag tag-alt">Alt</span>' : ''}
           ${e.url ? '' : '<span class="tag">Video unavailable</span>'}
@@ -422,6 +469,7 @@ function openEpisode(ep, lang) {
     <button class="btn ${lang === 'Sub' ? 'btn-primary' : 'btn-secondary'}" onclick="openEpisode(${ep},'Sub')">Sub</button>` :
     `<span class="tag tag-${e.lang === 'Dub' ? 'dub' : 'sub'}" style="align-self:center;padding:6px 12px;">${e.lang}</span>`;
 
+  let watched = watchedEpisodes().has(`${arc.season}:${e.ep}`);
   modalBody.innerHTML = `
     <div class="ep-modal-hero">
       <img class="ep-modal-poster" src="${esc(arc.poster)}" alt="" />
@@ -440,17 +488,41 @@ function openEpisode(ep, lang) {
         ${e.manga ? `<div class="adapt-row"><span class="adapt-icon">📖</span> Manga Chapters: <b>${esc(e.manga)}</b></div>` : ''}
       </div>` : ''}
     <div class="ep-modal-actions">
-      <button class="btn btn-primary" onclick="playFromModal(${ep},'${lang}')" ${e.url ? "" : "disabled"}>${e.url ? "▶ Play" : "Video unavailable"}</button>
+      ${episodeActions(e, 'playFromModal')}
       ${langBtns}
     </div>
   `;
+  const toggle = document.createElement('button');
+  toggle.className = 'watch-toggle';
+  toggle.textContent = watched ? 'Mark unwatched' : 'Mark watched';
+  toggle.title = 'Saved on this device only. Does not update AniList.';
+  toggle.addEventListener('click', () => {
+    watched = !watched;
+    setWatched(arc.season, e.ep, watched);
+    toggle.textContent = watched ? 'Mark unwatched' : 'Mark watched';
+    const card = document.querySelector(`.ep-card[data-ep="${e.ep}"]`);
+    if (card) {
+      const displayed = arc.episodes.find(row => row.ep === e.ep && row.lang === card.dataset.audio);
+      card.querySelector('.episode-status').innerHTML = watchLabel(arc.season, displayed, watchedEpisodes(), getCW());
+    }
+  });
+  modalBody.append(toggle);
   presentDialog(modal);
   $('modal-close').focus({ preventScroll: true });
 }
 
-function playFromModal(ep, lang) {
+function episodeActions(ep, action) {
+  if (!ep.url) return '<button class="btn btn-primary" disabled>Video unavailable</button>';
+  const point = resumePoint(getCW(), state.currentArc.season, ep);
+  const args = `${ep.ep},'${ep.lang}'`;
+  return `<button class="btn btn-primary" onclick="${action}(${args},true)">▶ ${point ? 'Resume at ' + fmt(point.time) : 'Play'}</button>` +
+    (point ? `<button class="btn btn-secondary" onclick="${action}(${args},false)">Start over</button>` : '');
+}
+
+function playFromModal(ep, lang, resume) {
   closeModal();
-  playEpisode(state.currentArc.season, ep, lang);
+  if (state.currentArc.episodes.some(e => e.ep === ep && e.lang !== lang && e.url)) preferAudio(lang);
+  playEpisode(state.currentArc.season, ep, lang, resume);
 }
 
 function closeModal() { dismissDialog(modal); }
@@ -479,11 +551,15 @@ const INTRO_END_BY_EPISODE = new Map([
   ['24:1', 212], // Impel Down, episode 1
 ]);
 
-function updateSkipIntro() {
+function introEndTime() {
   const season = state.currentArc?.season;
   const episode = state.playlist[state.index]?.ep;
-  const introEnd = INTRO_END_BY_EPISODE.get(`${season}:${episode}`) ?? INTRO_END_BY_SEASON.get(season);
-  const available = video.currentTime < introEnd && introEnd < video.duration;
+  return INTRO_END_BY_EPISODE.get(`${season}:${episode}`) ?? INTRO_END_BY_SEASON.get(season);
+}
+
+function updateSkipIntro() {
+  const introEnd = introEndTime();
+  const available = preferences.intro === 'manual' && video.currentTime < introEnd && introEnd < video.duration;
   $('btn-skip-intro').classList.toggle('hidden', !available);
   return available ? introEnd : null;
 }
@@ -505,15 +581,16 @@ function playEpisode(season, ep, lang, resume) {
     flushProgress();
   }
   state.currentArc = arc;
-  state.playlist = sortedEps(playable, 'all', lang);
+  state.playlist = sortedEps(playable, 'all', readSetting('onepace.audio') ? preferences.audio : lang);
   state.index = state.playlist.findIndex(episode => episode.ep === target.ep);
   state.playlist[state.index] = target;
-  const checkpoint = resume && getCW()[cwKey(arc.season, target.ep, target.lang)];
-  state.resumeFrom = checkpoint && !isClearedProgress(checkpoint) ? checkpoint : null;
-  openPlayer();
+  const point = resume && resumePoint(getCW(), arc.season, target);
+  openPlayer(resume === false ? 0 : point?.time);
 }
 
-function openPlayer() {
+function openPlayer(startAt) {
+  // Explicit restart and saved positions both take precedence over automatic intro skipping.
+  state.startAt = startAt ?? (preferences.intro === 'auto' ? introEndTime() : 0);
   overlay.classList.remove('hidden');
   overlay.classList.remove('controls-hidden');
   setPlayerInfoVisible(false);
@@ -552,6 +629,7 @@ async function startPlayback() {
 }
 
 function showPlaybackError() {
+  cancelAutoplay();
   if (overlay.classList.contains('hidden') || !video.hasAttribute('src')) return;
   hideLoading();
   $('player-error').classList.remove('hidden');
@@ -559,9 +637,7 @@ function showPlaybackError() {
 }
 
 $('player-retry').addEventListener('click', () => {
-  const ep = state.playlist[state.index];
-  state.resumeFrom = getCW()[cwKey(state.currentArc.season, ep.ep, ep.lang)];
-  openPlayer();
+  openPlayer(savedPlaybackStart ? (video.currentTime || lastSample?.time) : (state.startAt ?? video.currentTime));
 });
 
 let bufferingTimer;
@@ -578,6 +654,8 @@ function hideLoading() {
 }
 
 function updatePlayerUI() {
+  cancelAutoplay();
+  renderSyncStatus();
   $('player-error').classList.add('hidden');
   settingsMenu.classList.add('hidden');
   bufferEl.style.width = '0%';
@@ -613,6 +691,7 @@ function updatePlayerUI() {
 }
 
 function closePlayer(navigate = true) {
+  cancelAutoplay();
   if (overlay.classList.contains('hidden')) return;
   app.inert = false;
   document.querySelector('.nav').inert = false;
@@ -632,7 +711,7 @@ function closePlayer(navigate = true) {
   video.pause();
   if (navigator.mediaSession) navigator.mediaSession.metadata = null;
   savedPlaybackStart = false;
-  state.resumeFrom = null;
+  state.startAt = null;
   video.removeAttribute('src');
   video.load();
   document.body.style.overflow = '';
@@ -656,9 +735,7 @@ function playIndex(i) {
   flushProgress();
   state.index = i;
   const ep = state.playlist[i];
-  const checkpoint = getCW()[cwKey(state.currentArc.season, ep.ep, ep.lang)];
-  state.resumeFrom = checkpoint && !isClearedProgress(checkpoint) ? checkpoint : null;
-  openPlayer();
+  openPlayer(resumePoint(getCW(), state.currentArc.season, ep)?.time);
 }
 
 function togglePlay() {
@@ -667,8 +744,39 @@ function togglePlay() {
 }
 
 let progressTimer;
-let writingProgress = false;
+let writingProgress = null;
 let storeDuration = true;
+let syncState = {};
+
+function renderSyncStatus(map = getCW()) {
+  const pending = Object.values(map).some(it => it.pending);
+  let message = 'This device only';
+  let tone = 'local';
+  if (currentUser) {
+    tone = 'pending';
+    if (!navigator.onLine) message = pending ? 'Offline · Upload pending' : 'Offline';
+    else if (syncState.writeError && pending) {
+      message = 'Upload failed · Retrying';
+      tone = 'error';
+    } else if (writingProgress === currentUser.id) message = 'Syncing…';
+    else if (pending) message = 'Upload pending';
+    else if (syncState.readError) {
+      message = 'Refresh failed · Retrying';
+      tone = 'error';
+    } else if (syncState.lastUpload) {
+      message = 'Synced at ' + syncState.lastUpload.toLocaleTimeString();
+      tone = 'ok';
+    } else if (syncState.checked) {
+      message = 'Up to date';
+      tone = 'ok';
+    } else message = 'Checking…';
+  }
+  for (const el of document.querySelectorAll('.sync-status')) {
+    el.dataset.state = tone;
+    if (el.textContent !== message) el.textContent = message;
+    el.title = 'Continue Watching · ' + message;
+  }
+}
 
 function scheduleProgress() {
   if (!currentUser || progressTimer || !navigator.onLine) return;
@@ -679,11 +787,20 @@ async function writeCheckpoint(userId, item) {
   const key = { user_id: userId, season: item.season, ep: item.ep, lang: item.lang };
   const updatedAt = new Date(item.lastWatched).toISOString();
   const table = supabaseClient.from('user_progress');
-  if (isClearedProgress(item)) {
-    const { error } = await table.delete().match(key).or('updated_at.is.null,updated_at.lte.' + updatedAt);
+  async function confirmChange(query) {
+    const condition = isClearedProgress(item) ? 'lte' : 'lt';
+    const result = await query.match(key).or(`updated_at.is.null,updated_at.${condition}.${updatedAt}`).select('user_id');
+    if (result.error) throw result.error;
+    if (result.data.length || currentUser?.id !== userId) return;
+    // A successful request can still affect zero rows when a newer device won.
+    const { data, error } = await table.select('*').match(key).maybeSingle();
     if (error) throw error;
-    return;
+    if (!data && isClearedProgress(item)) return;
+    if (data && Date.parse(data.updated_at) === item.lastWatched && Number(data.time) === Math.floor(item.time)) return;
+    if (!data || !(Date.parse(data.updated_at) > item.lastWatched)) throw new Error('Checkpoint unconfirmed');
+    return data;
   }
+  if (isClearedProgress(item)) return confirmChange(table.delete());
   const values = { time: Math.floor(item.time), updated_at: updatedAt };
   if (storeDuration && item.duration) values.duration = item.duration;
   const inserted = await table.upsert({ ...key, ...values }, {
@@ -696,8 +813,7 @@ async function writeCheckpoint(userId, item) {
   if (inserted.error) throw inserted.error;
   if (!inserted.data.length && currentUser?.id === userId) {
     // A delayed write from an offline device must not replace a newer checkpoint.
-    const { error } = await table.update(values).match(key).or('updated_at.is.null,updated_at.lt.' + updatedAt);
-    if (error) throw error;
+    return confirmChange(table.update(values));
   }
 }
 
@@ -706,29 +822,42 @@ async function flushProgress() {
   progressTimer = null;
   const userId = currentUser?.id;
   if (writingProgress || !userId || !supabaseClient || !navigator.onLine) return;
-  writingProgress = true;
+  const pending = Object.entries(getCW()).filter(([, item]) => item.pending);
+  if (!pending.length) return;
+  writingProgress = userId;
+  renderSyncStatus();
   try {
-    for (const [key, item] of Object.entries(getCW())) {
+    for (const [key, item] of pending) {
       if (currentUser?.id !== userId) break;
-      if (!item.pending) continue;
-      await writeCheckpoint(userId, item);
+      const newer = await writeCheckpoint(userId, item);
       if (currentUser?.id !== userId) break;
+      syncState.writeError = false;
       const map = getCW();
       if (map[key]?.lastWatched === item.lastWatched && map[key].time === item.time) {
-        if (isClearedProgress(item)) {
+        if (newer) {
+          const duration = Number(newer.duration) || item.duration;
+          map[key] = { ...item, pending: false, synced: true, time: Number(newer.time), duration,
+            lastWatched: Date.parse(newer.updated_at), pct: duration ? Math.round(newer.time / duration * 100) : 0 };
+          syncState.lastUpload = null;
+          syncState.checked = true;
+        } else if (isClearedProgress(item)) {
           progressRead++;
           delete map[key];
         } else {
           map[key].pending = false;
           map[key].synced = true;
         }
+        if (!newer) syncState.lastUpload = new Date();
         setCW(map);
+        if (newer) refreshContinueWatching();
       }
     }
   } catch (error) {
+    if (currentUser?.id === userId) syncState.writeError = true;
     console.error('Failed to sync progress:', error);
   } finally {
-    writingProgress = false;
+    writingProgress = null;
+    renderSyncStatus();
     if (currentUser && navigator.onLine && Object.values(getCW()).some(it => it.pending)) scheduleProgress();
   }
 }
@@ -781,6 +910,9 @@ function renderNav() {
             <span class="profile-email">${esc(currentUser.email)}</span>
             <span>${ONE_PACE_VERSION}</span>
           </div>
+          <div class="sync-summary">Continue Watching
+            <div class="sync-status" id="profile-sync" role="status"></div>
+          </div>
           ${state.anilistToken ? 
             `<button class="profile-menu-item" onclick="disconnectAniList()" style="color: var(--text-dim); font-size: 13px;">AniList: ${state.anilistUser ? esc(state.anilistUser) : 'Connected'} (Disconnect)</button>` :
             `<button class="profile-menu-item" onclick="connectAniList()" style="color: var(--blue);">Connect AniList</button>`
@@ -796,6 +928,7 @@ function renderNav() {
   } else {
     authDiv.innerHTML = `<button class="nav-btn" onclick="openAuthModal()">Sign In</button>`;
   }
+  renderSyncStatus();
 }
 
 document.addEventListener('click', (e) => {
@@ -1037,7 +1170,10 @@ $('btn-full').addEventListener('click', () => {
 $('player-subs').addEventListener('click', () => {
   const ep = state.playlist[state.index];
   const sibling = state.currentArc.episodes.find(e => e.url && e.ep === ep.ep && e.lang !== ep.lang);
-  if (sibling) playEpisode(state.currentArc.season, sibling.ep, sibling.lang);
+  if (sibling) {
+    preferAudio(sibling.lang);
+    playEpisode(state.currentArc.season, sibling.ep, sibling.lang, true);
+  }
 });
 
 /* Episode picker */
@@ -1080,15 +1216,20 @@ function closeEpisodePicker() {
 }
 
 episodeToggle.addEventListener('click', event => {
+  cancelAutoplay();
   if (!episodeMenu.classList.contains('hidden')) return closeEpisodePicker();
   clearTouchGesture();
   clearTimeout(playerClickTimer);
   $('episode-arc').textContent = state.currentArc.name;
+  const watched = watchedEpisodes();
+  const map = getCW();
   const infoIcon = $('player-overview').querySelector('svg').outerHTML;
   episodeList.innerHTML = state.playlist.map((ep, index) => `
     <li>
       <button type="button" class="episode-play" ${index === state.index ? 'aria-current="true"' : ''}>
-        <span>${String(ep.ep).padStart(2, '0')}</span>${esc(ep.title)}
+        <span>${String(ep.ep).padStart(2, '0')}</span><span>${esc(ep.title)}
+          <span class="episode-status">${watchLabel(state.currentArc.season, ep, watched, map)}</span>
+        </span>
       </button>
       <button type="button" class="episode-details" aria-label="Episode ${ep.ep} details"
               aria-controls="episode-preview" aria-expanded="false">${infoIcon}</button>
@@ -1106,7 +1247,10 @@ episodeToggle.addEventListener('click', event => {
     });
     row.querySelector('.episode-play').addEventListener('click', () => {
       closeEpisodePicker();
-      if (index !== state.index || video.ended) playIndex(index);
+      if (index === state.index && !video.ended) return;
+      const ep = state.playlist[index];
+      if (resumePoint(getCW(), state.currentArc.season, ep)) showPlayerInfo(ep.ep, ep.lang);
+      else playIndex(index);
     });
   });
   episodeMenu.classList.remove('hidden');
@@ -1133,10 +1277,14 @@ function setPlayerInfoVisible(visible) {
   if (visible) $('pi-close').focus();
 }
 function showPlayerInfo(ep, lang) {
+  cancelAutoplay();
   closeEpisodePicker();
   const arc = state.currentArc;
   const e = arc.episodes.find(x => x.ep === Number(ep) && x.lang === lang);
   if (!e) return;
+  if (!playerInfo.classList.contains('showing')) piWasPlaying = !video.paused;
+  settingsMenu.classList.add('hidden');
+  video.pause();
   const sibling = arc.episodes.find(x => x.ep === Number(ep) && x.lang !== lang);
   const langBtns = sibling ? `
     <button class="btn ${lang === 'Dub' ? 'btn-primary' : 'btn-secondary'}" onclick="switchPlayerInfo(${ep},'Dub')">Dub</button>
@@ -1160,13 +1308,10 @@ function showPlayerInfo(ep, lang) {
         ${e.manga ? `<div class="adapt-row"><span class="adapt-icon">📖</span> Manga Chapters: <b>${esc(e.manga)}</b></div>` : ''}
       </div>` : ''}
     <div class="ep-modal-actions">
-      <button class="btn btn-primary" onclick="piPlay(${ep},'${lang}')" ${e.url ? '' : 'disabled'}>${e.url ? '▶ Play' : 'Video unavailable'}</button>
+      ${episodeActions(e, 'piPlay')}
       ${langBtns}
     </div>
   `;
-  if (!playerInfo.classList.contains('showing')) piWasPlaying = !video.paused;
-  settingsMenu.classList.add('hidden');
-  video.pause();
   setPlayerInfoVisible(true);
 }
 window.switchPlayerInfo = function (ep, lang) { showPlayerInfo(ep, lang); };
@@ -1175,15 +1320,18 @@ function hidePlayerInfo() {
   $('player-overview').focus();
   if (piWasPlaying && !video.ended) startPlayback();
 }
-window.piPlay = function (ep, lang) {
+window.piPlay = function (ep, lang, resume = true) {
   const active = state.playlist[state.index];
-  if (ep === active.ep && lang === active.lang) {
+  if (resume && ep === active.ep && lang === active.lang) {
     setPlayerInfoVisible(false);
     $('player-overview').focus();
     startPlayback();
     return;
   }
-  playEpisode(state.currentArc.season, ep, lang, true);
+  if (active.lang !== lang && state.currentArc.episodes.some(e => e.ep === ep && e.lang !== lang && e.url)) {
+    preferAudio(lang);
+  }
+  playEpisode(state.currentArc.season, ep, lang, resume);
 };
 $('pi-close').addEventListener('click', hidePlayerInfo);
 playerInfo.addEventListener('click', (e) => { if (e.target === playerInfo) hidePlayerInfo(); });
@@ -1225,6 +1373,7 @@ settingsMenu.querySelectorAll('.settings-back').forEach(btn => {
   });
 });
 $('btn-settings').addEventListener('click', (e) => {
+  cancelAutoplay();
   e.stopPropagation();
   if (settingsMenu.classList.contains('hidden')) {
     // reset to root when opening
@@ -1240,13 +1389,42 @@ document.addEventListener('click', (e) => {
     resetIdleTimer();
   }
 });
-let selectedSpeed = 1;
-settingsMenu.querySelectorAll('.speed-opts .speed-opt[data-speed]').forEach(btn => {
+function preferAudio(lang) {
+  preferences.audio = lang;
+  $('pref-audio').value = lang;
+  writeSetting('onepace.audio', lang);
+}
+$('pref-audio').value = preferences.audio;
+$('pref-audio').addEventListener('change', e => {
+  preferAudio(e.target.value);
+  // Keep the current stream and position untouched. Use the preference for navigation.
+  const active = state.playlist[state.index];
+  state.playlist = sortedEps(state.currentArc, 'all').filter(ep => ep.url);
+  state.playlist[state.index] = active;
+});
+$('pref-intro').value = preferences.intro;
+$('pref-intro').addEventListener('change', e => {
+  preferences.intro = e.target.value;
+  writeSetting('onepace.intro', preferences.intro);
+  updateSkipIntro();
+});
+$('pref-autoplay').checked = preferences.autoplay;
+$('pref-autoplay').addEventListener('change', e => {
+  preferences.autoplay = e.target.checked;
+  writeSetting('onepace.autoplay', preferences.autoplay ? 'on' : 'off');
+  if (!preferences.autoplay) cancelAutoplay();
+});
+const speeds = [...settingsMenu.querySelectorAll('.speed-opt[data-speed]')];
+const savedSpeed = readSetting('onepace.speed');
+let selectedSpeed = speeds.some(btn => btn.dataset.speed === savedSpeed) ? Number(savedSpeed) : 1;
+speeds.forEach(btn => {
+  btn.classList.toggle('active', Number(btn.dataset.speed) === selectedSpeed);
   btn.addEventListener('click', () => {
     selectedSpeed = Number(btn.dataset.speed);
+    writeSetting('onepace.speed', btn.dataset.speed);
     video.defaultPlaybackRate = selectedSpeed;
     video.playbackRate = selectedSpeed;
-    settingsMenu.querySelectorAll('.speed-opts .speed-opt[data-speed]').forEach(b => b.classList.toggle('active', b === btn));
+    speeds.forEach(b => b.classList.toggle('active', b === btn));
   });
 });
 // Volume boost via a WebAudio gain node (allows >100%)
@@ -1432,6 +1610,7 @@ function updateProgressUI() {
 
 progress.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || seeking || !Number.isFinite(video.duration) || !video.duration) return;
+  cancelAutoplay();
   seeking = true;
   progress.classList.add('dragging');
   progress.setPointerCapture(e.pointerId);
@@ -1480,7 +1659,7 @@ video.addEventListener('timeupdate', () => {
     lastPlaybackSave = now;
     saveProgress();
   }
-  queueAniListProgress();
+  checkEpisodeCompletion();
 });
 function updateBuffer() {
   const dur = video.duration || 0;
@@ -1505,9 +1684,8 @@ video.addEventListener('error', () => {
 video.addEventListener('loadedmetadata', () => {
   if (overlay.classList.contains('hidden')) return;
   clearScrubPreviews();
-  const saved = state.resumeFrom;
-  state.resumeFrom = null;
-  if (saved?.time > 3 && saved.time < video.duration - 5) video.currentTime = saved.time;
+  if (state.startAt > 0 && state.startAt < video.duration - 5) video.currentTime = state.startAt;
+  state.startAt = null;
   video.playbackRate = boosting ? 2 : selectedSpeed;
   if (video.currentSrc && Number.isFinite(video.duration) && video.duration > 0) {
     scrubPreviews = loadScrubPreviews(video.currentSrc, video.duration);
@@ -1534,14 +1712,15 @@ video.addEventListener('waiting', () => {
     if (!video.paused && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) showLoading();
   }, 400);
 });
-video.addEventListener('seeking', showLoading);
+video.addEventListener('seeking', () => { cancelAutoplay(); showLoading(); });
+video.addEventListener('play', cancelAutoplay);
 video.addEventListener('seeked', () => {
   hideLoading();
   updateBuffer();
   updateProgressUI();
   updateSkipIntro();
   saveProgress();
-  queueAniListProgress();
+  checkEpisodeCompletion();
 });
 video.addEventListener('play', () => { $('btn-play').classList.add('is-paused'); showControls(); });
 video.addEventListener('pause', () => {
@@ -1551,13 +1730,43 @@ video.addEventListener('pause', () => {
   flushProgress();
   $('btn-play').classList.remove('is-paused');
 });
+let autoplayTimer;
+function cancelAutoplay() {
+  clearInterval(autoplayTimer);
+  autoplayTimer = null;
+  $('autoplay').classList.add('hidden');
+}
+function playUpcoming() {
+  if (!autoplayTimer) return;
+  cancelAutoplay();
+  playIndex(state.index + 1);
+}
+function startAutoplay() {
+  cancelAutoplay();
+  if (!preferences.autoplay || !settingsMenu.classList.contains('hidden') ||
+      !episodeMenu.classList.contains('hidden') || playerInfo.classList.contains('showing')) return;
+  const next = state.playlist[state.index + 1];
+  const point = resumePoint(getCW(), state.currentArc.season, next);
+  $('autoplay-title').textContent = `EP ${next.ep} · ${next.title || 'Untitled'}` +
+    (point ? ` · Resume at ${fmt(point.time)}` : '');
+  let remaining = 5;
+  $('autoplay-seconds').textContent = remaining;
+  $('autoplay').classList.remove('hidden');
+  autoplayTimer = setInterval(() => {
+    if (--remaining === 0) playUpcoming();
+    else $('autoplay-seconds').textContent = remaining;
+  }, 1000);
+}
+$('autoplay-play').addEventListener('click', playUpcoming);
+$('autoplay-cancel').addEventListener('click', cancelAutoplay);
+
 function upcomingArc() {
   return state.data.arcs[state.data.arcs.indexOf(state.currentArc) + 1];
 }
 $('btn-next-arc').addEventListener('click', () => {
   const arc = upcomingArc();
   if (!arc) return;
-  const first = sortedEps({ episodes: arc.episodes.filter(ep => ep.url) }, 'all', state.playlist[state.index].lang)[0];
+  const first = sortedEps(arc, 'all').find(ep => ep.url);
   if (first) {
     playEpisode(arc.season, first.ep, first.lang, true);
   } else {
@@ -1570,12 +1779,12 @@ video.addEventListener('ended', () => {
   if (overlay.classList.contains('hidden')) return;
   saveProgress();
   flushProgress();
-  queueAniListProgress();
+  checkEpisodeCompletion();
   $('btn-play').classList.remove('is-paused');
+  showControls();
   if (state.index + 1 < state.playlist.length) {
-    playIndex(state.index + 1);
+    startAutoplay();
   } else {
-    showControls();
     $('btn-next-arc').classList.toggle('hidden', !upcomingArc());
   }
 });
@@ -1617,6 +1826,11 @@ document.addEventListener('keydown', (e) => {
   }
   if (dialog?.classList.contains('modal') && e.key !== 'Escape') return;
   if (e.key === 'Escape') {
+    if (autoplayTimer) {
+      e.preventDefault();
+      cancelAutoplay();
+      return;
+    }
     if (!$('auth-modal').classList.contains('hidden')) return closeAuthModal();
     if (!$('sync-modal').classList.contains('hidden')) return closeSyncModal();
     if ($('profile-menu')?.classList.contains('hidden') === false) {
@@ -1799,7 +2013,7 @@ let aniListRetryAt = 0;
 let aniListLookup;
 let syncedAniListToken;
 let syncedAniListProgress = 0;
-const ANILIST_SYNC_THRESHOLD = 0.975;
+const COMPLETION_THRESHOLD = 0.975;
 
 function animeRanges(value) {
   // Ignore labelled references such as "312 (Intro)".
@@ -1830,13 +2044,15 @@ function getAniListEpisodeProgress(arc, episode) {
   return progress;
 }
 
-function queueAniListProgress() {
+function checkEpisodeCompletion() {
   if (seeking || video.seeking || !savedPlaybackStart || !Number.isFinite(video.duration) || video.duration <= 0 ||
-      video.currentTime < video.duration * ANILIST_SYNC_THRESHOLD) return;
-  const token = state.anilistToken;
+      video.currentTime < video.duration * COMPLETION_THRESHOLD) return;
   const ep = state.playlist[state.index];
-  if (!token || !ep?.anime || overlay.classList.contains('hidden') ||
+  if (!ep || overlay.classList.contains('hidden') ||
       video.currentSrc !== new URL(ep.url, document.baseURI).href) return;
+  setWatched(state.currentArc.season, ep.ep, true);
+  const token = state.anilistToken;
+  if (!token || !ep.anime) return;
   const progress = state.aniListEpisodeProgress;
   if (!progress || Date.now() < aniListRetryAt || (token === syncedAniListToken && progress <= syncedAniListProgress)) return;
   if (aniListQueue?.token === token) {
@@ -2081,7 +2297,7 @@ window.signOut = async function() {
 let progressRead = 0;
 async function syncProgressFromDB() {
   const userId = currentUser?.id;
-  if (!userId || !supabaseClient || !state.data) return;
+  if (!userId || !supabaseClient || !state.data || !navigator.onLine) return;
   const read = ++progressRead;
   const beforeRead = getCW();
   let rows;
@@ -2090,11 +2306,18 @@ async function syncProgressFromDB() {
     if (error) throw error;
     rows = data;
   } catch (error) {
+    if (userId === currentUser?.id && read === progressRead) {
+      syncState.readError = true;
+      renderSyncStatus();
+      scheduleProgress();
+    }
     console.error('Failed to fetch progress:', error);
     return;
   }
   if (userId !== currentUser?.id || read !== progressRead) return;
   if (!Array.isArray(rows)) return;
+  syncState.checked = true;
+  syncState.readError = false;
 
   const map = getCW();
   let changed = false;
@@ -2133,6 +2356,7 @@ async function syncProgressFromDB() {
     setCW(map);
     refreshContinueWatching();
   }
+  renderSyncStatus(map);
   await flushProgress();
 }
 
@@ -2150,7 +2374,11 @@ function refreshContinueWatching() {
 setInterval(() => {
   if (navigator.onLine && !document.hidden && !location.hash.startsWith('#/watch')) syncProgressFromDB();
 }, 30000);
-window.addEventListener('online', syncProgressFromDB);
+window.addEventListener('offline', () => renderSyncStatus());
+window.addEventListener('online', () => {
+  renderSyncStatus();
+  syncProgressFromDB();
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     saveProgress();
@@ -2171,6 +2399,8 @@ if (supabaseClient) {
     currentUser = session?.user || null;
     if (previousUserId !== currentUser?.id) {
       progressRead++;
+      syncState = {};
+      closeModal();
       refreshContinueWatching();
     }
     if (event === 'PASSWORD_RECOVERY' && currentUser) openAuthModal('recovery');
@@ -2199,7 +2429,7 @@ if (supabaseClient) {
         setTimeout(() => saveAniListLink(link.userId, link.token), 0);
       } else showToast('Sign back into the original profile to connect AniList.');
     }
-    if (currentUser && !video.paused) queueAniListProgress();
+    if (currentUser && !video.paused) checkEpisodeCompletion();
 
     renderNav();
     if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'PASSWORD_RECOVERY') {

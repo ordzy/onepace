@@ -112,6 +112,20 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 .profile-email {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.sync-summary {
+  padding: 10px; border-bottom: 1px solid var(--border);
+  font-size: 12px; line-height: 1.6;
+}
+.sync-status {
+  font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums;
+  display: flex; align-items: center; gap: 6px;
+}
+.sync-status::before {
+  content: ''; width: 6px; height: 6px; flex: none; background: currentColor; border-radius: 50%;
+}
+.sync-status[data-state="ok"]::before { background: #56da97; }
+.sync-status[data-state="pending"]::before { background: #ffd378; }
+.sync-status[data-state="error"] { color: #ff9295; }
 .profile-menu-item {
   text-align: left; background: transparent;
   color: var(--text); padding: 12px 10px; font-size: 14px; font-weight: 500;
@@ -413,6 +427,13 @@ select.search-input:disabled { opacity: 0.5; cursor: not-allowed; }
 .tag-both { background: rgba(255,255,255,.06); color: rgba(255,255,255,.6); }
 .tag-filler { background: rgba(244,114,182,.1); color: rgba(244,114,182,.8); }
 .tag-alt { background: rgba(74,222,128,.1); color: rgba(74,222,128,.8); }
+.watch-label { font-size: 11px; color: #ffd378; line-height: 1.5; }
+.watch-label.complete { color: #72e5ae; }
+.arc-meta .watch-label { margin-top: 4px; text-shadow: 0 1px 4px #000; }
+.episode-status { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.episode-status:empty { display: none; }
+.watch-toggle { color: var(--text-dim); font-size: 13px; min-height: 44px; text-decoration: underline; }
+.watch-toggle:hover { color: white; }
 .ep-play {
   margin-left: auto; align-self: center;
   color: var(--red); font-size: 16px;
@@ -642,8 +663,8 @@ select.search-input:disabled { opacity: 0.5; cursor: not-allowed; }
   flex: 1; text-align: left; gap: 12px; padding: 10px;
   font-size: 13px; font-weight: 500; line-height: 1.4;
 }
-.episode-play span { color: #a5a5b1; font-weight: 700; font-variant-numeric: tabular-nums; }
-.episode-play[aria-current] span { color: #ff656a; }
+.episode-play > span:first-child { color: #a5a5b1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.episode-play[aria-current] > span:first-child { color: #ff656a; }
 .episode-details { justify-content: center; flex: 0 0 44px; min-height: 44px; opacity: .65; }
 .episode-details .ico { width: 18px; height: 18px; }
 .episode-details:hover, .episode-details[aria-expanded="true"] { opacity: 1; }
@@ -675,6 +696,16 @@ select.search-input:disabled { opacity: 0.5; cursor: not-allowed; }
   min-height: 44px;
   background: rgba(0,0,0,.8);
 }
+.autoplay {
+  position: absolute; z-index: 5; right: max(12px, 3vw); bottom: 108px;
+  width: min(340px, 94vw); max-height: calc(100dvh - 120px); overflow: auto;
+  padding: 16px; border-radius: 14px; border: 1px solid var(--border-hover);
+  background: rgba(14,15,19,.96); box-shadow: var(--shadow); font-size: 14px;
+}
+.autoplay p { font-size: 12px; color: var(--text-dim); margin-bottom: 6px; }
+.autoplay strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.autoplay div { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+.autoplay .btn { padding: 8px 12px; min-height: 44px; flex: 1; }
 .player-skip-intro:hover { background: rgba(24,24,24,.95); }
 .player-overlay.controls-hidden .player-skip-intro { cursor: pointer !important; }
 
@@ -875,6 +906,17 @@ select.search-input:disabled { opacity: 0.5; cursor: not-allowed; }
 .settings-item .ico-label { width: 18px; height: 18px; fill: currentColor; }
 .settings-item:hover { background: rgba(255,255,255,.05); }
 .settings-sub { padding: 4px; }
+.settings-root .sync-summary { margin-top: 4px; padding: 8px 12px 4px; border: 0; border-top: 1px solid var(--border); }
+[data-panel="preferences"] label {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 13px; min-height: 44px;
+}
+[data-panel="preferences"] select {
+  color-scheme: dark; border-radius: 6px; padding: 6px; background: var(--bg-3);
+  color: var(--text); font: inherit; border: 1px solid var(--border-hover);
+}
+[data-panel="preferences"] input { width: 18px; height: 18px; accent-color: var(--red); }
+[data-panel="preferences"] p { font-size: 11px; color: var(--text-dim); line-height: 1.5; }
 .settings-back {
   color: var(--red); font-size: 12px; font-weight: 500;
   padding: 6px 4px 8px;
