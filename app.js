@@ -829,6 +829,7 @@ const INTRO_END_BY_SEASON = new Map([
   [22, 150], // Sabaody Archipelago
   [23, 150], // Amazon Lily
   [24, 150], // Impel Down
+  [25, 105], // The Adventures of the Straw Hats
 ]);
 const INTRO_END_BY_EPISODE = new Map([
   ['24:1', 212], // Impel Down, episode 1
