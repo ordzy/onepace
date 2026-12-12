@@ -35,7 +35,8 @@ const state = {
   separateWatched: readSetting('onepace.separateWatched') !== 'off',
   gridCols: /^(?:[1-9]|10)$/.test(savedCols) ? Number(savedCols) : null,
   anilistToken: null,
-  anilistUser: null
+  anilistUser: null,
+  anilistAvatar: null
 };
 
 const columnPicker = '<select aria-label="Grid columns" class="cols-select search-input"></select>';
@@ -54,7 +55,8 @@ function updateColumns() {
     }
   }
   // Keep the preferred count for wider screens, but show the actual count here.
-  const defaultCols = window.innerWidth > 900 ? 4 : 2;
+  const desktopCols = grid.matches('.arc-grid') ? 6 : 4;
+  const defaultCols = window.innerWidth > 900 ? desktopCols : 2;
   const count = Math.min(state.gridCols ?? defaultCols, limit);
   picker.value = String(count);
   for (const container of app.querySelectorAll('.arc-grid, .ep-grid')) {
@@ -1439,6 +1441,20 @@ setupSettings();
 /* ============ Nav ============ */
 $('btn-acknowledgments').addEventListener('click', () => $('acknowledgments-dialog').showModal());
 
+function updateProfileAvatar() {
+  const avatar = $('profile-avatar');
+  if (!avatar) return;
+  avatar.querySelector('img')?.remove();
+  if (!state.anilistAvatar) return;
+  const image = new Image();
+  image.alt = '';
+  image.hidden = true;
+  image.addEventListener('load', () => { image.hidden = false; });
+  image.addEventListener('error', () => image.remove());
+  avatar.append(image);
+  image.src = state.anilistAvatar;
+}
+
 function renderNav() {
   const links = document.getElementById('nav-links');
   links.innerHTML = (location.hash === '#/' || location.hash === '') 
@@ -1449,7 +1465,15 @@ function renderNav() {
   if (currentUser) {
     authDiv.innerHTML = `
       <div style="position: relative;" id="profile-dropdown-wrap">
-        <button class="nav-btn" id="btn-profile">Profile</button>
+        <button class="nav-btn" id="btn-profile">
+          <span id="profile-avatar" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <circle cx="12" cy="9" r="4"/>
+              <path d="M3 23a9 9 0 0 1 18 0v1H3z"/>
+            </svg>
+          </span>
+          Profile
+        </button>
         <div class="profile-menu hidden" id="profile-menu">
           <div class="profile-menu-header">
             <span class="profile-email">${esc(currentUser.email)}</span>
@@ -1463,6 +1487,7 @@ function renderNav() {
         </div>
       </div>
     `;
+    updateProfileAvatar();
     document.getElementById('btn-profile').addEventListener('click', (e) => {
       e.stopPropagation();
       document.getElementById('profile-menu').classList.toggle('hidden');
@@ -2726,11 +2751,13 @@ async function fetchAniListUser() {
   if (!state.anilistToken) return;
   const token = state.anilistToken;
   try {
-    const res = await requestAniList(token, '{ Viewer { name } }');
+    const res = await requestAniList(token, '{ Viewer { name avatar { medium } } }');
     const json = await res.json();
     if (token !== state.anilistToken) return;
     if (json.data?.Viewer) {
       state.anilistUser = json.data.Viewer.name;
+      state.anilistAvatar = json.data.Viewer.avatar?.medium || null;
+      updateProfileAvatar();
       updateSettingsAccount();
     } else if (res.status === 401) {
       rejectedToken = token;
@@ -2761,6 +2788,8 @@ function setAniListToken(token) {
   if (token === state.anilistToken) return;
   state.anilistToken = token;
   state.anilistUser = null;
+  state.anilistAvatar = null;
+  updateProfileAvatar();
   updateSettingsAccount();
   aniListQueue = null;
   clearTimeout(aniListRetryTimer);
