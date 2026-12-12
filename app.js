@@ -33,53 +33,41 @@ const state = {
   currentArc: null,
   prevHash: null,
   separateWatched: readSetting('onepace.separateWatched') !== 'off',
-  viewMode: readSetting('viewMode') === 'list' ? 'list' : 'grid',
-  gridCols: /^(?:[2-9]|10)$/.test(savedCols) ? savedCols : 'auto',
+  gridCols: /^(?:[1-9]|10)$/.test(savedCols) ? Number(savedCols) : 2,
   anilistToken: null,
   anilistUser: null
 };
 
-window.setViewMode = function(mode) {
-  state.viewMode = mode;
-  writeSetting('viewMode', mode);
-  updateViewControls('arc');
-  updateViewControls('ep');
-  document.querySelectorAll('.view-btn').forEach(b => {
-    if (b.dataset.view === mode) b.classList.add('active');
-    else b.classList.remove('active');
-  });
-  document.querySelectorAll('.cols-select').forEach(s => s.disabled = mode === 'list');
-};
+const columnPicker = '<select aria-label="Grid columns" class="cols-select search-input"></select>';
 
-window.setGridCols = function(cols) {
-  state.gridCols = cols;
-  writeSetting('gridCols', cols);
-  updateViewControls('arc');
-  updateViewControls('ep');
-  document.querySelectorAll('.cols-select').forEach(s => s.value = cols);
-};
-
-function updateViewControls(type) {
-  for (const container of app.querySelectorAll('.' + type + '-grid')) updateGrid(container, type);
-}
-
-function updateGrid(container, type) {
-  container.className = type + '-grid ' + state.viewMode + '-view';
-  container.classList.toggle('fixed-cols', state.viewMode === 'grid' && state.gridCols !== 'auto');
-  if (state.viewMode === 'grid' && state.gridCols !== 'auto') {
-    const gap = parseFloat(getComputedStyle(container).columnGap) || 0;
-    const minWidth = type === 'arc' ? 120 : 250;
-    const limit = Math.max(1, Math.floor((container.clientWidth + gap) / (minWidth + gap)));
-    container.style.setProperty('--cols', Math.min(Number(state.gridCols), limit));
-  } else {
-    container.style.removeProperty('--cols');
+function updateColumns() {
+  const picker = app.querySelector('.cols-select');
+  const grid = app.querySelector('.arc-grid, .ep-grid');
+  if (!picker || !grid) return;
+  const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+  const width = grid.clientWidth || window.innerWidth;
+  const limit = Math.min(10, Math.max(2, Math.floor((width + gap) / (104 + gap))));
+  if (picker.options.length !== limit) {
+    picker.replaceChildren();
+    for (let n = 1; n <= limit; n++) {
+      picker.add(new Option(n + (n === 1 ? ' column' : ' columns'), String(n)));
+    }
+  }
+  // Keep the preferred count for wider screens, but show the actual count here.
+  const count = Math.min(state.gridCols, limit);
+  picker.value = String(count);
+  for (const container of app.querySelectorAll('.arc-grid, .ep-grid')) {
+    container.style.setProperty('--cols', count);
   }
 }
 
-window.addEventListener('resize', () => {
-  updateViewControls('arc');
-  updateViewControls('ep');
+app.addEventListener('change', event => {
+  if (!event.target.matches('.cols-select')) return;
+  state.gridCols = Number(event.target.value);
+  writeSetting('gridCols', event.target.value);
+  updateColumns();
 });
+window.addEventListener('resize', updateColumns);
 
 // Supabase Init
 const supabaseUrl = 'https://bdunmrvqcjdbpjozljyh.supabase.co';
@@ -460,25 +448,10 @@ function renderHome() {
           <input type="checkbox" id="separate-watched" ${state.separateWatched ? 'checked' : ''} />
           Move watched arcs below
         </label>
-        <div class="view-toggle" style="display: flex; background: var(--bg-3); border-radius: 8px; overflow: hidden; border: 1px solid var(--border);">
-          <button class="nav-btn view-btn ${state.viewMode === 'grid' ? 'active' : ''}" data-view="grid" onclick="setViewMode('grid')" style="border-radius: 0; padding: 6px 12px; font-size: 12px;">Grid</button>
-          <button class="nav-btn view-btn ${state.viewMode === 'list' ? 'active' : ''}" data-view="list" onclick="setViewMode('list')" style="border-radius: 0; padding: 6px 12px; font-size: 12px;">List</button>
-        </div>
-        <select aria-label="Grid columns" class="cols-select search-input" style="width: auto; padding: 5px 10px; font-size: 12px; border-radius: 8px;" onchange="setGridCols(this.value)" ${state.viewMode === 'list' ? 'disabled' : ''}>
-          <option value="auto" ${state.gridCols === 'auto' ? 'selected' : ''}>Auto</option>
-          <option value="2" ${state.gridCols === '2' ? 'selected' : ''}>2 Cols</option>
-          <option value="3" ${state.gridCols === '3' ? 'selected' : ''}>3 Cols</option>
-          <option value="4" ${state.gridCols === '4' ? 'selected' : ''}>4 Cols</option>
-          <option value="5" ${state.gridCols === '5' ? 'selected' : ''}>5 Cols</option>
-          <option value="6" ${state.gridCols === '6' ? 'selected' : ''}>6 Cols</option>
-          <option value="7" ${state.gridCols === '7' ? 'selected' : ''}>7 Cols</option>
-          <option value="8" ${state.gridCols === '8' ? 'selected' : ''}>8 Cols</option>
-          <option value="9" ${state.gridCols === '9' ? 'selected' : ''}>9 Cols</option>
-          <option value="10" ${state.gridCols === '10' ? 'selected' : ''}>10 Cols</option>
-        </select>
+        ${columnPicker}
       </div>
     </div>
-    <div class="arc-grid ${state.viewMode}-view" id="arc-grid">
+    <div class="arc-grid" id="arc-grid">
       ${arcCards(mainArcs, watched, cwMap)}
     </div>
     ${watchedArcs.length ? `
@@ -489,7 +462,7 @@ function renderHome() {
   </div>`;
 
   app.innerHTML = html;
-  updateViewControls('arc');
+  updateColumns();
   $('separate-watched').addEventListener('change', event => {
     setSeparateWatched(event.target.checked);
     renderHome();
@@ -505,9 +478,7 @@ function renderHome() {
       });
       const section = $('watched-arcs');
       if (section) {
-        const wasHidden = section.hidden;
         section.hidden = ![...section.querySelectorAll('.arc-card')].some(card => card.style.display !== 'none');
-        if (wasHidden && !section.hidden) updateGrid($('watched-grid'), 'arc');
       }
     });
     if (query) {
@@ -576,22 +547,7 @@ function renderArc(season) {
             </button>
             <button type="button" class="hidden" id="watch-previous">Mark all previous arcs as watched</button>
           </div>
-          <div class="view-toggle" style="display: flex; background: var(--bg-3); border-radius: 8px; overflow: hidden; border: 1px solid var(--border);">
-            <button class="nav-btn view-btn ${state.viewMode === 'grid' ? 'active' : ''}" data-view="grid" onclick="setViewMode('grid')" style="border-radius: 0; padding: 6px 12px; font-size: 12px;">Grid</button>
-            <button class="nav-btn view-btn ${state.viewMode === 'list' ? 'active' : ''}" data-view="list" onclick="setViewMode('list')" style="border-radius: 0; padding: 6px 12px; font-size: 12px;">List</button>
-          </div>
-          <select aria-label="Grid columns" class="cols-select search-input" style="width: auto; padding: 5px 10px; font-size: 12px; border-radius: 8px;" onchange="setGridCols(this.value)" ${state.viewMode === 'list' ? 'disabled' : ''}>
-            <option value="auto" ${state.gridCols === 'auto' ? 'selected' : ''}>Auto</option>
-            <option value="2" ${state.gridCols === '2' ? 'selected' : ''}>2 Cols</option>
-            <option value="3" ${state.gridCols === '3' ? 'selected' : ''}>3 Cols</option>
-            <option value="4" ${state.gridCols === '4' ? 'selected' : ''}>4 Cols</option>
-            <option value="5" ${state.gridCols === '5' ? 'selected' : ''}>5 Cols</option>
-            <option value="6" ${state.gridCols === '6' ? 'selected' : ''}>6 Cols</option>
-            <option value="7" ${state.gridCols === '7' ? 'selected' : ''}>7 Cols</option>
-            <option value="8" ${state.gridCols === '8' ? 'selected' : ''}>8 Cols</option>
-            <option value="9" ${state.gridCols === '9' ? 'selected' : ''}>9 Cols</option>
-            <option value="10" ${state.gridCols === '10' ? 'selected' : ''}>10 Cols</option>
-          </select>
+          ${columnPicker}
         </div>
       </div>
       
@@ -601,12 +557,12 @@ function renderArc(season) {
           <button class="filter-btn" data-lang="Dub" onclick="setLangFilter(${arc.season},'Dub')">Dub</button>
           <button class="filter-btn" data-lang="Sub" onclick="setLangFilter(${arc.season},'Sub')">Sub</button>
         </div>` : ''}
-      <div class="ep-grid ${state.viewMode}-view" id="ep-grid">${episodesHTML(list, arc)}</div>
+      <div class="ep-grid" id="ep-grid">${episodesHTML(list, arc)}</div>
     </div>
   `;
   state.currentArc = arc;
   setupArcWatch(arc);
-  updateViewControls('ep');
+  updateColumns();
 }
 
 function arcIsWatched(arc, ids) {
@@ -698,10 +654,11 @@ function episodesHTML(list, arc) {
     const langClass = both ? 'both' : (e.lang === 'Dub' ? 'dub' : 'sub');
     return `
     <div class="ep-card" data-ep="${e.ep}" data-audio="${e.lang}">
+      ${episodeImage(arc, e, 'ep-thumb')}
       <button type="button" class="ep-num" aria-label="Episode ${e.ep} · ${esc(e.title)}">${String(e.ep).padStart(2, '0')}</button>
-      ${e.still ? episodeImage(arc, e, 'ep-thumb') : ''}
       <div class="ep-body">
         <div class="ep-title">${esc(e.title || 'Episode ' + e.ep)}</div>
+        ${e.description ? '<p class="ep-description">' + esc(e.description) + '</p>' : ''}
         <div class="ep-tags">
           <span class="tag tag-${langClass}">${langLabel}</span>
           <span class="episode-status">${watchLabel(arc.season, e, watched, map)}</span>

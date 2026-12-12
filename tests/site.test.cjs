@@ -8,6 +8,12 @@ const catalog = JSON.parse(read('data.json'));
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 const hidden = node => node.classList.contains('hidden');
 
+function chooseColumns(w, count) {
+  const picker = w.document.querySelector('.cols-select');
+  picker.value = String(count);
+  picker.dispatchEvent(new w.Event('change', { bubbles: true }));
+}
+
 async function site(t, hash = '#/', setup = () => {}) {
   const errors = [];
   const console = new VirtualConsole();
@@ -68,7 +74,7 @@ test('blocked storage still allows guest progress and grid changes', async t => 
   const { w, video, emit, $ } = await site(t, '#/', w => {
     Object.defineProperty(w, 'localStorage', { get() { throw new Error('blocked'); } });
   });
-  w.setGridCols('4');
+  chooseColumns(w, 4);
   w.playEpisode(24, 1, 'Dub');
   emit('playing');
   assert.equal(w.getCW()['24:1:Dub'].time, 1);
@@ -513,7 +519,7 @@ test('a malformed progress cache and invalid stored preferences cannot block sta
     w.localStorage.setItem('gridCols','0');
     w.localStorage.setItem('onepace.boost','infinity');
   });
-  assert.ok($('arc-grid').classList.contains('grid-view'));
+  assert.equal($('arc-grid').style.getPropertyValue('--cols'), '2');
   assert.equal(Object.keys(w.getCW()).length,0);
   assert.equal($('boost-value').textContent,'100%');
 });
@@ -799,7 +805,7 @@ test('arc dropdown marks only earlier arcs, preserves resume points and dismisse
 test('arc and card controls agree with the modal, filters and duplicate audio tracks', async t => {
   const { w, $, doc } = await site(t, '#/arc/8');
   w.setLangFilter(8, 'Dub');
-  w.setViewMode('list');
+  chooseColumns(w, 1);
   $('watch-arc').click();
   assert.equal(w.watchedEpisodes().size, 3);
   assert.equal(doc.querySelectorAll('.ep-watch[aria-pressed="true"]').length, 3);
@@ -821,7 +827,7 @@ test('arc and card controls agree with the modal, filters and duplicate audio tr
   assert.equal($('watch-arc').textContent, 'Mark arc as unwatched');
   $('watch-arc').click();
   assert.equal(w.watchedEpisodes().size, 0);
-  assert.ok($('ep-grid').classList.contains('list-view'));
+  assert.equal($('ep-grid').style.getPropertyValue('--cols'), '1');
   w.renderArc(14);
   w.setLangFilter(14, 'Dub');
   $('watch-arc').click();
@@ -963,8 +969,8 @@ test('home groups only complete arcs by default and preserves search, layout, co
   assert.equal(card.querySelector('.arc-count').textContent, '3 episodes');
   assert.ok(doc.querySelector('#arc-grid [href="#/arc/24"]'));
   assert.equal(doc.querySelectorAll('.arc-card').length, catalog.arcs.length);
-  w.setViewMode('list');
-  assert.ok($('arc-grid').classList.contains('list-view') && $('watched-grid').classList.contains('list-view'));
+  chooseColumns(w, 1);
+  for (const id of ['arc-grid', 'watched-grid']) assert.equal($(id).style.getPropertyValue('--cols'), '1');
   for (const term of ['impel','logue']) {
     $('arc-search').value = term;
     $('arc-search').dispatchEvent(new w.Event('input'));
@@ -1840,4 +1846,34 @@ test('PiP falls back to standard playback and explains a browser rejection', asy
   key('p');
   await tick();
   assert.match($('toast-container').lastChild.innerText, /permissions blocked/);
+});
+
+test('mobile episode cards default to two columns and the picker tracks changes and rotation', async t => {
+  const { w, $, doc } = await site(t, '#/arc/24', w => {
+    w.localStorage.setItem('viewMode', 'list');
+    w.innerWidth = 375;
+  });
+  const picker = doc.querySelector('.cols-select');
+  const grid = $('ep-grid');
+  const cols = () => grid.style.getPropertyValue('--cols');
+  assert.equal(doc.querySelector('.view-toggle'), null);
+  assert.equal(picker.disabled, false);
+  assert.equal(cols(), '2');
+  assert.equal(picker.value, '2');
+  const first = catalog.arcs.find(a => a.season === 24).episodes.find(e => e.ep === 1);
+  assert.equal(grid.querySelector('.ep-title + .ep-description').textContent, first.description);
+  chooseColumns(w, 1);
+  assert.equal(cols(), '1');
+  chooseColumns(w, 3);
+  assert.equal(cols(), '3');
+  assert.equal(w.localStorage.getItem('gridCols'), '3');
+  Object.defineProperty(grid, 'clientWidth', {value: 288, configurable: true});
+  w.dispatchEvent(new w.Event('resize'));
+  assert.equal(cols(), '2');
+  assert.equal(picker.value, '2');
+  assert.equal(picker.options.length, 2);
+  Object.defineProperty(grid, 'clientWidth', {value: 700});
+  w.dispatchEvent(new w.Event('resize'));
+  assert.equal(cols(), '3');
+  assert.equal(picker.value, '3');
 });
