@@ -162,7 +162,10 @@
         <div class="progress-buffer" id="progress-buffer"></div>
         <div class="progress-played" id="progress-played"></div>
         <div class="progress-handle" id="progress-handle"></div>
-        <div class="progress-tooltip" id="progress-tooltip"></div>
+        <div class="progress-tooltip" id="progress-tooltip" aria-hidden="true">
+          <canvas id="progress-thumbnail" class="hidden" width="180" height="102"></canvas>
+          <span id="progress-time"></span>
+        </div>
       </div>
 
       <div class="controls-main">

@@ -474,6 +474,7 @@ function hideLoading() {
 }
 
 function updatePlayerUI() {
+  clearScrubPreviews();
   closeEpisodePicker();
   savedPlaybackStart = false;
   lastSample = null;
@@ -501,6 +502,7 @@ function updatePlayerUI() {
 }
 
 function closePlayer() {
+  clearScrubPreviews();
   closeEpisodePicker();
   saveProgress();
   flushProgress();
@@ -742,7 +744,7 @@ function showControls() {
 }
 function resetIdleTimer() {
   clearTimeout(idleTimer);
-  if (video.paused || video.ended || !episodeMenu.classList.contains('hidden')) return;
+  if (video.paused || video.ended || tooltipEl.classList.contains('visible') || !episodeMenu.classList.contains('hidden')) return;
   idleTimer = setTimeout(() => {
     if (!video.paused && !video.ended) overlay.classList.add('controls-hidden');
   }, CONTROLS_IDLE_MS);
@@ -1121,7 +1123,109 @@ const playedEl = $('progress-played');
 const bufferEl = $('progress-buffer');
 const handleEl = $('progress-handle');
 const tooltipEl = $('progress-tooltip');
+const thumbnailEl = $('progress-thumbnail');
+const tooltipTime = $('progress-time');
 const timeEl = $('time');
+
+let scrubPreviews;
+
+// The generator mirrors each video key under previews/ and publishes the manifest last.
+function loadScrubPreviews(src, duration) {
+  const videoUrl = new URL(src);
+  const folder = new URL('/previews' + videoUrl.pathname.replace(/\.mp4$/i, '/'), videoUrl);
+  const controller = new AbortController();
+  const images = new Map();
+  let manifest;
+  let time = null;
+  let drawn = -1;
+
+  async function loadManifest() {
+    try {
+      const response = await fetch(new URL('manifest.json', folder), { signal: controller.signal });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (controller.signal.aborted || data.version !== 1 ||
+          data.sourceKey !== decodeURIComponent(videoUrl.pathname.slice(1)) ||
+          ![data.width, data.height, data.rows, data.columns, data.intervalSeconds]
+            .every(value => Number.isSafeInteger(value) && value > 0) ||
+          !Array.isArray(data.sheets) || !data.sheets.every(name => /^\d+\.jpg$/.test(name))) return;
+      manifest = data;
+      draw();
+    } catch {
+      // Previews are optional. Keep the timestamp when offline or switching episodes.
+    }
+  }
+
+  // Only load the sheet under the pointer. Recheck the latest position on every load.
+  function draw() {
+    if (!manifest || time === null) return;
+    const { intervalSeconds, width, height, columns, rows, sheets } = manifest;
+    const index = Math.min(Math.floor(time / intervalSeconds), Math.ceil(duration / intervalSeconds) - 1);
+    if (drawn === index) return;
+    const perSheet = columns * rows;
+    const name = sheets[Math.floor(index / perSheet)];
+    if (name && !images.has(name)) {
+      const image = new Image();
+      images.set(name, image);
+      image.onload = draw;
+      image.src = new URL(name, folder).href;
+    }
+    const image = images.get(name);
+    if (!image?.complete || image.naturalWidth !== width * columns || image.naturalHeight !== height * rows) {
+      drawn = -1;
+      thumbnailEl.classList.add('hidden');
+      return;
+    }
+    const tile = index % perSheet;
+    const x = (tile % columns) * width;
+    const y = Math.floor(tile / columns) * height;
+    const context = thumbnailEl.getContext('2d');
+    if (!context) return;
+    context.drawImage(image, x, y, width, height, 0, 0, thumbnailEl.width, thumbnailEl.height);
+    drawn = index;
+    thumbnailEl.classList.remove('hidden');
+  }
+
+  loadManifest();
+  return {
+    show(seconds) { time = seconds; draw(); },
+    hide() { time = null; },
+    destroy() {
+      controller.abort();
+      for (const image of images.values()) {
+        image.onload = null;
+        image.removeAttribute('src');
+      }
+      images.clear();
+    }
+  };
+}
+
+function clearScrubPreviews() {
+  scrubPreviews?.destroy();
+  scrubPreviews = null;
+  seeking = false;
+  progress.classList.remove('dragging');
+  thumbnailEl.classList.add('hidden');
+  tooltipEl.classList.remove('visible');
+}
+
+function showScrubTooltip(frac) {
+  if (!Number.isFinite(video.duration) || !video.duration) return;
+  clearTimeout(idleTimer);
+  // Round to milliseconds so a sheet boundary like 500s doesn't become 499.999999s.
+  const time = Math.round(frac * video.duration * 1000) / 1000;
+  tooltipTime.textContent = fmt(time);
+  tooltipEl.style.setProperty('--position', (frac * 100) + '%');
+  tooltipEl.classList.add('visible');
+  scrubPreviews?.show(time);
+}
+
+function hideScrubTooltip() {
+  tooltipEl.classList.remove('visible');
+  scrubPreviews?.hide();
+  resetIdleTimer();
+}
 
 function seekFromEvent(clientX) {
   const r = progress.getBoundingClientRect();
@@ -1145,6 +1249,7 @@ progress.addEventListener('pointerdown', (e) => {
   progress.classList.add('dragging');
   progress.setPointerCapture(e.pointerId);
   const frac = seekFromEvent(e.clientX);
+  showScrubTooltip(frac);
   if (video.duration) video.currentTime = frac * video.duration;
   setProgressUI(frac);
   showControls();
@@ -1152,20 +1257,14 @@ progress.addEventListener('pointerdown', (e) => {
 });
 progress.addEventListener('pointermove', (e) => {
   const frac = seekFromEvent(e.clientX);
+  showScrubTooltip(frac);
   if (seeking) {
     if (video.duration) video.currentTime = frac * video.duration;
     setProgressUI(frac);
-  } else {
-    // hover time tooltip
-    const dur = video.duration || 0;
-    const clamped = Math.max(0.06, Math.min(0.94, frac));
-    tooltipEl.style.left = (clamped * 100) + '%';
-    tooltipEl.textContent = fmt(frac * dur);
-    tooltipEl.style.opacity = '1';
   }
 });
 progress.addEventListener('pointerleave', () => {
-  if (!seeking) tooltipEl.style.opacity = '0';
+  if (!seeking) hideScrubTooltip();
 });
 progress.addEventListener('pointerup', (e) => {
   if (!seeking) return;
@@ -1175,10 +1274,16 @@ progress.addEventListener('pointerup', (e) => {
   if (video.duration) video.currentTime = frac * video.duration;
   setProgressUI(frac);
   progress.releasePointerCapture(e.pointerId);
+  if (e.pointerType !== 'mouse' || !progress.matches(':hover')) hideScrubTooltip();
 });
-progress.addEventListener('pointercancel', () => {
+function cancelScrub() {
   seeking = false;
   progress.classList.remove('dragging');
+  hideScrubTooltip();
+}
+progress.addEventListener('pointercancel', cancelScrub);
+progress.addEventListener('lostpointercapture', () => {
+  if (seeking) cancelScrub();
 });
 
 let lastPlaybackSave = -Infinity;
@@ -1198,7 +1303,12 @@ video.addEventListener('progress', () => {
   const buffered = video.buffered.end(video.buffered.length - 1);
   bufferEl.style.width = Math.min(100, buffered / dur * 100) + '%';
 });
+video.addEventListener('error', clearScrubPreviews);
 video.addEventListener('loadedmetadata', () => {
+  clearScrubPreviews();
+  if (video.currentSrc && Number.isFinite(video.duration) && video.duration > 0) {
+    scrubPreviews = loadScrubPreviews(video.currentSrc, video.duration);
+  }
   syncVolumeUI();
   updateSkipIntro();
   resetIdleTimer();
