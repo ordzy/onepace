@@ -1147,7 +1147,7 @@ test('subtitle appearance updates live, persists and resets without restarting p
     control.dispatchEvent(new w.Event('input'));
   }
   const styles = doc.querySelector('head style').textContent;
-  assert.match(styles, /#video::cue.*#ffee00.*rgba\(0,0,0,0\).*1\.25/);
+  assert.match(styles, /#video::cue.*#ffee00.*rgba\(0,0,0,0\).*\* 1\)/);
   assert.match(styles, /-webkit-text-stroke: 0\.06em black; paint-order: stroke fill/);
   const shadows = styles.match(/text-shadow: ([^;]+)/)[1].split(', ');
   assert.ok(shadows.every(shadow => shadow.startsWith('0 0 ')));
@@ -1163,7 +1163,7 @@ test('subtitle appearance updates live, persists and resets without restarting p
   assert.equal(again.$('caption-color').value, '#ffffff');
   assert.equal(again.$('caption-size-value').textContent, '100%');
   assert.equal(again.$('caption-outline-value').textContent, 'Off');
-  assert.equal(again.$('caption-opacity-value').textContent, '80%');
+  assert.equal(again.$('caption-opacity-value').textContent, '0%');
 });
 
 test('manually completing a cut clears its resume point and queues the next playable cut', async t => {
@@ -1393,7 +1393,7 @@ test('caption preview, player and loaded WebVTT cues share style and height', as
     assert.equal(range.nextElementSibling.textContent, value + '%');
     assert.equal(w.localStorage.getItem('onepace.caption-' + key),String(value));
   }
-  assert.match(doc.querySelector('head style').textContent,/bottom: 26%/);
+  assert.match(doc.querySelector('head style').textContent,/bottom: 20\.8%/);
   assert.match(read('styles.css'), /assets\/caption-preview\.jpg/);
   assert.equal(video.querySelector('track'),null);
   $('settings-close').click();
@@ -1402,10 +1402,10 @@ test('caption preview, player and loaded WebVTT cues share style and height', as
   const cues = [{},{}];
   Object.defineProperty(track,'track',{value:{cues}});
   track.dispatchEvent(new w.Event('load'));
-  for (const cue of cues) assert.deepEqual(cue,{snapToLines:false,lineAlign:'end',line:74});
+  for (const cue of cues) assert.deepEqual(cue,{snapToLines:false,lineAlign:'end',line:79.2});
   $('caption-height').value = '40';
   $('caption-height').dispatchEvent(new w.Event('input'));
-  assert.equal(cues[1].line,60);
+  assert.equal(cues[1].line,68);
   assert.equal(video.querySelector('track'),track);
   w.closePlayer(false);
   $('open-settings').click();
@@ -1913,4 +1913,35 @@ test('default columns follow desktop and mobile widths until a count is chosen',
   assert.equal(resize(1200), '4');
   chooseColumns(w, 2);
   assert.equal(resize(1280), '2');
+});
+
+test('subtitle style presets and defaults match between player, Settings and actual cues', async t => {
+  const { doc, $, video } = await site(t, '#/watch/24/1/Dub');
+  $('english-captions').click();
+  const track = video.querySelector('track');
+  const cues = [{}];
+  Object.defineProperty(track, 'track', {value:{cues}});
+  track.dispatchEvent(new doc.defaultView.Event('load'));
+  $('btn-settings').click();
+  doc.querySelector('[data-sub="captions"]').click();
+  const player = doc.querySelector('.caption-editor');
+  const style = () => doc.querySelector('head style').textContent;
+  assert.equal(cues[0].line, 92);
+  assert.match(style(), /bottom: 8%/);
+  assert.match(style(), /#video::cue.*rgba\(0,0,0,0\).*\* 0\.8\)/);
+  assert.equal($('caption-height-value').textContent, '10%');
+  assert.equal($('caption-size-value').textContent, '100%');
+  assert.equal(player.querySelector('[data-choice="caption-size"] [aria-pressed="true"]').textContent, 'Normal');
+  for (const [name, value] of [['size','150'], ['outline','1.5'], ['color','#00ffff']]) {
+    const selector = '[data-choice="caption-' + name + '"] [value="' + value + '"]';
+    player.querySelector(selector).click();
+    assert.equal($('settings-modal').querySelector(selector).getAttribute('aria-pressed'), 'true');
+    assert.equal($('caption-' + name).value, value);
+  }
+  assert.match(style(), /#video::cue.*#00ffff.*\* 1\.2\)/);
+  $('caption-reset').click();
+  assert.equal($('settings-opacity').value, '0');
+  assert.equal($('settings-height').value, '10');
+  assert.equal(video.querySelector('track'), track);
+  assert.ok([...doc.querySelectorAll('.settings-back span')].every(el => el.textContent === '‹'));
 });

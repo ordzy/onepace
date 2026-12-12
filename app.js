@@ -1336,20 +1336,18 @@ function setSeparateWatched(enabled) {
 }
 
 function syncCaptionSettings() {
-  if (settingsModal.classList.contains('hidden')) return;
-  const panel = settingsModal.querySelector('.caption-settings');
-  for (const group of panel.querySelectorAll('[data-choice]')) {
+  for (const group of document.querySelectorAll('[data-choice]')) {
     const value = $(group.dataset.choice).value;
     for (const button of group.querySelectorAll('button')) {
       const selected = group.dataset.choice === 'caption-outline'
         ? (button.value === '0') === (value === '0') : button.value === value;
       button.setAttribute('aria-pressed', String(selected));
     }
-    if (group.dataset.choice === 'caption-size') {
+    if (group.dataset.choice === 'caption-size' && settingsModal.contains(group)) {
       $('custom-size').textContent = group.querySelector('[aria-pressed="true"]') ? '' : value + '%';
     }
   }
-  for (const input of panel.querySelectorAll('[data-control]')) {
+  for (const input of settingsModal.querySelectorAll('.caption-settings [data-control]')) {
     const source = $(input.dataset.control);
     if (input.type === 'checkbox') input.checked = source.checked;
     else input.value = source.value;
@@ -1426,7 +1424,12 @@ function setupSettings() {
     });
   }
   populateSwatches(settingsModal.querySelector('[data-choice="caption-color"]'), captionColors);
-  for (const group of settingsModal.querySelectorAll('[data-choice]')) {
+  // Share preset labels, values and swatches between both editors.
+  for (const group of document.querySelectorAll('.caption-editor [data-choice]')) {
+    const presets = settingsModal.querySelector(`[data-choice="${group.dataset.choice}"]`);
+    group.replaceChildren(...Array.from(presets.children, button => button.cloneNode(true)));
+  }
+  for (const group of document.querySelectorAll('[data-choice]')) {
     group.addEventListener('click', e => {
       const button = e.target.closest('button');
       if (!button) return;
@@ -1970,10 +1973,14 @@ const captionStyle = document.createElement('style');
 document.head.append(captionStyle);
 const captionInputs = document.querySelectorAll('[data-panel="captions"] input');
 let captionTrack;
+// The displayed 100% size and 10% height correspond to the previous 80% and 8%.
+function captionScale(value) {
+  return value * 4 / 5;
+}
 function positionCaptionCues() {
   const cues = captionTrack?.track?.cues;
   if (!cues) return;
-  const line = 100 - $('caption-height').valueAsNumber;
+  const line = 100 - captionScale($('caption-height').valueAsNumber);
   for (let i = 0; i < cues.length; i++) {
     const cue = cues[i];
     cue.snapToLines = false;
@@ -1985,6 +1992,7 @@ function positionCaptionCues() {
 function applyCaptionStyle() {
   const color = $('caption-color').value;
   const size = $('caption-size').valueAsNumber;
+  const scale = captionScale(size) / 100;
   const outline = $('caption-outline').valueAsNumber;
   const opacity = $('caption-opacity').valueAsNumber;
   const height = $('caption-height').valueAsNumber;
@@ -1994,13 +2002,13 @@ function applyCaptionStyle() {
   const shadow = outline ? Array(5).fill(`0 0 ${stroke}em black`).join(', ') : 'none';
   const shared = `color: ${color}; background-color: rgba(0,0,0,${opacity / 100});`;
   captionStyle.textContent = `
-    #video::cue { ${shared} text-shadow: ${shadow}; font-size: calc(max(14px, min(5vh, 2.8125vw)) * ${size / 100}); }
+    #video::cue { ${shared} text-shadow: ${shadow}; font-size: calc(max(14px, min(5vh, 2.8125vw)) * ${scale}); }
     .caption-sample span {
-      ${shared} bottom: ${height}%; font-size: ${16 * size / 100}px;
+      ${shared} bottom: ${captionScale(height)}%; font-size: ${16 * scale}px;
       -webkit-text-stroke: ${stroke}em black; paint-order: stroke fill;
     }
     @supports (font-size: 1cqw) {
-      .caption-sample span { font-size: ${5.4 * size / 100}cqw; }
+      .caption-sample span { font-size: ${5.4 * scale}cqw; }
     }`;
   $('caption-size-value').textContent = size + '%';
   $('caption-outline-value').textContent = outline ? Math.round(outline / $('caption-outline').max * 100) + '%' : 'Off';
@@ -2095,26 +2103,20 @@ const settingsMenu = $('settings-menu');
 const settingsRoot = $('settings-root');
 function showSettingsPanel(name) {
   settingsMenu.querySelectorAll('.settings-sub').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== name));
-  settingsRoot.classList.add('hidden');
+  settingsRoot.classList.toggle('hidden', Boolean(name));
+  settingsMenu.scrollTop = 0;
 }
 settingsMenu.querySelectorAll('.settings-item').forEach(item => {
   item.addEventListener('click', () => showSettingsPanel(item.dataset.sub));
 });
 settingsMenu.querySelectorAll('.settings-back').forEach(btn => {
-  btn.addEventListener('click', () => {
-    settingsMenu.querySelectorAll('.settings-sub').forEach(p => p.classList.add('hidden'));
-    settingsRoot.classList.remove('hidden');
-  });
+  btn.addEventListener('click', () => showSettingsPanel());
 });
 $('btn-settings').addEventListener('click', (e) => {
   cancelAutoplay();
   closeEpisodePicker();
   e.stopPropagation();
-  if (settingsMenu.classList.contains('hidden')) {
-    // reset to root when opening
-    settingsMenu.querySelectorAll('.settings-sub').forEach(p => p.classList.add('hidden'));
-    settingsRoot.classList.remove('hidden');
-  }
+  if (settingsMenu.classList.contains('hidden')) showSettingsPanel();
   settingsMenu.classList.toggle('hidden');
   showControls();
 });
