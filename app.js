@@ -32,6 +32,7 @@ const state = {
   index: 0,
   currentArc: null,
   prevHash: null,
+  separateWatched: readSetting('onepace.separateWatched') !== 'off',
   viewMode: readSetting('viewMode') === 'list' ? 'list' : 'grid',
   gridCols: /^(?:[2-9]|10)$/.test(savedCols) ? savedCols : 'auto',
   anilistToken: null,
@@ -59,8 +60,10 @@ window.setGridCols = function(cols) {
 };
 
 function updateViewControls(type) {
-  const container = document.getElementById(type + '-grid');
-  if (!container) return;
+  for (const container of app.querySelectorAll('.' + type + '-grid')) updateGrid(container, type);
+}
+
+function updateGrid(container, type) {
   container.className = type + '-grid ' + state.viewMode + '-view';
   container.classList.toggle('fixed-cols', state.viewMode === 'grid' && state.gridCols !== 'auto');
   if (state.viewMode === 'grid' && state.gridCols !== 'auto') {
@@ -230,7 +233,42 @@ function removeCW(arcSeason, ep, lang) {
   flushProgress();
 }
 
+// One resume card per arc once an episode passes five seconds. Keep the
+// other checkpoints available in episode details and on synced devices.
+function continueWatchingItems(map) {
+  const recent = Object.values(map).filter(isInProgress).sort((a, b) => b.lastWatched - a.lastWatched);
+  const preferred = new Map();
+  const seen = new Set();
+  for (const item of recent) {
+    if (item.time > 5 && !preferred.has(item.season)) preferred.set(item.season, item);
+  }
+  return recent.filter(item => {
+    if (preferred.has(item.season)) return preferred.get(item.season) === item;
+    const key = `${item.season}:${item.ep}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /* ============ Home ============ */
+function arcCards(arcs, watched, cwMap) {
+  return arcs.map(arc => {
+    const dub = arc.episodes.filter(e => e.lang === 'Dub').length;
+    const count = uniqueEps(arc);
+    return `<a class="arc-card" href="#/arc/${arc.season}">
+      <div class="arc-art">
+        <img class="arc-poster" src="${esc(arc.poster)}" alt="${esc(arc.name)}" loading="lazy" />
+      </div>
+      <div class="arc-meta">
+        <div class="arc-count">${count} ${count === 1 ? 'episode' : 'episodes'}</div>
+        <div class="arc-sub">${dub} Dub · ${arc.episodes.length - dub} Sub</div>
+        ${arcWatchLabel(arc, watched, cwMap)}
+      </div>
+    </a>`;
+  }).join('');
+}
+
 function renderHome() {
   const previousSearch = $('arc-search');
   const query = previousSearch?.value || '';
@@ -240,10 +278,13 @@ function renderHome() {
   const playable = arcs.reduce((count, arc) => count + sortedEps(arc, 'all').filter(e => e.url).length, 0);
   const cwMap = getCW();
   const watched = watchedEpisodes();
-  const cwItems = Object.values(cwMap)
-    .filter(isInProgress)
-    .sort((a, b) => (b.lastWatched || 0) - (a.lastWatched || 0))
-    .filter((it, i, arr) => arr.findIndex(x => x.season === it.season && x.ep === it.ep) === i);
+  const cwItems = continueWatchingItems(cwMap);
+  const mainArcs = [];
+  const watchedArcs = [];
+  for (const arc of arcs) {
+    if (state.separateWatched && arcIsWatched(arc, watched)) watchedArcs.push(arc);
+    else mainArcs.push(arc);
+  }
 
   let html = '<div class="wrap">';
 
@@ -271,7 +312,11 @@ function renderHome() {
     <p class="section-sub">${arcs.length} arcs · ${totalEps()} episodes · ${playable} playable</p>
     <div class="search-wrap" style="display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
       <input class="search-input" type="text" id="arc-search" aria-label="Search arcs" placeholder="Search arcs..." autocomplete="off" />
-      <div class="view-controls" style="display: flex; gap: 8px; align-items: center;">
+      <div class="view-controls home-tools">
+        <label class="watched-preference">
+          <input type="checkbox" id="separate-watched" ${state.separateWatched ? 'checked' : ''} />
+          Move watched arcs below
+        </label>
         <div class="view-toggle" style="display: flex; background: var(--bg-3); border-radius: 8px; overflow: hidden; border: 1px solid var(--border);">
           <button class="nav-btn view-btn ${state.viewMode === 'grid' ? 'active' : ''}" data-view="grid" onclick="setViewMode('grid')" style="border-radius: 0; padding: 6px 12px; font-size: 12px;">Grid</button>
           <button class="nav-btn view-btn ${state.viewMode === 'list' ? 'active' : ''}" data-view="list" onclick="setViewMode('list')" style="border-radius: 0; padding: 6px 12px; font-size: 12px;">List</button>
@@ -291,33 +336,37 @@ function renderHome() {
       </div>
     </div>
     <div class="arc-grid ${state.viewMode}-view" id="arc-grid">
-      ${arcs.map(a => {
-        const d = a.episodes.filter(e => e.lang === 'Dub').length;
-        const s = a.episodes.filter(e => e.lang === 'Sub').length;
-        const lang = `${uniqueEps(a)} Episodes · ${d} Dub · ${s} Sub`;
-        return `
-        <a class="arc-card" href="#/arc/${a.season}">
-          <img class="arc-poster" src="${esc(a.poster)}" alt="${esc(a.name)}" loading="lazy" />
-          <div class="arc-meta">
-            <div class="arc-name">${esc(a.name)}</div>
-            <div class="arc-sub">${lang}</div>
-            ${arcWatchLabel(a, watched, cwMap)}
-          </div>
-        </a>`;
-      }).join('')}
+      ${arcCards(mainArcs, watched, cwMap)}
     </div>
+    ${watchedArcs.length ? `
+      <section id="watched-arcs" aria-labelledby="watched-heading">
+        <h2 class="section-title" id="watched-heading">Watched Arcs</h2>
+        <div class="arc-grid" id="watched-grid">${arcCards(watchedArcs, watched, cwMap)}</div>
+      </section>` : ''}
   </div>`;
 
   app.innerHTML = html;
   updateViewControls('arc');
+  $('separate-watched').addEventListener('change', event => {
+    state.separateWatched = event.target.checked;
+    writeSetting('onepace.separateWatched', state.separateWatched ? 'on' : 'off');
+    renderHome();
+    $('separate-watched').focus({ preventScroll: true });
+  });
   const searchInput = document.getElementById('arc-search');
   if (searchInput) {
     searchInput.addEventListener('input', () => {
       const q = searchInput.value.toLowerCase().trim();
       document.querySelectorAll('.arc-card').forEach(card => {
-        const name = card.querySelector('.arc-name')?.textContent.toLowerCase() || '';
+        const name = card.querySelector('.arc-poster').alt.toLowerCase();
         card.style.display = name.includes(q) ? '' : 'none';
       });
+      const section = $('watched-arcs');
+      if (section) {
+        const wasHidden = section.hidden;
+        section.hidden = ![...section.querySelectorAll('.arc-card')].some(card => card.style.display !== 'none');
+        if (wasHidden && !section.hidden) updateGrid($('watched-grid'), 'arc');
+      }
     });
     if (query) {
       searchInput.value = query;
@@ -350,10 +399,7 @@ function renderArc(season) {
 
   // find continue-watching progress for this arc
   const cwMap = getCW();
-  const cwInArc = Object.values(cwMap)
-    .filter(it => Number(it.season) === arc.season && isInProgress(it))
-    .sort((a, b) => (b.lastWatched || 0) - (a.lastWatched || 0));
-  const resume = cwInArc[0];
+  const resume = continueWatchingItems(cwMap).find(it => it.season === arc.season);
 
   app.innerHTML = `
     <div class="wrap">
@@ -1490,6 +1536,7 @@ settingsMenu.querySelectorAll('.settings-back').forEach(btn => {
 });
 $('btn-settings').addEventListener('click', (e) => {
   cancelAutoplay();
+  closeEpisodePicker();
   e.stopPropagation();
   if (settingsMenu.classList.contains('hidden')) {
     // reset to root when opening
@@ -1530,19 +1577,29 @@ $('pref-autoplay').addEventListener('change', e => {
   writeSetting('onepace.autoplay', preferences.autoplay ? 'on' : 'off');
   if (!preferences.autoplay) cancelAutoplay();
 });
-const speeds = [...settingsMenu.querySelectorAll('.speed-opt[data-speed]')];
-const savedSpeed = readSetting('onepace.speed');
-let selectedSpeed = speeds.some(btn => btn.dataset.speed === savedSpeed) ? Number(savedSpeed) : 1;
-speeds.forEach(btn => {
-  btn.classList.toggle('active', Number(btn.dataset.speed) === selectedSpeed);
-  btn.addEventListener('click', () => {
-    selectedSpeed = Number(btn.dataset.speed);
-    writeSetting('onepace.speed', btn.dataset.speed);
-    video.defaultPlaybackRate = selectedSpeed;
-    video.playbackRate = selectedSpeed;
-    speeds.forEach(b => b.classList.toggle('active', b === btn));
-  });
-});
+const speedSlider = $('playback-speed');
+const savedSpeed = Number(readSetting('onepace.speed'));
+let selectedSpeed = savedSpeed >= Number(speedSlider.min) && savedSpeed <= Number(speedSlider.max)
+  ? Math.round(savedSpeed * 20) / 20 : 1;
+
+function updateSpeedUI() {
+  speedSlider.value = selectedSpeed;
+  const label = selectedSpeed + '×';
+  speedSlider.setAttribute('aria-valuetext', label);
+  $('speed-value').textContent = label;
+  $('speed-summary').textContent = label;
+}
+function setPlaybackSpeed(speed) {
+  selectedSpeed = speed;
+  video.defaultPlaybackRate = speed;
+  if (!boosting) video.playbackRate = speed;
+  writeSetting('onepace.speed', String(speed));
+  updateSpeedUI();
+}
+speedSlider.addEventListener('input', () => setPlaybackSpeed(speedSlider.valueAsNumber));
+$('speed-reset').addEventListener('click', () => setPlaybackSpeed(1));
+updateSpeedUI();
+
 // Volume boost via a WebAudio gain node (allows >100%)
 const savedGain = Number(readSetting('onepace.boost'));
 let boostGainValue = savedGain >= 0.5 && savedGain <= 3 ? savedGain : 1;
@@ -1859,8 +1916,8 @@ function playUpcoming() {
 }
 function startAutoplay() {
   cancelAutoplay();
-  if (!preferences.autoplay || !settingsMenu.classList.contains('hidden') ||
-      !episodeMenu.classList.contains('hidden') || playerInfo.classList.contains('showing')) return;
+  if (!preferences.autoplay || !episodeMenu.classList.contains('hidden') || playerInfo.classList.contains('showing')) return;
+  settingsMenu.classList.add('hidden');
   const next = state.playlist[state.index + 1];
   const point = resumePoint(getCW(), state.currentArc.season, next);
   $('autoplay-title').textContent = `EP ${next.ep} · ${next.title || 'Untitled'}` +
@@ -2111,12 +2168,15 @@ function setAniListToken(token) {
   aniListRetryAt = 0;
   syncedAniListToken = null;
   syncedAniListProgress = 0;
-  aniListLookup?.abort();
+  cancelAniListLookup();
   $('sync-anilist').classList.toggle('hidden', !token);
   $('sync-input').value = '';
   $('sync-result').textContent = '';
   $('sync-anilist-status').textContent = '';
-  if (token) fetchAniListUser();
+  if (token) {
+    fetchAniListUser();
+    if (!$('sync-modal').classList.contains('hidden')) findAniListEpisode();
+  }
 }
 
 async function saveAniListLink(userId, token) {
@@ -2246,7 +2306,7 @@ function showToast(msg) {
   if (!container) return;
   moveToastContainer();
   const t = document.createElement('div');
-  t.style.cssText = 'background: rgba(229,19,26,0.9); color: white; padding: 12px 20px; border-radius: 8px; font-weight: 600; font-size: 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.5); backdrop-filter: blur(8px); transition: opacity 0.3s ease;';
+  t.style.cssText = 'background: var(--blue); color: var(--bg); padding: 12px 20px; border-radius: 8px; font-weight: 600; font-size: 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.5); backdrop-filter: blur(8px); transition: opacity 0.3s ease;';
   t.innerText = msg;
   container.appendChild(t);
   setTimeout(() => {
@@ -2581,13 +2641,25 @@ function hideSplash() {
 }
 
 /* ============ Sync Feature ============ */
+function cancelAniListLookup() {
+  aniListLookup?.abort();
+  aniListLookup = null;
+}
+$('sync-input').addEventListener('input', () => {
+  cancelAniListLookup();
+  $('sync-anilist-status').textContent = '';
+  $('sync-result').textContent = '';
+});
 function openSyncModal() {
   $('sync-anilist').classList.toggle('hidden', !state.anilistToken);
   presentDialog($('sync-modal'));
-  $('sync-input').focus();
+  if (state.anilistToken) {
+    $('sync-modal').querySelector('.modal-close').focus();
+    findAniListEpisode();
+  } else $('sync-input').focus();
 }
 function closeSyncModal() {
-  aniListLookup?.abort();
+  cancelAniListLookup();
   $('sync-anilist-status').textContent = '';
   $('sync-input').value = '';
   $('sync-result').textContent = '';
@@ -2600,9 +2672,7 @@ async function findAniListEpisode() {
 
   const lookup = new AbortController();
   aniListLookup = lookup;
-  const button = $('sync-anilist-button');
   const status = $('sync-anilist-status');
-  button.disabled = true;
   status.textContent = 'Checking AniList…';
   $('sync-result').textContent = '';
 
@@ -2628,8 +2698,7 @@ async function findAniListEpisode() {
     }
     return;
   } finally {
-    aniListLookup = null;
-    button.disabled = false;
+    if (aniListLookup === lookup) aniListLookup = null;
   }
 
   if (!Number.isInteger(progress) || progress <= 0) {
@@ -2642,13 +2711,13 @@ async function findAniListEpisode() {
 }
 
 function findSyncEpisode(fromAniList = false) {
-  aniListLookup?.abort();
+  cancelAniListLookup();
   $('sync-anilist-status').textContent = '';
   const input = document.getElementById('sync-input').value;
   const num = Number(input);
   const resultDiv = document.getElementById('sync-result');
   if (!Number.isSafeInteger(num) || num <= 0) {
-    resultDiv.innerHTML = `<div style="color: var(--red);">Please enter a valid episode number.</div>`;
+    resultDiv.innerHTML = `<div style="color: var(--blue);">Please enter a valid episode number.</div>`;
     return;
   }
   

@@ -1,7 +1,7 @@
 importScripts('./version.js');
 const PREFIX = 'one-pace-';
 const CACHE = PREFIX + ONE_PACE_VERSION;
-const SHELL = ['./', './index.html', './styles.css', './version.js', './app.js', './data.json', './assets/apple-touch-icon.png', './assets/favicon.svg'];
+const SHELL = ['./', './index.html', './styles.css', './version.js', './app.js', './data.json', './assets/apple-touch-icon.png', './assets/favicon.svg', './assets/fonts/geist-latin.woff2'];
 const shellUrls = new Set(SHELL.map(path => new URL(path, self.location.href).href));
 
 self.addEventListener('install', event => {

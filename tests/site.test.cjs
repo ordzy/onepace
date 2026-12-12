@@ -121,7 +121,8 @@ test('deep link resumes once, overview resumes in place, settings stay consisten
   assert.equal(video.currentTime, 123);
   assert.ok(!video.paused);
   $('btn-settings').click();
-  doc.querySelector('[data-speed="1.5"]').click();
+  $('playback-speed').value = '1.5';
+  $('playback-speed').dispatchEvent(new w.Event('input'));
   key('Escape');
   assert.ok(hidden($('settings-menu')) && !hidden($('player-overlay')));
   w.playIndex(1);
@@ -647,7 +648,8 @@ test('countdown honors cancel, escape, replay, navigation, autoplay off and five
 
 test('player settings persist across loads, respect playable audio and keep manual seeks', async t => {
   const first = await site(t, '#/watch/24/1/Dub');
-  first.doc.querySelector('[data-speed="1.5"]').click();
+  first.$('playback-speed').value = '1.5';
+  first.$('playback-speed').dispatchEvent(new first.w.Event('input'));
   for (const [id, value] of [['pref-intro', 'auto'], ['pref-audio','Sub']]) {
     first.$(id).value = value;
     first.$(id).dispatchEvent(new first.w.Event('change'));
@@ -659,7 +661,8 @@ test('player settings persist across loads, respect playable audio and keep manu
   assert.equal($('pref-autoplay').checked, false);
   assert.equal($('pref-audio').value, 'Sub');
   assert.equal($('pref-intro').value, 'auto');
-  assert.ok(doc.querySelector('[data-speed="1.5"]').classList.contains('active'));
+  assert.equal($('playback-speed').value, '1.5');
+  assert.equal($('speed-value').textContent, '1.5×');
   const tracks = {episodes:[{ep:1, lang:'Dub', url:'a'}, {ep:1, lang:'Sub', url:'b'}, {ep:2, lang:'Dub', url:'c'}]};
   assert.equal(w.sortedEps(tracks, 'all')[0].lang, 'Sub');
   assert.equal(w.sortedEps(tracks, 'all')[1].lang, 'Dub');
@@ -858,4 +861,172 @@ test('navigation prompt expires after three seconds and interrupts pending autop
   assert.equal($('episode-shortcut').textContent, '');
   key('b');
   assert.match(video.src, /ID02.mp4$/);
+});
+
+test('speed slider changes playback and seek distance, persists fine steps and resets to 1×', async t => {
+  const { w, $, doc, video, key, emit } = await site(t, '#/watch/24/1/Dub', w => {
+    w.localStorage.setItem('onepace.speed', '99');
+  });
+  const slider = $('playback-speed');
+  assert.equal(slider.type, 'range');
+  assert.equal(slider.value, '1');
+  $('btn-settings').click();
+  doc.querySelector('[data-sub="speed"]').click();
+  slider.value = '1.35';
+  slider.dispatchEvent(new w.Event('input', {bubbles:true}));
+  assert.equal(video.playbackRate, 1.35);
+  assert.equal(video.defaultPlaybackRate, 1.35);
+  assert.equal(w.localStorage.getItem('onepace.speed'), '1.35');
+  assert.equal($('speed-summary').textContent, '1.35×');
+  assert.equal(slider.getAttribute('aria-valuetext'), '1.35×');
+  slider.dispatchEvent(new w.KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}));
+  assert.equal(video.currentTime, 0);
+  key('ArrowRight');
+  assert.equal(video.currentTime, 6.75);
+  $('speed-reset').click();
+  assert.equal(video.playbackRate, 1);
+  assert.equal(slider.value, '1');
+  emit('ended');
+  assert.ok(hidden($('settings-menu')));
+  assert.ok(!hidden($('autoplay')));
+  assert.match($('autoplay').textContent, /Auto playing in 5…/);
+  $('autoplay-cancel').click();
+  assert.ok(hidden($('autoplay')));
+});
+
+test('Continue Watching prefers the newest checkpoint over five seconds per arc without erasing the others', async t => {
+  const {w, doc} = await site(t);
+  const item = (season, ep, time, lastWatched) => ({
+    season, ep, time, lastWatched, lang:'Dub', duration:1500, title:season + '/' + ep
+  });
+  const map = {
+    '24:1:Dub':item(24,1,120,10), '24:2:Dub':item(24,2,5,30),
+    '24:3:Dub':item(24,3,6,20), '23:1:Dub':item(23,1,12,40)
+  };
+  w.setCW(map);
+  w.renderHome();
+  const titles = () => [...doc.querySelectorAll('.cw-title')].map(node => node.textContent);
+  assert.deepEqual(titles(), ['EP 01 · 23/1','EP 03 · 24/3']);
+  assert.equal(w.getCW()['24:1:Dub'].time,120);
+  w.renderArc(24);
+  assert.match(doc.querySelector('.cw-resume').textContent,/EP 03/);
+  map['24:2:Dub'].time = 5.1;
+  w.setCW(map);
+  w.renderHome();
+  assert.deepEqual(titles(), ['EP 01 · 23/1','EP 02 · 24/2']);
+  map['24:1:Dub'].time = 0;
+  map['24:2:Dub'].time = 5;
+  map['24:3:Dub'].time = 1;
+  w.setCW(map);
+  w.renderHome();
+  assert.deepEqual(titles(), ['EP 01 · 23/1','EP 02 · 24/2','EP 03 · 24/3']);
+});
+
+test('home groups only complete arcs by default and preserves search, layout, counts and opt-out', async t => {
+  const {w, $, doc} = await site(t);
+  assert.equal($('watched-arcs'), null);
+  assert.equal($('separate-watched').checked, true);
+  w.renderArc(8);
+  $('watch-arc').click();
+  w.setWatched(24,1,true);
+  w.renderHome();
+  assert.equal(doc.querySelectorAll('#watched-grid .arc-card').length, 1);
+  const card = doc.querySelector('#watched-grid .arc-card');
+  assert.equal(card.hash, '#/arc/8');
+  assert.equal(card.querySelector('.arc-name'), null);
+  assert.equal(card.querySelector('img').alt, 'Loguetown');
+  assert.equal(card.querySelector('.arc-count').textContent, '3 episodes');
+  assert.ok(doc.querySelector('#arc-grid [href="#/arc/24"]'));
+  assert.equal(doc.querySelectorAll('.arc-card').length, catalog.arcs.length);
+  w.setViewMode('list');
+  assert.ok($('arc-grid').classList.contains('list-view') && $('watched-grid').classList.contains('list-view'));
+  for (const term of ['impel','logue']) {
+    $('arc-search').value = term;
+    $('arc-search').dispatchEvent(new w.Event('input'));
+    assert.equal($('watched-arcs').hidden, term === 'impel');
+  }
+  $('separate-watched').click();
+  assert.equal($('watched-arcs'), null);
+  assert.equal($('arc-search').value,'logue');
+  assert.equal(doc.querySelectorAll('#arc-grid .arc-card').length, catalog.arcs.length);
+  const again = await site(t, '#/', next => {
+    for (const key of Object.keys(w.localStorage)) next.localStorage.setItem(key, w.localStorage.getItem(key));
+  });
+  assert.equal(again.$('separate-watched').checked,false);
+  assert.equal(again.$('watched-arcs'),null);
+  again.$('separate-watched').click();
+  assert.ok(again.$('watched-arcs'));
+  again.w.renderArc(8);
+  again.doc.querySelector('.ep-watch').click();
+  again.w.renderHome();
+  assert.equal(again.$('watched-arcs'),null);
+});
+
+test('opening Sync fetches AniList progress and suggests the next cut at a shared boundary', async t => {
+  const { w, $ } = await site(t);
+  const calls = [];
+  w.fetch = async (url, options) => {
+    const {query,variables} = JSON.parse(options.body);
+    if (query.includes('mediaListEntry')) calls.push(variables.mediaId);
+    return {ok:true, json:async () => ({data:{Viewer:{name:'user'}, Media:{mediaListEntry:{progress:389}}}})};
+  };
+  w.setAniListToken('example');
+  w.openSyncModal();
+  await tick();
+  assert.equal($('sync-anilist-button'), null);
+  assert.deepEqual(calls,[21]);
+  assert.equal($('sync-input').value,'389');
+  assert.match($('sync-anilist-status').textContent,/episode 389/);
+  assert.match($('sync-result').querySelector('.btn-primary').getAttribute('onclick'),/playEpisode\(22, 4,/);
+  assert.ok(hidden($('player-overlay')));
+});
+
+test('manual input, closing and reopening Sync safely supersede a late AniList lookup', async t => {
+  const { w, $ } = await site(t);
+  const requests = [];
+  w.fetch = async (url, opts) => {
+    if (opts.body.includes('Viewer')) return {ok:true,json:async () => ({data:{Viewer:{name:'user'}}})};
+    return new Promise(resolve => requests.push(progress => resolve({
+      ok:true, json: async () => ({data:{Media:{mediaListEntry:{progress}}}})
+    })));
+  };
+  w.setAniListToken('example');
+  w.openSyncModal();
+  w.closeSyncModal();
+  w.openSyncModal();
+  assert.equal(requests.length,2);
+  requests[0](389);
+  await tick();
+  assert.equal($('sync-input').value,'');
+  $('sync-input').value = '74';
+  $('sync-input').dispatchEvent(new w.Event('input'));
+  requests[1](423);
+  await tick();
+  assert.equal($('sync-input').value,'74');
+  w.findSyncEpisode();
+  assert.match($('sync-result').textContent,/Foul Play/);
+  w.closeSyncModal();
+  w.fetch = async () => { throw new Error('offline'); };
+  w.openSyncModal();
+  await tick();
+  assert.match($('sync-anilist-status').textContent,/enter an episode number/);
+  assert.equal($('sync-input').disabled,false);
+});
+
+test('settings remove both player gradients and closing restores them without pausing playback', async t => {
+  const { w, $, doc, video } = await site(t, '#/watch/24/1/Dub');
+  const style = doc.createElement('style');
+  style.textContent = read('styles.css');
+  doc.head.append(style);
+  assert.match(w.getComputedStyle(doc.body).fontFamily, /Geist/);
+  const gradients = () => ['.player-topbar', '.player-controls'].map(selector =>
+    w.getComputedStyle(doc.querySelector(selector)).backgroundImage.includes('gradient'));
+  assert.deepEqual(gradients(), [true, true]);
+  $('btn-settings').click();
+  assert.deepEqual(gradients(), [false, false]);
+  doc.querySelector('[data-sub="speed"]').click();
+  assert.deepEqual(gradients(), [false, false]);
+  $('btn-settings').click();
+  assert.deepEqual(gradients(), [true, true]);
+  assert.equal(video.paused, false);
 });

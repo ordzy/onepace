@@ -6,9 +6,7 @@
   <title>One Pace</title>
   <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png" />
   <link rel="icon" type="image/svg+xml" sizes="any" href="assets/favicon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="preload" href="assets/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="styles.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -71,7 +69,6 @@
           <button class="btn btn-primary" onclick="findSyncEpisode()" style="padding: 0 24px;">Find</button>
         </div>
         <div id="sync-anilist" class="hidden" style="margin-bottom: 16px;">
-          <button type="button" id="sync-anilist-button" class="btn btn-secondary" onclick="findAniListEpisode()">Use AniList Progress</button>
           <p id="sync-anilist-status" role="status" style="margin-top: 8px; color: var(--text-dim); font-size: 14px;"></p>
         </div>
         <div id="sync-result"></div>
@@ -152,7 +149,7 @@
 
     <div id="episode-shortcut" role="status" aria-atomic="true"></div>
     <section id="autoplay" class="autoplay hidden" aria-label="Next episode">
-      <p role="status">Up next in <span id="autoplay-seconds">5</span>s</p>
+      <p role="status">Auto playing in <span id="autoplay-seconds">5</span>…</p>
       <strong id="autoplay-title"></strong>
       <div>
         <button type="button" class="btn btn-secondary" id="autoplay-cancel">Cancel</button>
@@ -224,7 +221,7 @@
               <div class="settings-root" id="settings-root">
                 <button class="settings-item" data-sub="speed">
                   <svg class="ico ico-label" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M25.14 25.1089C25.0171 25.2532 24.8356 25.3333 24.646 25.3333H22.8124C22.1084 25.3333 21.7734 24.1872 22.2745 23.6927C23.9161 22.0729 24.9336 19.822 24.9336 17.3333C24.9336 12.3997 20.9336 8.39973 16 8.39973C11.0664 8.39973 7.06641 12.3997 7.06641 17.3333C7.06641 19.822 8.08389 22.0729 9.72555 23.6927C10.2266 24.1872 9.89155 25.3333 9.18762 25.3333H7.35398C7.16436 25.3333 6.98294 25.2532 6.86001 25.1089C5.07703 23.015 4 20.2991 4 17.3333C4 10.7057 9.3724 5.33333 16 5.33333C22.6276 5.33333 28 10.7057 28 17.3333C28 20.2991 26.923 23.015 25.14 25.1089Z" fill="currentColor"></path><path d="M21.1992 14.3399C21.4595 14.0796 21.4595 13.6575 21.1992 13.3971L20.2564 12.4543C19.996 12.194 19.5739 12.194 19.3136 12.4543L16.4492 15.3187C16.4185 15.3493 16.3749 15.3629 16.332 15.3568C16.2236 15.3414 16.1127 15.3334 16 15.3334C14.7113 15.3334 13.6667 16.378 13.6667 17.6667C13.6667 18.9554 14.7113 20 16 20C17.2887 20 18.3333 18.9554 18.3333 17.6667C18.3333 17.5464 18.3242 17.4283 18.3067 17.313C18.3001 17.2696 18.3136 17.2255 18.3446 17.1945L21.1992 14.3399Z" fill="currentColor"></path></svg>
-                  Playback Speed
+                  Playback Speed <span id="speed-summary">1×</span>
                 </button>
                 <button class="settings-item" data-sub="boost">
                   <svg class="ico ico-label" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M26.6667 5.99998C26.6667 5.63179 26.3682 5.33331 26 5.33331H11.3333C10.9651 5.33331 10.6667 5.63179 10.6667 5.99998V17.5714C10.6667 17.6694 10.5644 17.7342 10.4741 17.6962C9.91823 17.4625 9.30754 17.3333 8.66667 17.3333C6.08934 17.3333 4 19.4226 4 22C4 24.5773 6.08934 26.6666 8.66667 26.6666C11.244 26.6666 13.3333 24.5773 13.3333 22V8.66665C13.3333 8.29846 13.6318 7.99998 14 7.99998L23.3333 7.99998C23.7015 7.99998 24 8.29846 24 8.66665V14.9048C24 15.0027 23.8978 15.0675 23.8075 15.0296C23.2516 14.7958 22.6409 14.6666 22 14.6666C19.4227 14.6666 17.3333 16.756 17.3333 19.3333C17.3333 21.9106 19.4227 24 22 24C24.5773 24 26.6667 21.9106 26.6667 19.3333V5.99998ZM22 21.3333C23.1046 21.3333 24 20.4379 24 19.3333C24 18.2287 23.1046 17.3333 22 17.3333C20.8954 17.3333 20 18.2287 20 19.3333C20 20.4379 20.8954 21.3333 22 21.3333ZM8.66667 24C9.77124 24 10.6667 23.1045 10.6667 22C10.6667 20.8954 9.77124 20 8.66667 20C7.5621 20 6.66667 20.8954 6.66667 22C6.66667 23.1045 7.5621 24 8.66667 24Z" fill="currentColor"></path></svg>
@@ -261,13 +258,10 @@
                   <svg class="ico ico-label" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M25.14 25.1089C25.0171 25.2532 24.8356 25.3333 24.646 25.3333H22.8124C22.1084 25.3333 21.7734 24.1872 22.2745 23.6927C23.9161 22.0729 24.9336 19.822 24.9336 17.3333C24.9336 12.3997 20.9336 8.39973 16 8.39973C11.0664 8.39973 7.06641 12.3997 7.06641 17.3333C7.06641 19.822 8.08389 22.0729 9.72555 23.6927C10.2266 24.1872 9.89155 25.3333 9.18762 25.3333H7.35398C7.16436 25.3333 6.98294 25.2532 6.86001 25.1089C5.07703 23.015 4 20.2991 4 17.3333C4 10.7057 9.3724 5.33333 16 5.33333C22.6276 5.33333 28 10.7057 28 17.3333C28 20.2991 26.923 23.015 25.14 25.1089Z" fill="currentColor"></path><path d="M21.1992 14.3399C21.4595 14.0796 21.4595 13.6575 21.1992 13.3971L20.2564 12.4543C19.996 12.194 19.5739 12.194 19.3136 12.4543L16.4492 15.3187C16.4185 15.3493 16.3749 15.3629 16.332 15.3568C16.2236 15.3414 16.1127 15.3334 16 15.3334C14.7113 15.3334 13.6667 16.378 13.6667 17.6667C13.6667 18.9554 14.7113 20 16 20C17.2887 20 18.3333 18.9554 18.3333 17.6667C18.3333 17.5464 18.3242 17.4283 18.3067 17.313C18.3001 17.2696 18.3136 17.2255 18.3446 17.1945L21.1992 14.3399Z" fill="currentColor"></path></svg>
                   Playback Speed
                 </div>
-                <div class="speed-opts">
-                  <button class="speed-opt" data-speed="0.5">0.5x</button>
-                  <button class="speed-opt" data-speed="0.75">0.75x</button>
-                  <button class="speed-opt active" data-speed="1">1x</button>
-                  <button class="speed-opt" data-speed="1.25">1.25x</button>
-                  <button class="speed-opt" data-speed="1.5">1.5x</button>
-                  <button class="speed-opt" data-speed="2">2x</button>
+                <div class="slider-opts">
+                  <output id="speed-value" for="playback-speed" class="slider-value">1×</output>
+                  <input type="range" id="playback-speed" aria-label="Playback speed" min="0.5" max="2" step="0.05" value="1" />
+                  <div class="slider-scale"><span>0.5×</span><button type="button" id="speed-reset">Reset to 1×</button><span>2×</span></div>
                 </div>
               </div>
               <div class="settings-sub hidden" data-panel="boost">
@@ -276,10 +270,10 @@
                   <svg class="ico ico-label" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M26.6667 5.99998C26.6667 5.63179 26.3682 5.33331 26 5.33331H11.3333C10.9651 5.33331 10.6667 5.63179 10.6667 5.99998V17.5714C10.6667 17.6694 10.5644 17.7342 10.4741 17.6962C9.91823 17.4625 9.30754 17.3333 8.66667 17.3333C6.08934 17.3333 4 19.4226 4 22C4 24.5773 6.08934 26.6666 8.66667 26.6666C11.244 26.6666 13.3333 24.5773 13.3333 22V8.66665C13.3333 8.29846 13.6318 7.99998 14 7.99998L23.3333 7.99998C23.7015 7.99998 24 8.29846 24 8.66665V14.9048C24 15.0027 23.8978 15.0675 23.8075 15.0296C23.2516 14.7958 22.6409 14.6666 22 14.6666C19.4227 14.6666 17.3333 16.756 17.3333 19.3333C17.3333 21.9106 19.4227 24 22 24C24.5773 24 26.6667 21.9106 26.6667 19.3333V5.99998ZM22 21.3333C23.1046 21.3333 24 20.4379 24 19.3333C24 18.2287 23.1046 17.3333 22 17.3333C20.8954 17.3333 20 18.2287 20 19.3333C20 20.4379 20.8954 21.3333 22 21.3333ZM8.66667 24C9.77124 24 10.6667 23.1045 10.6667 22C10.6667 20.8954 9.77124 20 8.66667 20C7.5621 20 6.66667 20.8954 6.66667 22C6.66667 23.1045 7.5621 24 8.66667 24Z" fill="currentColor"></path></svg>
                   Volume Boost
                 </div>
-                <div class="speed-opts boost-opts">
-                  <div class="boost-value" id="boost-value">100%</div>
-                  <input type="range" id="boost" aria-label="Volume boost" class="boost-slider" min="0.5" max="3" step="0.05" value="1" />
-                  <div class="boost-scale"><span>0.5x</span><span>3x</span></div>
+                <div class="slider-opts">
+                  <div class="slider-value" id="boost-value">100%</div>
+                  <input type="range" id="boost" aria-label="Volume boost" min="0.5" max="3" step="0.05" value="1" />
+                  <div class="slider-scale"><span>0.5x</span><span>3x</span></div>
                 </div>
               </div>
             </div>
