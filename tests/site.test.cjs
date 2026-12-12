@@ -1757,18 +1757,23 @@ test('existing synced checkpoints regain missing durations without moving the pl
   assert.match(doc.querySelector('.cw-time').textContent,/5:00 \/ 22:55/);
 });
 
-test('TASH skips to 1:38 manually and automatically', async t => {
-  const { w, $, video, emit } = await site(t, '#/watch/25/1/Dub');
-  emit('loadedmetadata');
-  assert.ok(!hidden($('btn-skip-intro')));
-  $('btn-skip-intro').click();
-  assert.equal(video.currentTime, 98);
-  $('pref-intro').value = 'auto';
-  $('pref-intro').dispatchEvent(new w.Event('change'));
-  w.playEpisode(25, 1, 'Dub');
-  emit('loadedmetadata');
-  assert.equal(video.currentTime, 98);
-});
+for (const [arc, season, time, seconds] of [
+  ['TASH', 25, '1:38', 98],
+  ['Marineford', 26, '2:25', 145]
+]) {
+  test(`${arc} skips to ${time} manually and automatically`, async t => {
+    const { w, $, video, emit } = await site(t, `#/watch/${season}/1/Dub`);
+    emit('loadedmetadata');
+    assert.ok(!hidden($('btn-skip-intro')));
+    $('btn-skip-intro').click();
+    assert.equal(video.currentTime, seconds);
+    $('pref-intro').value = 'auto';
+    $('pref-intro').dispatchEvent(new w.Event('change'));
+    w.playEpisode(season, 1, 'Dub');
+    emit('loadedmetadata');
+    assert.equal(video.currentTime, seconds);
+  });
+}
 
 test('iOS home screen retries a failed video directly and retains progress and captions', async t => {
   const { w, video, emit, $ } = await site(t, '#/watch/24/1/Dub', w => {
