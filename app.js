@@ -2002,10 +2002,10 @@ document.addEventListener('webkitfullscreenchange', updateCaptionMode);
 function captionScale(value) {
   return value * 4 / 5;
 }
-// The default 10% now sits 2% from the selected screen edge.
+// The default 10% matches the previous 14% inset. Keep 0% and 20%+ unchanged.
 function captionInset(height) {
-  if (height <= 10) return height / 5;
-  if (height < 20) return 2 + (height - 10) * 14 / 10;
+  if (height <= 10) return height * 76 / 100;
+  if (height < 20) return (760 + (height - 10) * 84) / 100;
   return captionScale(height);
 }
 function positionCaptionCues() {

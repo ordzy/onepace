@@ -1928,8 +1928,8 @@ test('subtitle style presets and defaults match between player, Settings and act
   doc.querySelector('[data-sub="captions"]').click();
   const player = doc.querySelector('.caption-editor');
   const style = () => doc.querySelector('head style').textContent;
-  assert.equal(cues[0].line, 98);
-  assert.match(style(), /bottom: 2%/);
+  assert.equal(cues[0].line, 92.4);
+  assert.match(style(), /bottom: 7\.6%/);
   assert.match(style(), /#video::cue.*rgba\(0,0,0,0\).*\* 0\.8\)/);
   assert.equal($('caption-height-value').textContent, '10%');
   assert.equal($('caption-size-value').textContent, '100%');
@@ -1962,7 +1962,7 @@ test('captions stack from the bottom, follow cue changes and hand off to native 
   cue.text = 'Top\nBottom';
   element.dispatchEvent(new w.Event('cuechange'));
   assert.equal(captions.textContent, 'Top\nBottom');
-  assert.equal(w.getComputedStyle(captions).bottom, '2%');
+  assert.equal(w.getComputedStyle(captions).bottom, '7.6%');
   video.webkitPresentationMode = 'picture-in-picture';
   emit('webkitpresentationmodechanged');
   assert.equal(track.mode, 'showing');
