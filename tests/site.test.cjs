@@ -1945,3 +1945,29 @@ test('subtitle style presets and defaults match between player, Settings and act
   assert.equal(video.querySelector('track'), track);
   assert.ok([...doc.querySelectorAll('.settings-back span')].every(el => el.textContent === '‹'));
 });
+
+test('captions stack from the bottom, follow cue changes and hand off to native PiP', async t => {
+  const { w, video, $, emit } = await site(t, '#/watch/24/1/Dub');
+  $('english-captions').click();
+  const element = video.querySelector('track');
+  const cue = { text: 'Bottom' };
+  const track = { cues: [cue], activeCues: [cue] };
+  Object.defineProperty(element, 'track', {value: track});
+  element.dispatchEvent(new w.Event('load'));
+  const captions = $('player-captions');
+  assert.equal(track.mode, 'hidden');
+  assert.equal(captions.textContent, 'Bottom');
+  cue.text = 'Top\nBottom';
+  element.dispatchEvent(new w.Event('cuechange'));
+  assert.equal(captions.textContent, 'Top\nBottom');
+  assert.equal(w.getComputedStyle(captions).bottom, '8%');
+  video.webkitPresentationMode = 'picture-in-picture';
+  emit('webkitpresentationmodechanged');
+  assert.equal(track.mode, 'showing');
+  assert.equal(captions.textContent, '');
+  video.webkitPresentationMode = 'inline';
+  emit('webkitpresentationmodechanged');
+  assert.equal(captions.textContent, 'Top\nBottom');
+  $('english-captions').click();
+  assert.equal(captions.textContent, '');
+});

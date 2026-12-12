@@ -818,6 +818,20 @@ select.cols-select {
 
 #video { flex: 1; width: 100%; background: #000; min-height: 0; }
 
+/* Match the contained video, excluding letterbox bars. */
+#caption-frame {
+  position: absolute; inset: 0; margin: auto; pointer-events: none; overflow: hidden;
+}
+#player-captions {
+  position: absolute; left: 3%; right: 3%; text-align: center;
+  line-height: 1.25; white-space: pre-line; overflow-wrap: anywhere;
+}
+#player-captions span {
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  padding-inline: .18em; -webkit-text-stroke: inherit; paint-order: stroke fill;
+}
+#player-captions span:empty { display: none; }
+
 .player-clicklayer {
   position: absolute; inset: 60px 0 90px; z-index: 2; cursor: default;
 }

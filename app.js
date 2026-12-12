@@ -1973,6 +1973,44 @@ const captionStyle = document.createElement('style');
 document.head.append(captionStyle);
 const captionInputs = document.querySelectorAll('[data-panel="captions"] input');
 let captionTrack;
+const captionFrame = $('caption-frame');
+const captionText = $('player-captions').firstElementChild;
+
+function fitCaptionFrame() {
+  if (!video.videoWidth || !video.videoHeight) return;
+  const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
+  captionFrame.style.width = video.videoWidth * scale + 'px';
+  captionFrame.style.height = video.videoHeight * scale + 'px';
+}
+video.addEventListener('resize', fitCaptionFrame);
+video.addEventListener('loadedmetadata', fitCaptionFrame);
+if (window.ResizeObserver) new ResizeObserver(fitCaptionFrame).observe(video);
+else window.addEventListener('resize', fitCaptionFrame);
+
+function renderActiveCaptions() {
+  const track = captionTrack?.track;
+  const cues = track?.mode === 'hidden' && track.activeCues;
+  captionText.textContent = cues ? Array.from(cues, cue =>
+    cue.getCueAsHTML?.().textContent ?? cue.text).join('\n') : '';
+}
+
+function updateCaptionMode(event) {
+  const track = captionTrack?.track;
+  if (!track) return;
+  // Native presentation surfaces cannot display the player's HTML overlay.
+  const native = inPiP() || event?.type === 'webkitbeginfullscreen' ||
+    video.webkitPresentationMode === 'fullscreen' || video.webkitDisplayingFullscreen ||
+    document.fullscreenElement === video || document.webkitFullscreenElement === video;
+  track.mode = native || !('activeCues' in track) ? 'showing' : 'hidden';
+  renderActiveCaptions();
+}
+for (const event of ['enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged',
+  'webkitbeginfullscreen', 'webkitendfullscreen']) {
+  video.addEventListener(event, updateCaptionMode);
+}
+document.addEventListener('fullscreenchange', updateCaptionMode);
+document.addEventListener('webkitfullscreenchange', updateCaptionMode);
+
 // The displayed 100% size and 10% height correspond to the previous 80% and 8%.
 function captionScale(value) {
   return value * 4 / 5;
@@ -2001,8 +2039,11 @@ function applyCaptionStyle() {
   const stroke = outline * 0.04;
   const shadow = outline ? Array(5).fill(`0 0 ${stroke}em black`).join(', ') : 'none';
   const shared = `color: ${color}; background-color: rgba(0,0,0,${opacity / 100});`;
+  const fontSize = `calc(max(14px, min(5vh, 2.8125vw)) * ${scale})`;
   captionStyle.textContent = `
-    #video::cue { ${shared} text-shadow: ${shadow}; font-size: calc(max(14px, min(5vh, 2.8125vw)) * ${scale}); }
+    #video::cue { ${shared} text-shadow: ${shadow}; font-size: ${fontSize}; }
+    #player-captions { bottom: ${captionScale(height)}%; font-size: ${fontSize}; }
+    #player-captions span { ${shared} -webkit-text-stroke: ${stroke}em black; }
     .caption-sample span {
       ${shared} bottom: ${captionScale(height)}%; font-size: ${16 * scale}px;
       -webkit-text-stroke: ${stroke}em black; paint-order: stroke fill;
@@ -2043,6 +2084,7 @@ applyCaptionStyle();
 const captionToggle = $('english-captions');
 captionToggle.checked = readSetting('onepace.captions') === 'on';
 function clearCaptions() {
+  captionText.textContent = '';
   if (captionTrack) {
     if (captionTrack.track) captionTrack.track.mode = 'disabled';
     if (captionTrack.src.startsWith('blob:')) URL.revokeObjectURL(captionTrack.src);
@@ -2067,6 +2109,7 @@ function loadCaptions() {
   track.addEventListener('load', () => {
     if (track !== captionTrack) return;
     positionCaptionCues();
+    updateCaptionMode();
     $('caption-status').textContent = 'Auto-generated';
   });
   track.addEventListener('error', () => {
@@ -2086,8 +2129,9 @@ function loadCaptions() {
       if (track === captionTrack) $('caption-status').textContent = 'Unavailable for this episode';
     });
   }
+  track.addEventListener('cuechange', renderActiveCaptions);
   video.append(track);
-  if (track.track) track.track.mode = 'showing';
+  updateCaptionMode();
 }
 
 captionToggle.addEventListener('change', () => {
