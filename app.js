@@ -1043,7 +1043,7 @@ function closePlayer(navigate = true) {
   document.body.style.overflow = '';
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   else if (document.webkitFullscreenElement) document.webkitExitFullscreen?.();
-  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+  if (inPiP()) exitPiP().catch(() => {});
   const previous = state.prevHash;
   state.prevHash = null;
   if (navigate && location.hash.startsWith('#/watch/')) {
@@ -1935,16 +1935,50 @@ $('player-overview').addEventListener('click', () => {
 
 /* Picture in Picture */
 $('btn-pip').addEventListener('click', togglePiP);
-function togglePiP() {
-  if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); return; }
-  if (video.requestPictureInPicture) {
-    video.requestPictureInPicture().catch(() => showToast('Picture in Picture is unavailable.'));
-  } else if (video.webkitSupportsPresentationMode?.('picture-in-picture')) {
-    video.webkitSetPresentationMode(video.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
-  } else showToast('Picture in Picture is unavailable.');
+function inPiP() {
+  return document.pictureInPictureElement === video || video.webkitPresentationMode === 'picture-in-picture';
 }
-video.addEventListener('enterpictureinpicture', () => $('btn-pip').classList.add('is-paused'));
-video.addEventListener('leavepictureinpicture', () => $('btn-pip').classList.remove('is-paused'));
+
+async function exitPiP() {
+  if (document.pictureInPictureElement === video) return document.exitPictureInPicture();
+  video.webkitSetPresentationMode('inline');
+}
+
+function updatePiP() {
+  $('btn-pip').setAttribute('aria-pressed', String(inPiP()));
+}
+
+async function togglePiP() {
+  try {
+    if (inPiP()) return await exitPiP();
+    if (!video.readyState) return showToast('Wait for the video to load before starting Picture in Picture.');
+    // Use WebKit directly while the tap is still active on iOS.
+    let failure;
+    if (video.webkitSetPresentationMode && video.webkitSupportsPresentationMode?.('picture-in-picture')) {
+      try {
+        video.webkitSetPresentationMode('picture-in-picture');
+        return;
+      } catch (err) { failure = err; }
+    }
+    if (video.requestPictureInPicture && document.pictureInPictureEnabled !== false) {
+      return await video.requestPictureInPicture();
+    }
+    if (failure) throw failure;
+    showToast('Picture in Picture is disabled or unsupported in this browser.');
+  } catch (err) {
+    const reasons = {
+      NotAllowedError: 'Tap the Picture in Picture button while the video is playing.',
+      InvalidStateError: 'Start the video before switching to Picture in Picture.',
+      SecurityError: 'Browser permissions blocked Picture in Picture.',
+      NotSupportedError: 'Picture in Picture is unavailable on this device.'
+    };
+    showToast(reasons[err.name] || 'Picture in Picture failed (' + err.name + ').');
+  }
+}
+for (const event of ['enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged']) {
+  video.addEventListener(event, updatePiP);
+}
+updatePiP();
 
 // Keep native WebVTT tracks for fullscreen and accessibility. Set explicit
 // cue values since browser cue renderers need not inherit CSS variables.

@@ -1811,3 +1811,33 @@ test('PWA recovery keeps CORS for a connected Web Audio source even at normal ga
   assert.ok(new URL(video.src).searchParams.has('op_retry'));
   assert.equal(video.crossOrigin, 'anonymous');
 });
+
+test('PiP uses native WebKit presentation on the tap and tracks inline return', async t => {
+  const { video, $, emit } = await site(t, '#/watch/24/1/Dub');
+  Object.defineProperty(video, 'readyState', { value: 4 });
+  let standardCalls = 0;
+  video.requestPictureInPicture = async () => { standardCalls++; };
+  video.webkitSupportsPresentationMode = mode => mode === 'picture-in-picture';
+  video.webkitSetPresentationMode = mode => {
+    video.webkitPresentationMode = mode;
+    emit('webkitpresentationmodechanged');
+  };
+  $('btn-pip').click();
+  assert.equal(video.webkitPresentationMode, 'picture-in-picture');
+  assert.equal($('btn-pip').getAttribute('aria-pressed'), 'true');
+  $('btn-pip').click();
+  assert.equal(video.webkitPresentationMode, 'inline');
+  assert.equal($('btn-pip').getAttribute('aria-pressed'), 'false');
+  assert.equal(standardCalls, 0);
+});
+
+test('PiP falls back to standard playback and explains a browser rejection', async t => {
+  const { video, $, key, w } = await site(t, '#/watch/24/1/Dub');
+  Object.defineProperty(video, 'readyState', { value: 4 });
+  video.webkitSupportsPresentationMode = () => true;
+  video.webkitSetPresentationMode = () => { throw new Error('unsupported'); };
+  video.requestPictureInPicture = async () => { throw new w.DOMException('', 'SecurityError'); };
+  key('p');
+  await tick();
+  assert.match($('toast-container').lastChild.innerText, /permissions blocked/);
+});
