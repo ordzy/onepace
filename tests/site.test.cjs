@@ -1746,3 +1746,68 @@ test('TASH skips to 1:45 manually and automatically', async t => {
   emit('loadedmetadata');
   assert.equal(video.currentTime, 105);
 });
+
+test('iOS home screen retries a failed video directly and retains progress and captions', async t => {
+  const { w, video, emit, $ } = await site(t, '#/watch/24/1/Dub', w => {
+    w.navigator.standalone = true;
+    w.localStorage.setItem('onepace.captions', 'on');
+  });
+  const original = new URL(video.src);
+  let revoked;
+  w.URL.createObjectURL = blob => 'blob:' + blob.type;
+  w.URL.revokeObjectURL = url => { revoked = url; };
+  w.fetch = async url => ({ ok: String(url).endsWith('/ID01.en.vtt'), text: async () => 'WEBVTT\n' });
+  emit('loadedmetadata');
+  emit('playing');
+  video.currentTime = 245;
+  Object.defineProperty(video, 'error', { value: { code: 2 }, configurable: true });
+  emit('error');
+  delete video.error;
+  assert.ok(hidden($('player-error')));
+  assert.equal(new URL(video.src).pathname, original.pathname);
+  assert.ok(new URL(video.src).searchParams.has('op_retry'));
+  assert.equal(video.hasAttribute('crossorigin'), false);
+  await tick();
+  assert.equal(video.querySelector('track').src, 'blob:text/vtt');
+  emit('loadedmetadata');
+  emit('playing');
+  assert.equal(video.currentTime, 245);
+  assert.equal(w.getCW()['24:1:Dub'].time, 245);
+  video.currentTime = 1463;
+  emit('timeupdate');
+  assert.ok(w.watchedEpisodes().has('24:1'));
+  $('btn-next').click();
+  assert.equal(revoked, 'blob:text/vtt');
+  assert.equal(video.crossOrigin, 'anonymous');
+  assert.match(video.src, /ID02.mp4$/);
+});
+
+test('installed app stops after one automatic retry and explains the failure', async t => {
+  const { video, emit, $ } = await site(t, '#/watch/24/1/Dub', w => {
+    w.matchMedia = query => ({ matches: query === '(display-mode: standalone)' });
+  });
+  Object.defineProperty(video, 'error', { value: { code: 4 } });
+  emit('error');
+  assert.ok(hidden($('player-error')));
+  emit('error');
+  assert.ok(!hidden($('player-error')));
+  assert.match($('player-error').textContent, /unavailable/);
+});
+
+test('PWA recovery keeps CORS for a connected Web Audio source even at normal gain', async t => {
+  const { video, emit, $, w } = await site(t, '#/watch/24/1/Dub', w => {
+    w.navigator.standalone = true;
+    w.navigator.userActivation = { isActive: true };
+    w.localStorage.setItem('onepace.boost', '1.5');
+    w.AudioContext = class {
+      createGain() { return { gain: {}, connect() {} }; }
+      createMediaElementSource() { return { connect() {} }; }
+    };
+  });
+  $('boost').value = '1';
+  $('boost').dispatchEvent(new w.Event('input'));
+  Object.defineProperty(video, 'error', { value: { code: 2 } });
+  emit('error');
+  assert.ok(new URL(video.src).searchParams.has('op_retry'));
+  assert.equal(video.crossOrigin, 'anonymous');
+});

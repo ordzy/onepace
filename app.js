@@ -874,7 +874,15 @@ function playEpisode(season, ep, lang, resume) {
   openPlayer(resume === false ? 0 : point?.time);
 }
 
-function openPlayer(startAt) {
+const installedApp = navigator.standalone === true ||
+  window.matchMedia?.('(display-mode: standalone)').matches;
+let mediaAttempt;
+
+function playingEpisode(ep) {
+  return mediaAttempt?.episode === ep && video.currentSrc === mediaAttempt.url;
+}
+
+function openPlayer(startAt, retry = false) {
   // Explicit restart and saved positions both take precedence over automatic intro skipping.
   state.startAt = startAt ?? (preferences.intro === 'auto' ? introEndTime() : 0);
   overlay.classList.remove('hidden');
@@ -893,7 +901,13 @@ function openPlayer(startAt) {
   document.querySelector('.nav').inert = true;
   updatePlayerUI();
   clearCaptions();
-  video.src = ep.url;
+  const url = new URL(ep.url, document.baseURI);
+  if (retry) url.searchParams.set('op_retry', Date.now());
+  // A connected Web Audio source needs CORS or the browser will mute it.
+  if (retry && !mediaSource && boostGainValue === 1) video.removeAttribute('crossorigin');
+  else video.crossOrigin = 'anonymous';
+  mediaAttempt = { episode: ep, url: url.href, retry };
+  video.src = url.href;
   loadCaptions();
   video.defaultPlaybackRate = selectedSpeed;
   video.load();
@@ -902,30 +916,50 @@ function openPlayer(startAt) {
 }
 
 async function startPlayback() {
-  const src = video.src;
+  const attempt = mediaAttempt;
   try {
     if (boostGainValue !== 1 && navigator.userActivation?.isActive) ensureBoostGraph();
     if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
     await video.play();
   } catch (err) {
-    if (err.name === 'AbortError' || video.src !== src || overlay.classList.contains('hidden')) return;
+    if (err.name === 'AbortError' || attempt !== mediaAttempt || overlay.classList.contains('hidden')) return;
     hideLoading();
     showControls();
     if (err.name === 'NotAllowedError') showToast('Press play to start the episode.');
-    else showPlaybackError();
+    // A media error also dispatches an error event. Handle it only once.
+    else if (!video.error) showPlaybackError(err);
   }
 }
 
-function showPlaybackError() {
+function retryPosition() {
+  return savedPlaybackStart ? (video.currentTime || lastSample?.time) : (state.startAt ?? video.currentTime);
+}
+
+function showPlaybackError(err) {
   cancelAutoplay();
   if (overlay.classList.contains('hidden') || !video.hasAttribute('src')) return;
+  const code = video.error?.code;
+  if (installedApp && !mediaAttempt.retry && navigator.onLine !== false &&
+      (code === 2 || code === 4 || err?.name === 'NotSupportedError')) {
+    openPlayer(retryPosition(), true);
+    return;
+  }
   hideLoading();
+  const messages = {
+    1: 'Playback was interrupted.',
+    2: 'The connection to the video server was interrupted.',
+    3: 'This device couldn’t decode the video.',
+    4: 'The video is unavailable or its format isn’t supported.'
+  };
+  $('player-error').querySelector('span').textContent = navigator.onLine === false
+    ? 'You’re offline. Reconnect and try again.'
+    : messages[code] || 'Couldn’t load this episode.';
   $('player-error').classList.remove('hidden');
   showControls();
 }
 
 $('player-retry').addEventListener('click', () => {
-  openPlayer(savedPlaybackStart ? (video.currentTime || lastSample?.time) : (state.startAt ?? video.currentTime));
+  openPlayer(retryPosition(), installedApp);
 });
 
 let bufferingTimer;
@@ -1277,7 +1311,7 @@ function saveProgress({ starting = false } = {}) {
   const arc = state.currentArc;
   if (!arc || overlay.classList.contains('hidden') || !savedPlaybackStart || seeking || replay) return;
   const ep = state.playlist[state.index];
-  if (!ep || video.currentSrc !== new URL(ep.url, document.baseURI).href ||
+  if (!ep || !playingEpisode(ep) ||
       !Number.isFinite(video.duration) || video.duration <= 0 || (!starting && video.currentTime <= 0)) return;
   // Zero clears Continue Watching, so a newly started episode saves at one second.
   const time = Math.max(1, video.currentTime);
@@ -1985,6 +2019,7 @@ captionToggle.checked = readSetting('onepace.captions') === 'on';
 function clearCaptions() {
   if (captionTrack) {
     if (captionTrack.track) captionTrack.track.mode = 'disabled';
+    if (captionTrack.src.startsWith('blob:')) URL.revokeObjectURL(captionTrack.src);
     captionTrack.remove();
     captionTrack = null;
   }
@@ -2012,7 +2047,19 @@ function loadCaptions() {
     if (track !== captionTrack) return;
     $('caption-status').textContent = 'Unavailable for this episode';
   });
-  track.src = new URL('/subtitles' + url.pathname.replace(/\.mp4$/i, '.en.vtt'), url).href;
+  const subtitleUrl = new URL('/subtitles' + url.pathname.replace(/\.mp4$/i, '.en.vtt'), url).href;
+  if (video.hasAttribute('crossorigin')) {
+    track.src = subtitleUrl;
+  } else {
+    // Direct media playback requires a same-origin subtitle track.
+    fetch(subtitleUrl).then(async response => {
+      if (!response.ok) throw new Error('Subtitle request failed');
+      const text = await response.text();
+      if (track === captionTrack) track.src = URL.createObjectURL(new Blob([text], { type: 'text/vtt' }));
+    }).catch(() => {
+      if (track === captionTrack) $('caption-status').textContent = 'Unavailable for this episode';
+    });
+  }
   video.append(track);
   if (track.track) track.track.mode = 'showing';
 }
@@ -2140,6 +2187,10 @@ let boostGainValue = savedGain >= 0.5 && savedGain <= 3 ? savedGain : 1;
 let audioCtx = null, gainNode = null, mediaSource = null;
 function ensureBoostGraph() {
   if (audioCtx) return;
+  if (!video.hasAttribute('crossorigin')) {
+    showToast('Volume boost is unavailable during direct playback.');
+    return;
+  }
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
   try {
@@ -2795,7 +2846,7 @@ function checkEpisodeCompletion() {
       video.currentTime < video.duration * COMPLETION_THRESHOLD) return;
   const ep = state.playlist[state.index];
   if (!ep || overlay.classList.contains('hidden') ||
-      video.currentSrc !== new URL(ep.url, document.baseURI).href) return;
+      !playingEpisode(ep)) return;
   if (!replay) {
     saveProgress();
     setWatched(state.currentArc.season, ep.ep, true);
