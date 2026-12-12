@@ -199,6 +199,70 @@ function setWatched(season, ep, watched) {
   }
   return ids;
 }
+// Zero means delete in user_progress. Reserve the existing one-second start
+// marker without a duration for an unplayed suggestion, never a resume seek.
+function isUpNext(item) {
+  return item.time === 1 && !item.duration;
+}
+
+function queueAfterCompletion(map, arc, number, ids, now) {
+  const arcs = state.data.arcs;
+  for (const candidate of [arc, arcs[arcs.indexOf(arc) + 1]]) {
+    if (!candidate) return;
+    const season = candidate.season;
+    const unfinished = ep => !ids.has(`${season}:${ep}`);
+    const progress = Object.values(map).filter(item =>
+      item.season === season && unfinished(item.ep) && isInProgress(item));
+    const active = progress.filter(pastIntro).sort((a, b) => b.lastWatched - a.lastWatched)[0];
+    if (active) {
+      active.suggestedAt = now;
+      return;
+    }
+
+    const next = sortedEps(candidate, 'all').find(e =>
+      e.url && (candidate !== arc || e.ep > number) && unfinished(e.ep));
+    if (!next) {
+      if (candidate === arc && arc.episodes.some(e => e.ep > number && unfinished(e.ep))) return;
+      continue;
+    }
+    // Keep a real position even when it is still in the intro.
+    const point = progress.find(item => item.ep === next.ep && !isUpNext(item));
+    if (point) {
+      point.suggestedAt = now;
+      return;
+    }
+    map[cwKey(season, next.ep, next.lang)] = {
+      season, ep: next.ep, lang: next.lang, title: next.title, arcName: candidate.name,
+      poster: candidate.poster, time: 1, duration: null, pct: 0, lastWatched: now,
+      pending: Boolean(currentUser), queuedFrom: `${arc.season}:${number}`
+    };
+    return;
+  }
+}
+
+function markEpisode(arc, number, watched) {
+  const ids = setWatched(arc.season, number, watched);
+  const map = getCW();
+  const now = Date.now();
+  for (const [key, item] of Object.entries(map)) {
+    if (watched && item.season === arc.season && item.ep === number) {
+      // Clear the old resume point for either language. The watched set
+      // retains completion after the server confirms checkpoint removal.
+      Object.assign(item, {time: item.duration || 0, pct: 100, lastWatched: now, pending: Boolean(currentUser)});
+    } else if (item.queuedFrom && isUpNext(item) && (watched ? item.season === arc.season :
+        item.queuedFrom === `${arc.season}:${number}`)) {
+      if (currentUser) Object.assign(item, {time: 0, lastWatched: now, pending: true});
+      else delete map[key];
+    }
+  }
+  if (watched && arc.episodes.some(e => e.ep === number && e.url)) {
+    queueAfterCompletion(map, arc, number, ids, now);
+  }
+  setCW(map);
+  flushProgress();
+  refreshWatchControls(arc, ids, number);
+}
+
 function resumePoint(map, season, ep) {
   const item = map[cwKey(season, ep.ep, ep.lang)];
   return item && ep.url && item.time > 0 && !isUpNext(item) && !isClearedProgress(item) ? item : null;
