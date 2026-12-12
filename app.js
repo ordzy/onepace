@@ -444,7 +444,7 @@ function renderHome() {
   }
 
   html += `<h2 class="section-title">All Arcs</h2>
-    <div class="search-wrap" style="display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+    <div class="search-wrap library-toolbar">
       <input class="search-input" type="text" id="arc-search" aria-label="Search arcs" placeholder="Search arcs..." autocomplete="off" />
       <div class="view-controls home-tools">
         <label class="watched-preference">
@@ -537,8 +537,8 @@ function renderArc(season) {
         </div>
       </div>
 
-      <div style="display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px;">
-        <h2 class="section-title" style="margin: 0;">Episodes</h2>
+      <div class="episode-toolbar library-toolbar">
+        <h2 class="section-title">Episodes</h2>
         <div class="view-controls episode-tools">
           <div class="arc-watch">
             <button type="button" class="nav-btn" id="watch-arc">Mark arc as watched</button>
@@ -555,7 +555,7 @@ function renderArc(season) {
       </div>
       
       ${hasBoth ? `
-        <div class="filters" style="margin-bottom: 14px;">
+        <div class="filters">
           <button class="filter-btn active" data-lang="all" onclick="setLangFilter(${arc.season},'all')">All</button>
           <button class="filter-btn" data-lang="Dub" onclick="setLangFilter(${arc.season},'Dub')">Dub</button>
           <button class="filter-btn" data-lang="Sub" onclick="setLangFilter(${arc.season},'Sub')">Sub</button>
@@ -714,7 +714,7 @@ function openEpisode(ep, lang) {
   const langBtns = sibling ? `
     <button class="btn ${lang === 'Dub' ? 'btn-primary' : 'btn-secondary'}" onclick="openEpisode(${ep},'Dub')">Dub</button>
     <button class="btn ${lang === 'Sub' ? 'btn-primary' : 'btn-secondary'}" onclick="openEpisode(${ep},'Sub')">Sub</button>` :
-    `<span class="tag tag-${e.lang === 'Dub' ? 'dub' : 'sub'}" style="align-self:center;padding:6px 12px;">${e.lang}</span>`;
+    `<span class="tag tag-${e.lang === 'Dub' ? 'dub' : 'sub'}">${e.lang}</span>`;
 
   let watched = watchedEpisodes().has(`${arc.season}:${e.ep}`);
   modalBody.innerHTML = `
@@ -1464,7 +1464,7 @@ function renderNav() {
   const authDiv = document.getElementById('nav-auth');
   if (currentUser) {
     authDiv.innerHTML = `
-      <div style="position: relative;" id="profile-dropdown-wrap">
+      <div id="profile-dropdown-wrap">
         <button class="nav-btn" id="btn-profile">
           <span id="profile-avatar" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="currentColor">
@@ -1863,7 +1863,7 @@ function showPlayerInfo(ep, lang) {
   const langBtns = sibling ? `
     <button class="btn ${lang === 'Dub' ? 'btn-primary' : 'btn-secondary'}" onclick="switchPlayerInfo(${ep},'Dub')">Dub</button>
     <button class="btn ${lang === 'Sub' ? 'btn-primary' : 'btn-secondary'}" onclick="switchPlayerInfo(${ep},'Sub')">Sub</button>` :
-    `<span class="tag tag-${e.lang === 'Dub' ? 'dub' : 'sub'}" style="align-self:center;padding:6px 12px;">${e.lang}</span>`;
+    `<span class="tag tag-${e.lang === 'Dub' ? 'dub' : 'sub'}">${e.lang}</span>`;
   $('pi-body').innerHTML = `
     <div class="ep-modal-hero">
       ${episodeImage(arc, e, e.still ? 'ep-modal-poster episode-still' : 'ep-modal-poster')}
@@ -3413,19 +3413,19 @@ function findSyncEpisode(fromAniList = false) {
   if (match) {
     const highlightNext = fromAniList && Boolean(nextEp);
     resultDiv.innerHTML = `
-      <div class="cw-card" style="flex-direction: row; align-items: stretch; height: auto; cursor: default; background: rgba(255,255,255,0.03);">
-        <div class="cw-thumb" style="width: 120px;">
+      <div class="cw-card">
+        <div class="cw-thumb">
           <img src="${esc(match.arc.poster)}" alt="">
         </div>
-        <div class="cw-body" style="padding: 16px;">
+        <div class="cw-body">
           <div class="cw-arc">${esc(match.arc.name)}</div>
           <div class="cw-title">${esc(match.ep.title || 'Episode ' + match.ep.ep)}</div>
-          <div style="font-size: 11px; color: var(--text-dim); margin-top: 6px;">Covers anime eps: ${esc(match.ep.anime)}</div>
-          <button class="btn ${highlightNext ? 'btn-secondary' : 'btn-primary'}" style="margin-top: 16px; align-self: flex-start; padding: 6px 14px; font-size: 13px;" onclick="closeSyncModal(); playEpisode(${match.arc.season}, ${match.ep.ep}, '${match.ep.lang}', true)" ${match.ep.url ? '' : 'disabled'}>
+          <div class="sync-coverage">Covers anime eps: ${esc(match.ep.anime)}</div>
+          <button class="btn ${highlightNext ? 'btn-secondary' : 'btn-primary'}" onclick="closeSyncModal(); playEpisode(${match.arc.season}, ${match.ep.ep}, '${match.ep.lang}', true)" ${match.ep.url ? '' : 'disabled'}>
             ${match.ep.url ? `▶ Play Episode ${match.ep.ep}` : "Video unavailable"}
           </button>
           ${nextEp ? `
-          <button class="btn ${highlightNext ? 'btn-primary' : 'btn-secondary'}" style="margin-top: 8px; align-self: flex-start; padding: 6px 14px; font-size: 13px;" onclick="closeSyncModal(); playEpisode(${nextEp.arc.season}, ${nextEp.ep.ep}, '${nextEp.ep.lang}', true)">
+          <button class="btn ${highlightNext ? 'btn-primary' : 'btn-secondary'}" onclick="closeSyncModal(); playEpisode(${nextEp.arc.season}, ${nextEp.ep.ep}, '${nextEp.ep.lang}', true)">
             ▶ Play Next Episode (${nextEp.arc === match.arc ? '' : esc(nextEp.arc.name) + ' · '}${nextEp.ep.ep})
           </button>` : ''}
         </div>
