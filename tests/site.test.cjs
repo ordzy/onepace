@@ -931,20 +931,20 @@ test('Continue Watching prefers the newest checkpoint over five seconds per arc 
   w.setCW(map);
   w.renderHome();
   const titles = () => [...doc.querySelectorAll('.cw-title')].map(node => node.textContent);
-  assert.deepEqual(titles(), ['EP 01 · 23/1','EP 03 · 24/3']);
+  assert.deepEqual(titles(), ['23/1','24/3']);
   assert.equal(w.getCW()['24:1:Dub'].time,120);
   w.renderArc(24);
   assert.match(doc.querySelector('.cw-resume').textContent,/EP 03/);
   map['24:2:Dub'].time = 5.1;
   w.setCW(map);
   w.renderHome();
-  assert.deepEqual(titles(), ['EP 01 · 23/1','EP 02 · 24/2']);
+  assert.deepEqual(titles(), ['23/1','24/2']);
   map['24:1:Dub'].time = 0;
   map['24:2:Dub'].time = 5;
   map['24:3:Dub'].time = 1;
   w.setCW(map);
   w.renderHome();
-  assert.deepEqual(titles(), ['EP 01 · 23/1','EP 02 · 24/2','EP 03 · 24/3']);
+  assert.deepEqual(titles(), ['23/1','24/2','24/3']);
 });
 
 test('home groups only complete arcs by default and preserves search, layout, counts and opt-out', async t => {
@@ -1177,7 +1177,7 @@ test('manually completing a cut clears its resume point and queues the next play
   card.querySelector('.ep-watch').click();
   w.renderHome();
   assert.equal(doc.querySelectorAll('.cw-card').length, 1);
-  assert.match(doc.querySelector('.cw-title').textContent, /EP 02/);
+  assert.match(doc.querySelector('.cw-number').textContent, /EP 2\//);
   assert.equal(doc.querySelector('.cw-time').textContent, 'Up next');
   w.playEpisode(24,2,'Dub',true);
   emit('loadedmetadata');
@@ -1201,7 +1201,7 @@ test('manual completion prefers the latest post-intro position, respecting the l
   w.closeModal();
   w.renderHome();
   assert.equal(doc.querySelectorAll('.cw-card').length, 1);
-  assert.match(doc.querySelector('.cw-title').textContent, /EP 04/);
+  assert.match(doc.querySelector('.cw-number').textContent, /EP 4\//);
 });
 
 test('manual completion skips watched cuts, crosses arcs and stops at unavailable videos', async t => {
@@ -1420,4 +1420,59 @@ test('Settings opens in place, preserves search and arc filters and restores foc
   assert.equal(doc.querySelector('.ep-card'),card);
   assert.equal(doc.querySelector('.filter-btn.active').dataset.lang,'Sub');
   assert.equal(doc.querySelectorAll('#accent-colors button').length,8);
+});
+
+test('completed cuts stay hidden until actual replay exceeds five percent, excluding skipped time', async t => {
+  const {w, doc, video, emit} = await site(t);
+  w.setCW({'24:1:Dub':{season:24,ep:1,lang:'Dub',time:600,duration:1500}});
+  w.setWatched(24,1,true);
+  w.renderHome();
+  assert.equal(doc.querySelector('.cw-card'),null);
+  w.renderArc(24);
+  assert.equal(doc.querySelector('.cw-resume'),null);
+  w.playEpisode(24,1,'Dub',true);
+  emit('loadedmetadata');
+  assert.equal(video.currentTime,0);
+  emit('playing');
+  video.currentTime = 212;
+  emit('seeking');
+  emit('timeupdate');
+  emit('seeked');
+  video.currentTime = 287;
+  emit('timeupdate');
+  assert.ok(w.watchedEpisodes().has('24:1'));
+  assert.equal(w.continueWatchingItems(w.getCW()).length,0);
+  video.currentTime = 288;
+  emit('timeupdate');
+  assert.ok(!w.watchedEpisodes().has('24:1'));
+  assert.equal(w.continueWatchingItems(w.getCW())[0].time,288);
+  video.currentTime = 1463;
+  emit('timeupdate');
+  w.closePlayer(false);
+  w.renderHome();
+  assert.ok(w.watchedEpisodes().has('24:1'));
+  assert.equal(doc.querySelector('.cw-card'),null);
+});
+
+test('Continue Watching shows the first episode still, title and elapsed / remaining time', async t => {
+  const {w,doc} = await site(t);
+  const arc = catalog.arcs.find(a => a.season === 24);
+  const ep = arc.episodes[0];
+  assert.equal(ep.anime,'422-423, 454');
+  assert.equal(ep.still,'/u0x1gvMzP3ugMoLA7TbKPLS5QQj.jpg');
+  assert.ok(catalog.arcs.flatMap(a => a.episodes).filter(e => e.url).every(e => e.still));
+  w.setCW({'24:1:Dub':{season:24,ep:1,lang:'Dub',time:320,duration:1500,pct:21}});
+  w.renderHome();
+  assert.equal(doc.querySelector('.cw-title').textContent,ep.title);
+  assert.equal(doc.querySelector('.cw-arc').textContent,arc.name);
+  assert.equal(doc.querySelector('.cw-time').textContent,'5:20 / 19:40');
+  assert.equal(doc.querySelector('.cw-number').textContent,'EP 1/10');
+  assert.equal(doc.querySelector('.cw-play, .section-sub'),null);
+  const image = doc.querySelector('.cw-image');
+  assert.equal(image.src,'https://image.tmdb.org/t/p/w500'+ep.still);
+  image.dispatchEvent(new w.Event('error'));
+  assert.equal(image.getAttribute('src'),arc.poster);
+  w.renderArc(24);
+  assert.ok(doc.querySelector('.arc-backdrop').style.backgroundImage.includes(arc.poster));
+  assert.ok(doc.querySelector('.ep-thumb').src.endsWith(ep.still));
 });

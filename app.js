@@ -177,7 +177,7 @@ function setCW(map) {
 }
 function cwKey(arcSeason, ep, lang) { return `${arcSeason}:${ep}:${lang}`; }
 function isClearedProgress(item) {
-  return item.time === 0 || (item.duration > 0 && item.time >= item.duration - 10);
+  return item.time === 0 || (item.duration > 0 && item.time >= item.duration * COMPLETION_THRESHOLD);
 }
 function isInProgress(item) {
   return item.time > 0 && !isClearedProgress(item) &&
@@ -269,12 +269,13 @@ function markEpisode(arc, number, watched) {
   refreshWatchControls(arc, ids, number);
 }
 
-function resumePoint(map, season, ep) {
+function resumePoint(map, season, ep, watched = watchedEpisodes()) {
+  if (watched.has(`${season}:${ep.ep}`)) return null;
   const item = map[cwKey(season, ep.ep, ep.lang)];
   return item && ep.url && item.time > 0 && !isUpNext(item) && !isClearedProgress(item) ? item : null;
 }
 function watchLabel(season, ep, watched, map) {
-  const item = resumePoint(map, season, ep);
+  const item = resumePoint(map, season, ep, watched);
   if (watched.has(`${season}:${ep.ep}`)) return '<small class="watch-label complete">✓ Watched · 100%</small>';
   const progress = item && (item.duration && item.time >= item.duration / 100
     ? `${Math.min(99, Math.floor(item.time / item.duration * 100))}%` : fmt(item.time));
@@ -284,7 +285,7 @@ function arcWatchLabel(arc, watched, map) {
   const episodes = new Set(arc.episodes.map(e => e.ep));
   const done = [...episodes].filter(ep => watched.has(`${arc.season}:${ep}`)).length;
   if (done) return `<div class="watch-label complete">✓ ${done}/${episodes.size} watched</div>`;
-  return arc.episodes.some(e => resumePoint(map, arc.season, e))
+  return arc.episodes.some(e => resumePoint(map, arc.season, e, watched))
     ? '<div class="watch-label">In progress</div>' : '';
 }
 function removeCW(arcSeason, ep, lang) {
@@ -307,7 +308,9 @@ function removeCW(arcSeason, ep, lang) {
 function continueWatchingItems(map) {
   // Promoting an existing position must not change its sync timestamp.
   const recency = item => item.suggestedAt || item.lastWatched;
-  const recent = Object.values(map).filter(isInProgress).sort((a, b) => recency(b) - recency(a));
+  const watched = watchedEpisodes();
+  const recent = Object.values(map).filter(item =>
+    !watched.has(`${item.season}:${item.ep}`) && isInProgress(item)).sort((a, b) => recency(b) - recency(a));
   const preferred = new Map();
   const seen = new Set();
   for (const item of recent) {
@@ -342,13 +345,47 @@ function arcCards(arcs, watched, cwMap) {
   }).join('');
 }
 
+function episodeImage(arc, ep, className) {
+  const src = ep.still ? 'https://image.tmdb.org/t/p/w500' + ep.still : arc.poster;
+  return `<img class="${className}" src="${esc(src)}" alt="" loading="lazy"
+    data-fallback="${esc(arc.poster)}" />`;
+}
+document.addEventListener('error', event => {
+  const image = event.target;
+  if (!image.matches?.('img[data-fallback]')) return;
+  const poster = image.dataset.fallback;
+  delete image.dataset.fallback;
+  if (image.getAttribute('src') !== poster) image.src = poster;
+}, true);
+
+function continueCard(item) {
+  const arc = state.data.arcs.find(a => a.season === item.season);
+  const ep = arc.episodes.find(e => e.ep === item.ep && e.lang === item.lang);
+  const elapsed = fmt(item.time);
+  const remaining = item.duration ? fmt(Math.max(0, item.duration - item.time)) : '--:--';
+  const args = `${item.season}, ${item.ep}, '${item.lang}'`;
+  return `<div class="cw-card" tabindex="0" role="group" onclick="playEpisode(${args}, true)">
+    ${episodeImage(arc, ep, 'cw-image')}
+    <button class="cw-remove" title="Remove from Continue Watching" aria-label="Remove ${esc(ep.title)} from Continue Watching"
+      onclick="event.stopPropagation(); removeCW(${args})">✕</button>
+    <div class="cw-body">
+      <div class="cw-arc">${esc(arc.name)}</div>
+      <div class="cw-title">${esc(item.title || ep.title)}</div>
+      <div class="cw-stats">
+        <span class="cw-number">EP ${item.ep}/${uniqueEps(arc)}</span>
+        <div class="cw-progress"><div class="cw-progress-fill" style="width:${item.pct}%"></div></div>
+        <span class="cw-time" title="Elapsed / remaining">${isUpNext(item) ? 'Up next' : elapsed + ' / ' + remaining}</span>
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderHome() {
   const previousSearch = $('arc-search');
   const query = previousSearch?.value || '';
   const refocus = previousSearch && document.activeElement === previousSearch;
   const selection = previousSearch?.selectionStart;
   const arcs = state.data.arcs;
-  const playable = arcs.reduce((count, arc) => count + sortedEps(arc, 'all').filter(e => e.url).length, 0);
   const cwMap = getCW();
   const watched = watchedEpisodes();
   const cwItems = continueWatchingItems(cwMap);
@@ -363,26 +400,10 @@ function renderHome() {
 
   if (cwItems.length) {
     html += `<h2 class="section-title">Continue Watching</h2>
-      <div class="cw-strip">
-        ${cwItems.map(it => `
-          <div class="cw-card" tabindex="0" role="group" onclick="playEpisode(${it.season}, ${it.ep}, '${it.lang}', true)">
-            <button class="cw-remove" title="Remove from Continue Watching" onclick="event.stopPropagation(); removeCW(${it.season}, ${it.ep}, '${it.lang}')">✕</button>
-            <div class="cw-thumb">
-              <img src="${esc(it.poster)}" alt="" loading="lazy" />
-              <div class="cw-play">▶</div>
-              <div class="cw-progress"><div class="cw-progress-fill" style="width:${it.pct}%"></div></div>
-            </div>
-            <div class="cw-body">
-              <div class="cw-arc">${esc(it.arcName)}</div>
-              <div class="cw-title">EP ${String(it.ep).padStart(2, '0')} · ${esc(it.title)}</div>
-              <div class="cw-time">${isUpNext(it) ? 'Up next' : fmt(it.time) + '/' + (it.duration ? fmt(it.duration) : '--:--')}</div>
-            </div>
-          </div>`).join('')}
-      </div>`;
+      <div class="cw-strip">${cwItems.map(continueCard).join('')}</div>`;
   }
 
   html += `<h2 class="section-title">All Arcs</h2>
-    <p class="section-sub">${arcs.length} arcs · ${totalEps()} episodes · ${playable} playable</p>
     <div class="search-wrap" style="display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
       <input class="search-input" type="text" id="arc-search" aria-label="Search arcs" placeholder="Search arcs..." autocomplete="off" />
       <div class="view-controls home-tools">
@@ -478,8 +499,9 @@ function renderArc(season) {
   const list = sortedEps(arc, 'all');
 
   app.innerHTML = `
-    <div class="wrap">
-      <div class="arc-hero" style="background-image: url('${esc(arc.poster)}')">
+    <div class="wrap arc-page">
+      <div class="arc-backdrop" aria-hidden="true" style="background-image: url('${esc(arc.poster)}')"></div>
+      <div class="arc-hero">
         <div class="arc-hero-content">
           <img class="arc-banner-poster" src="${esc(arc.poster)}" alt="${esc(arc.name)}" />
           <div class="arc-banner-info">
@@ -628,6 +650,7 @@ function episodesHTML(list, arc) {
     return `
     <div class="ep-card" data-ep="${e.ep}" data-audio="${e.lang}">
       <button type="button" class="ep-num" aria-label="Episode ${e.ep} · ${esc(e.title)}">${String(e.ep).padStart(2, '0')}</button>
+      ${e.still ? episodeImage(arc, e, 'ep-thumb') : ''}
       <div class="ep-body">
         <div class="ep-title">${esc(e.title || 'Episode ' + e.ep)}</div>
         <div class="ep-tags">
@@ -687,7 +710,7 @@ function openEpisode(ep, lang) {
   let watched = watchedEpisodes().has(`${arc.season}:${e.ep}`);
   modalBody.innerHTML = `
     <div class="ep-modal-hero">
-      <img class="ep-modal-poster" src="${esc(arc.poster)}" alt="" />
+      ${episodeImage(arc, e, e.still ? 'ep-modal-poster episode-still' : 'ep-modal-poster')}
       <div class="ep-modal-meta">
         <div class="ep-modal-arc">${esc(arc.name)} · Episode ${String(ep).padStart(2, '0')}</div>
         <h2 class="ep-modal-title">${esc(e.title || 'Episode ' + e.ep)}</h2>
@@ -883,6 +906,7 @@ function updatePlayerUI() {
   savedPlaybackStart = false;
   lastPlaybackSave = -Infinity;
   lastSample = null;
+  replay = null;
   endSpeedHold();
   clearTouchGesture();
   clearTimeout(playerClickTimer);
@@ -1120,9 +1144,23 @@ async function flushProgress() {
 /* ============ Save progress ============ */
 let lastSample;
 let savedPlaybackStart = false;
+let replay = null;
+
+// Count media seconds actually played on this replay. Seeking and auto-skip
+// move the playhead without contributing to the five percent threshold.
+function trackReplay() {
+  if (!replay || replay.position === null || !Number.isFinite(video.duration) || seeking || video.seeking || overlay.classList.contains('hidden')) return;
+  const current = video.currentTime;
+  replay.seconds += Math.max(0, current - replay.position);
+  replay.position = current;
+  if (replay.seconds <= video.duration * 0.05 || current >= video.duration * COMPLETION_THRESHOLD) return;
+  setWatched(state.currentArc.season, state.playlist[state.index].ep, false);
+  replay = null;
+  saveProgress();
+}
 function saveProgress({ starting = false } = {}) {
   const arc = state.currentArc;
-  if (!arc || overlay.classList.contains('hidden') || !savedPlaybackStart || seeking) return;
+  if (!arc || overlay.classList.contains('hidden') || !savedPlaybackStart || seeking || replay) return;
   const ep = state.playlist[state.index];
   if (!ep || video.currentSrc !== new URL(ep.url, document.baseURI).href ||
       !Number.isFinite(video.duration) || video.duration <= 0 || (!starting && video.currentTime <= 0)) return;
@@ -1696,7 +1734,7 @@ function showPlayerInfo(ep, lang) {
     `<span class="tag tag-${e.lang === 'Dub' ? 'dub' : 'sub'}" style="align-self:center;padding:6px 12px;">${e.lang}</span>`;
   $('pi-body').innerHTML = `
     <div class="ep-modal-hero">
-      <img class="ep-modal-poster" src="${esc(arc.poster)}" alt="" />
+      ${episodeImage(arc, e, e.still ? 'ep-modal-poster episode-still' : 'ep-modal-poster')}
       <div class="ep-modal-meta">
         <div class="ep-modal-arc">${esc(arc.name)} · Episode ${String(ep).padStart(2, '0')}</div>
         <h2 class="ep-modal-title">${esc(e.title || 'Episode ' + e.ep)}</h2>
@@ -2208,6 +2246,7 @@ let lastPlaybackSave = -Infinity;
 video.addEventListener('timeupdate', () => { 
   updateProgressUI(); 
   updateSkipIntro();
+  trackReplay();
   const now = performance.now();
   if (now - lastPlaybackSave >= CW_SYNC_INTERVAL) {
     lastPlaybackSave = now;
@@ -2255,6 +2294,9 @@ video.addEventListener('playing', () => {
   hideLoading();
   $('btn-next-arc').classList.add('hidden');
   if (!savedPlaybackStart) {
+    if (watchedEpisodes().has(`${state.currentArc.season}:${state.playlist[state.index].ep}`)) {
+      replay = { seconds: 0, position: video.currentTime };
+    }
     savedPlaybackStart = true;
     saveProgress({ starting: true });
     flushProgress();
@@ -2267,7 +2309,11 @@ video.addEventListener('waiting', () => {
     if (!video.paused && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) showLoading();
   }, 400);
 });
-video.addEventListener('seeking', () => { cancelAutoplay(); showLoading(); });
+video.addEventListener('seeking', () => {
+  if (replay) replay.position = null;
+  cancelAutoplay();
+  showLoading();
+});
 video.addEventListener('play', () => {
   cancelAutoplay();
   renderSyncStatus();
@@ -2275,6 +2321,7 @@ video.addEventListener('play', () => {
   showControls();
 });
 video.addEventListener('seeked', () => {
+  if (replay) replay.position = video.currentTime;
   hideLoading();
   updateBuffer();
   updateProgressUI();
@@ -2283,6 +2330,7 @@ video.addEventListener('seeked', () => {
   checkEpisodeCompletion();
 });
 video.addEventListener('pause', () => {
+  trackReplay();
   endSpeedHold();
   showControls();
   saveProgress();
@@ -2629,7 +2677,11 @@ function checkEpisodeCompletion() {
   const ep = state.playlist[state.index];
   if (!ep || overlay.classList.contains('hidden') ||
       video.currentSrc !== new URL(ep.url, document.baseURI).href) return;
-  setWatched(state.currentArc.season, ep.ep, true);
+  if (!replay) {
+    saveProgress();
+    setWatched(state.currentArc.season, ep.ep, true);
+  }
+  replay = { seconds: 0, position: video.currentTime };
   const token = state.anilistToken;
   if (!token || !ep.anime) return;
   const progress = state.aniListEpisodeProgress;
@@ -3001,6 +3053,7 @@ if (supabaseClient) {
         closePlayer();
       }
       lastSample = null;
+      replay = null;
       setAniListToken(null);
     }
     const token = currentUser?.user_metadata?.anilistToken || null;
