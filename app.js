@@ -201,15 +201,14 @@ function setWatched(season, ep, watched) {
 }
 function resumePoint(map, season, ep) {
   const item = map[cwKey(season, ep.ep, ep.lang)];
-  return item && ep.url && item.time > 0 && !isClearedProgress(item) ? item : null;
+  return item && ep.url && item.time > 0 && !isUpNext(item) && !isClearedProgress(item) ? item : null;
 }
 function watchLabel(season, ep, watched, map) {
   const item = resumePoint(map, season, ep);
-  const done = watched.has(`${season}:${ep.ep}`);
+  if (watched.has(`${season}:${ep.ep}`)) return '<small class="watch-label complete">✓ Watched · 100%</small>';
   const progress = item && (item.duration && item.time >= item.duration / 100
     ? `${Math.min(99, Math.floor(item.time / item.duration * 100))}%` : fmt(item.time));
-  return (done ? '<small class="watch-label complete">✓ Watched</small>' : '') +
-    (item ? `<small class="watch-label">${progress} played</small>` : '');
+  return item ? `<small class="watch-label">${progress} played</small>` : '';
 }
 function arcWatchLabel(arc, watched, map) {
   const episodes = new Set(arc.episodes.map(e => e.ep));
@@ -236,11 +235,15 @@ function removeCW(arcSeason, ep, lang) {
 // One resume card per arc once an episode passes five seconds. Keep the
 // other checkpoints available in episode details and on synced devices.
 function continueWatchingItems(map) {
-  const recent = Object.values(map).filter(isInProgress).sort((a, b) => b.lastWatched - a.lastWatched);
+  // Promoting an existing position must not change its sync timestamp.
+  const recency = item => item.suggestedAt || item.lastWatched;
+  const recent = Object.values(map).filter(isInProgress).sort((a, b) => recency(b) - recency(a));
   const preferred = new Map();
   const seen = new Set();
   for (const item of recent) {
-    if (item.time > 5 && !preferred.has(item.season)) preferred.set(item.season, item);
+    if ((item.time > 5 || isUpNext(item) || item.suggestedAt) && !preferred.has(item.season)) {
+      preferred.set(item.season, item);
+    }
   }
   return recent.filter(item => {
     if (preferred.has(item.season)) return preferred.get(item.season) === item;
@@ -302,7 +305,7 @@ function renderHome() {
             <div class="cw-body">
               <div class="cw-arc">${esc(it.arcName)}</div>
               <div class="cw-title">EP ${String(it.ep).padStart(2, '0')} · ${esc(it.title)}</div>
-              <div class="cw-time">${fmt(it.time)}/${it.duration ? fmt(it.duration) : '--:--'}</div>
+              <div class="cw-time">${isUpNext(it) ? 'Up next' : fmt(it.time) + '/' + (it.duration ? fmt(it.duration) : '--:--')}</div>
             </div>
           </div>`).join('')}
       </div>`;
@@ -388,6 +391,14 @@ function uniqueEps(arc) {
 }
 
 /* ============ Arc detail ============ */
+function arcResumeButton(arc, map) {
+  const resume = continueWatchingItems(map).find(it => it.season === arc.season);
+  if (!resume) return '';
+  return `<button class="btn btn-primary cw-resume" onclick="playEpisode(${resume.season}, ${resume.ep}, '${resume.lang}', true)">
+    ▶ ${isUpNext(resume) ? 'Up next' : 'Continue Watching'} · EP ${String(resume.ep).padStart(2, '0')}${isUpNext(resume) ? '' : ' · ' + fmt(resume.time)}
+  </button>`;
+}
+
 function renderArc(season) {
   const arc = state.data.arcs.find(a => a.season === Number(season));
   if (!arc) { location.hash = '#/'; return; }
@@ -396,10 +407,6 @@ function renderArc(season) {
   const sub = arc.episodes.filter(e => e.lang === 'Sub');
   const hasBoth = dub.length > 0 && sub.length > 0;
   const list = sortedEps(arc, 'all');
-
-  // find continue-watching progress for this arc
-  const cwMap = getCW();
-  const resume = continueWatchingItems(cwMap).find(it => it.season === arc.season);
 
   app.innerHTML = `
     <div class="wrap">
@@ -411,10 +418,7 @@ function renderArc(season) {
             <h1 class="arc-banner-title">${esc(arc.name)}</h1>
             <div class="arc-stats-line"><b>${uniqueEps(arc)}</b> Episodes · <b>${dub.length}</b> Dub · <b>${sub.length}</b> Sub · <b>${list.filter(e => e.url).length}</b> playable</div>
             <p class="arc-banner-overview">${esc(arc.overview)}</p>
-            ${resume ? `
-              <button class="btn btn-primary cw-resume" onclick="playEpisode(${resume.season}, ${resume.ep}, '${resume.lang}', true)">
-                ▶ Continue Watching · EP ${String(resume.ep).padStart(2, '0')} · ${fmt(resume.time)}
-              </button>` : ''}
+            <div id="arc-resume">${arcResumeButton(arc, getCW())}</div>
           </div>
         </div>
       </div>
@@ -472,6 +476,7 @@ function arcIsWatched(arc, ids) {
 function refreshWatchControls(arc, ids, ep) {
   $('watch-arc').textContent = arcIsWatched(arc, ids) ? 'Mark arc as unwatched' : 'Mark arc as watched';
   const map = getCW();
+  $('arc-resume').innerHTML = arcResumeButton(arc, map);
   for (const card of app.querySelectorAll('.ep-card')) {
     const number = Number(card.dataset.ep);
     if (ep !== undefined && ep !== number) continue;
@@ -588,8 +593,7 @@ app.addEventListener('click', event => {
   const toggle = event.target.closest('.ep-watch');
   if (!toggle) return openEpisode(ep, card.dataset.audio);
   const arc = state.currentArc;
-  const ids = setWatched(arc.season, ep, toggle.getAttribute('aria-pressed') !== 'true');
-  refreshWatchControls(arc, ids, ep);
+  markEpisode(arc, ep, toggle.getAttribute('aria-pressed') !== 'true');
 });
 
 app.addEventListener('keydown', event => {
@@ -637,12 +641,12 @@ function openEpisode(ep, lang) {
   const toggle = document.createElement('button');
   toggle.className = 'watch-toggle';
   toggle.textContent = watched ? 'Mark unwatched' : 'Mark watched';
-  toggle.title = 'Saved on this device only. Does not update AniList.';
+  toggle.title = 'Updates Continue Watching without changing AniList.';
   toggle.addEventListener('click', () => {
     watched = !watched;
-    const ids = setWatched(arc.season, e.ep, watched);
+    markEpisode(arc, e.ep, watched);
     toggle.textContent = watched ? 'Mark unwatched' : 'Mark watched';
-    refreshWatchControls(arc, ids, e.ep);
+    modalBody.querySelector('.ep-modal-actions').innerHTML = episodeActions(e, 'playFromModal') + langBtns;
   });
   modalBody.append(toggle);
   presentDialog(modal);
@@ -689,9 +693,11 @@ const INTRO_END_BY_EPISODE = new Map([
   ['24:1', 212], // Impel Down, episode 1
 ]);
 
-function introEndTime() {
-  const season = state.currentArc?.season;
-  const episode = state.playlist[state.index]?.ep;
+function pastIntro(item) {
+  return item.time > (introEndTime(item.season, item.ep) ?? 5);
+}
+
+function introEndTime(season = state.currentArc?.season, episode = state.playlist[state.index]?.ep) {
   return INTRO_END_BY_EPISODE.get(`${season}:${episode}`) ?? INTRO_END_BY_SEASON.get(season);
 }
 
@@ -984,6 +990,13 @@ async function writeCheckpoint(userId, item) {
   }
   if (inserted.error) throw inserted.error;
   if (!inserted.data.length && currentUser?.id === userId) {
+    // A suggestion must never overwrite actual playback from another device.
+    if (isUpNext(item)) {
+      const { data, error } = await table.select('*').match(key).maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('Could not confirm next episode');
+      if (Number(data.time) > 0) return data;
+    }
     // A delayed write from an offline device must not replace a newer checkpoint.
     return confirmChange(table.update(values));
   }
@@ -1008,7 +1021,8 @@ async function flushProgress() {
       if (map[key]?.lastWatched === item.lastWatched && map[key].time === item.time) {
         if (newer) {
           const duration = Number(newer.duration) || item.duration;
-          map[key] = { ...item, pending: false, synced: true, time: Number(newer.time), duration,
+          map[key] = { ...item, queuedFrom: undefined, suggestedAt: undefined,
+            pending: false, synced: true, time: Number(newer.time), duration,
             lastWatched: Date.parse(newer.updated_at), pct: duration ? Math.round(newer.time / duration * 100) : 0 };
           syncState.lastUpload = null;
           syncState.checked = true;
@@ -1527,6 +1541,48 @@ function togglePiP() {
 video.addEventListener('enterpictureinpicture', () => $('btn-pip').classList.add('is-paused'));
 video.addEventListener('leavepictureinpicture', () => $('btn-pip').classList.remove('is-paused'));
 
+// Keep native WebVTT tracks for fullscreen and accessibility. Set explicit
+// cue values since browser cue renderers need not inherit CSS variables.
+const captionStyle = document.createElement('style');
+document.head.append(captionStyle);
+const captionInputs = document.querySelectorAll('[data-panel="captions"] input');
+function applyCaptionStyle() {
+  const color = $('caption-color').value;
+  const size = $('caption-size').valueAsNumber;
+  const outline = $('caption-outline').valueAsNumber;
+  const opacity = $('caption-opacity').valueAsNumber;
+  const offsets = [-outline, 0, outline];
+  const shadow = outline ? offsets.flatMap(x => offsets
+    .filter(y => x || y).map(y => `${x}px ${y}px 0 black`)).join(', ') : 'none';
+  const shared = `color: ${color}; background-color: rgba(0,0,0,${opacity / 100}); text-shadow: ${shadow};`;
+  captionStyle.textContent = `
+    #video::cue { ${shared} font-size: calc(max(14px, min(5vh, 2.8125vw)) * ${size / 100}); }
+    #caption-preview { ${shared} font-size: ${16 * size / 100}px; }`;
+  $('caption-size-value').textContent = size + '%';
+  $('caption-outline-value').textContent = outline ? outline + 'px' : 'Off';
+  $('caption-opacity-value').textContent = opacity + '%';
+}
+for (const input of captionInputs) {
+  const key = 'onepace.' + input.id;
+  const saved = readSetting(key);
+  if (input.type === 'color' ? /^#[a-f0-9]{6}$/i.test(saved) :
+      saved && Number(saved) >= Number(input.min) && Number(saved) <= Number(input.max)) {
+    input.value = saved;
+  }
+  input.addEventListener('input', () => {
+    writeSetting(key, input.value);
+    applyCaptionStyle();
+  });
+}
+$('caption-reset').addEventListener('click', () => {
+  for (const input of captionInputs) {
+    input.value = input.defaultValue;
+    writeSetting('onepace.' + input.id, null);
+  }
+  applyCaptionStyle();
+});
+applyCaptionStyle();
+
 // The subtitle generator mirrors dub MP4 paths under /subtitles/.
 const captionToggle = $('english-captions');
 captionToggle.checked = readSetting('onepace.captions') === 'on';
@@ -1543,7 +1599,7 @@ function clearCaptions() {
 
 function loadCaptions() {
   const dub = state.playlist[state.index]?.lang === 'Dub';
-  captionToggle.closest('label').classList.toggle('hidden', !dub);
+  $('caption-options').classList.toggle('hidden', !dub);
   if (!dub || !captionToggle.checked || !video.src) return;
   const url = new URL(video.src);
   const track = document.createElement('track');
@@ -2307,21 +2363,15 @@ function getAniListEpisodeProgress(arc, episode) {
   const episodeRanges = animeRanges(episode.anime);
   if (!episodeRanges.length) return 0;
 
-  // Credit a shared anime episode when its last One Pace cut is watched.
-  const laterRanges = state.data.arcs.slice(state.data.arcs.indexOf(arc)).flatMap(laterArc =>
-    laterArc.episodes.filter(later => laterArc !== arc || later.ep > episode.ep)
-      .flatMap(later => animeRanges(later.anime)));
-  episodeRanges.sort((a, b) => b[1] - a[1]);
-  let progress = 0;
-  for (const [start, end] of episodeRanges) {
-    for (let number = end; number >= start && number > progress; number--) {
-      if (!laterRanges.some(([first, last]) => number >= first && number <= last)) {
-        progress = number;
-        break;
-      }
-    }
-  }
-  return progress;
+  // Adjacent cuts can share a boundary (387–388, 388–389). Credit
+  // both ranges in full. Only defer a separate, isolated excerpt that
+  // gets covered later, e.g. the flash-forward to 454 in Impel Down 01.
+  const later = state.data.arcs.slice(state.data.arcs.indexOf(arc));
+  const credited = episodeRanges.filter(([start, end], index) =>
+    index === 0 || start !== end || !later.some(nextArc =>
+      nextArc.episodes.some(next => (nextArc !== arc || next.ep > episode.ep) &&
+        animeRanges(next.anime).some(([first, last]) => first <= end && end <= last))));
+  return Math.max(...credited.map(([, end]) => end));
 }
 
 function checkEpisodeCompletion() {

@@ -176,7 +176,10 @@ test('lookup handles fragments, shared bounds, annotations and invalid input', a
   assert.match(lookup(389), /playEpisode\(22, 4,/);
   assert.match(lookup(389, false), /playEpisode\(22, 3,/);
   assert.match(lookup(423), /playEpisode\(24, 2,/);
-  assert.match(lookup(424), /playEpisode\(24, 3,/);
+  assert.match(lookup(424), /playEpisode\(24, 2,/);
+  assert.match(lookup(425), /playEpisode\(24, 3,/);
+  assert.match(lookup(438), /playEpisode\(24, 6,/);
+  assert.match(lookup(388), /playEpisode\(22, 3,/);
   assert.match(lookup(446), /playEpisode\(24, 9,/);
   assert.match(lookup(454), /playEpisode\(25, 1,/);
   assert.match(lookup(312), /playEpisode\(19, 25,/);
@@ -1118,4 +1121,146 @@ test('English dub subtitles load on demand, follow the source, and ignore stale 
   toggle.click();
   w.closePlayer(false);
   assert.equal(video.querySelector('track'), null);
+});
+
+test('subtitle appearance updates live, persists and resets without restarting playback', async t => {
+  const { w, doc, $, video } = await site(t, '#/watch/24/1/Dub');
+  $('english-captions').click();
+  const track = video.querySelector('track');
+  video.currentTime = 340;
+  $('btn-settings').click();
+  doc.querySelector('[data-sub="captions"]').click();
+  assert.ok(!hidden(doc.querySelector('[data-panel="captions"]')));
+  const values = {color:'#ffee00', size:'125', outline:'1.5', opacity:'0'};
+  for (const [key, value] of Object.entries(values)) {
+    const control = $('caption-' + key);
+    control.value = value;
+    control.dispatchEvent(new w.Event('input'));
+  }
+  const styles = doc.querySelector('head style').textContent;
+  assert.match(styles, /#video::cue.*#ffee00.*rgba\(0,0,0,0\).*1\.5px.*1\.25/);
+  assert.equal($('caption-opacity-value').textContent, '0%');
+  assert.equal(video.currentTime, 340);
+  assert.equal(video.querySelector('track'), track);
+  const again = await site(t, '#/', next => {
+    for (const key of Object.keys(w.localStorage)) next.localStorage.setItem(key, w.localStorage.getItem(key));
+  });
+  for (const [key, value] of Object.entries(values)) assert.equal(again.$('caption-' + key).value, value);
+  again.$('caption-reset').click();
+  assert.equal(again.$('caption-color').value, '#ffffff');
+  assert.equal(again.$('caption-size-value').textContent, '100%');
+  assert.equal(again.$('caption-outline-value').textContent, 'Off');
+  assert.equal(again.$('caption-opacity-value').textContent, '80%');
+});
+
+test('manually completing a cut clears its resume point and queues the next playable cut', async t => {
+  const { w, doc, video, emit } = await site(t, '#/arc/24');
+  w.setCW({'24:1:Dub':{season:24,ep:1,lang:'Dub',time:750,duration:1500}});
+  w.renderArc(24);
+  const card = doc.querySelector('.ep-card');
+  assert.match(card.textContent, /50% played/);
+  card.querySelector('.ep-watch').click();
+  assert.match(card.textContent, /100%/);
+  assert.doesNotMatch(card.textContent, /50% played/);
+  assert.equal(w.getCW()['24:1:Dub'].pct, 100);
+  assert.equal(w.getCW()['24:1:Dub'].time, 1500);
+  assert.match(doc.querySelector('.cw-resume').textContent, /Up next · EP 02/);
+  card.querySelector('.ep-watch').click();
+  assert.equal(doc.querySelector('.cw-resume'), null);
+  card.querySelector('.ep-watch').click();
+  w.renderHome();
+  assert.equal(doc.querySelectorAll('.cw-card').length, 1);
+  assert.match(doc.querySelector('.cw-title').textContent, /EP 02/);
+  assert.equal(doc.querySelector('.cw-time').textContent, 'Up next');
+  w.playEpisode(24,2,'Dub',true);
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 0);
+});
+
+test('manual completion prefers the latest post-intro position, respecting the longer ID01 intro', async t => {
+  const { w, doc } = await site(t, '#/arc/24');
+  const item = (ep,time,lastWatched) => ({season:24,ep,lang:'Dub',time,lastWatched,duration:1500});
+  const progress = {
+    '24:1:Dub':item(1,212,400), '24:2:Dub':item(2,900,500), '24:3:Dub':item(3,150,300),
+    '24:4:Dub':item(4,151,200), '24:5:Dub':item(5,400,100)
+  };
+  w.setCW(progress);
+  w.openEpisode(2,'Dub');
+  assert.match(doc.querySelector('.ep-modal-actions').textContent, /Resume/);
+  doc.querySelector('.watch-toggle').click();
+  assert.doesNotMatch(doc.querySelector('.ep-modal-actions').textContent, /Resume/);
+  assert.match(doc.querySelector('.cw-resume').textContent, /EP 04 · 2:31/);
+  assert.equal(w.getCW()['24:4:Dub'].lastWatched, 200);
+  w.closeModal();
+  w.renderHome();
+  assert.equal(doc.querySelectorAll('.cw-card').length, 1);
+  assert.match(doc.querySelector('.cw-title').textContent, /EP 04/);
+});
+
+test('manual completion skips watched cuts, crosses arcs and stops at unavailable videos', async t => {
+  const { w, doc } = await site(t, '#/arc/23');
+  w.setWatched(23,5,true);
+  doc.querySelector('[data-ep="4"] .ep-watch').click();
+  w.renderHome();
+  assert.match(doc.querySelector('.cw-card').getAttribute('onclick'), /playEpisode\(24, 1,/);
+  w.renderArc(24);
+  doc.querySelector('[data-ep="10"] .ep-watch').click();
+  w.renderHome();
+  assert.equal(doc.querySelectorAll('.cw-card').length, 0);
+});
+
+test('AniList receives shared upper bounds in full while deferring isolated excerpts', async t => {
+  const { w, video, emit } = await site(t);
+  const writes = [];
+  w.fetch = async (url, options) => {
+    const {query, variables} = JSON.parse(options.body);
+    if (query.includes('mutation')) writes.push(variables.progress);
+    return {ok:true,json:async () => ({data:{Viewer:{name:'tester'},
+      Media:{mediaListEntry:{progress:300}},SaveMediaListEntry:{progress:variables?.progress}}})};
+  };
+  w.setAniListToken('test');
+  for (const [season, ep] of [[21,1],[22,2],[22,3],[23,4],[24,1],[24,2],[24,3],[24,5],[24,8]]) {
+    w.playEpisode(season,ep,'Dub');
+    emit('playing');
+    video.currentTime = 1463;
+    emit('timeupdate');
+    await tick();
+  }
+  assert.deepEqual(writes,[339,388,389,417,423,425,432,438,446]);
+});
+
+test('signed-in completion clears the old checkpoint without overwriting playback on a second device', async t => {
+  const removed = [];
+  const inserted = [];
+  const row = (ep, time) => ({season:24, ep, lang:'Dub', time, duration:1500,
+    updated_at: new Date(10000).toISOString()});
+  const { w, doc } = await site(t, '#/arc/24', w => {
+    w.supabase = {createClient: () => ({
+      auth: {onAuthStateChange: fn => fn('INITIAL_SESSION', {user:{id:'a'}})},
+      from: () => ({
+        select: () => ({
+          eq: async () => ({data:[row(1, 400)]}),
+          match: key => ({maybeSingle: async () => ({data:row(key.ep, 353)})})
+        }),
+        delete: () => ({match: key => ({or: () => ({select: async () => {
+          removed.push(key.ep);
+          return {data:[key]};
+        }})})}),
+        upsert: values => ({select: async () => {
+          inserted.push(values);
+          return {data:[]};
+        }})
+      })
+    })};
+  });
+  doc.querySelector('[data-ep="1"] .ep-watch').click();
+  await tick();
+  assert.deepEqual(removed,[1]);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].ep,2);
+  assert.equal(inserted[0].time,1);
+  assert.equal(w.getCW()['24:1:Dub'], undefined);
+  assert.equal(w.getCW()['24:2:Dub'].time, 353);
+  assert.match(doc.querySelector('[data-ep="1"] .complete').textContent,/100%/);
+  assert.match(doc.querySelector('.cw-resume').textContent,/EP 02 · 5:53/);
 });
