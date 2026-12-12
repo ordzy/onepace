@@ -474,7 +474,6 @@ function hideLoading() {
 }
 
 function updatePlayerUI() {
-  clearScrubPreviews();
   closeEpisodePicker();
   savedPlaybackStart = false;
   lastSample = null;
@@ -502,7 +501,6 @@ function updatePlayerUI() {
 }
 
 function closePlayer() {
-  clearScrubPreviews();
   closeEpisodePicker();
   saveProgress();
   flushProgress();
@@ -744,7 +742,7 @@ function showControls() {
 }
 function resetIdleTimer() {
   clearTimeout(idleTimer);
-  if (video.paused || video.ended || tooltipEl.classList.contains('visible') || !episodeMenu.classList.contains('hidden')) return;
+  if (video.paused || video.ended || !episodeMenu.classList.contains('hidden')) return;
   idleTimer = setTimeout(() => {
     if (!video.paused && !video.ended) overlay.classList.add('controls-hidden');
   }, CONTROLS_IDLE_MS);
@@ -1123,124 +1121,7 @@ const playedEl = $('progress-played');
 const bufferEl = $('progress-buffer');
 const handleEl = $('progress-handle');
 const tooltipEl = $('progress-tooltip');
-const thumbnailEl = $('progress-thumbnail');
-const tooltipTime = $('progress-time');
 const timeEl = $('time');
-
-const PREVIEW_INTERVAL = 5;
-let scrubPreviews;
-
-// Seek only the muted decoder. The player keeps its own time, audio and progress events.
-function generateScrubPreviews(src, duration) {
-  const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d', { alpha: false });
-  if (!context) return;
-
-  const frames = new Map();
-  const count = Math.ceil(duration / PREVIEW_INTERVAL);
-  let next = 0;
-  let requested = null;
-  let timer;
-  let decoder = document.createElement('video');
-  decoder.muted = true;
-  decoder.playsInline = true;
-  decoder.preload = 'metadata';
-  decoder.crossOrigin = video.crossOrigin;
-
-  function stopDecoder() {
-    clearTimeout(timer);
-    if (!decoder) return;
-    decoder.onloadedmetadata = decoder.onseeked = decoder.onerror = null;
-    decoder.removeAttribute('src');
-    decoder.load();
-    decoder = null;
-  }
-
-  function displayFrame() {
-    const url = frames.get(requested);
-    thumbnailEl.classList.toggle('hidden', !url);
-    if (url && thumbnailEl.src !== url) thumbnailEl.src = url;
-  }
-
-  function captureNext() {
-    clearTimeout(timer);
-    while (frames.has(next)) next++;
-    if (next >= count) return stopDecoder();
-
-    // Give playback priority during buffering. Keep only one seek/encode in flight.
-    if (!video.paused && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
-      timer = setTimeout(captureNext, 500);
-      return;
-    }
-    const index = requested !== null && !frames.has(requested) ? requested : next;
-    const start = index * PREVIEW_INTERVAL;
-    timer = setTimeout(stopDecoder, 20000);
-    decoder.onseeked = () => {
-      decoder.onseeked = null;
-      try {
-        context.drawImage(decoder, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob(blob => {
-          if (!decoder) return;
-          if (!blob) return stopDecoder();
-          frames.set(index, URL.createObjectURL(blob));
-          if (requested === index) displayFrame();
-          captureNext();
-        }, 'image/jpeg', 0.75);
-      } catch {
-        // Keep timestamp scrubbing available if the browser blocks frame extraction.
-        stopDecoder();
-      }
-    };
-    decoder.currentTime = start + Math.min(PREVIEW_INTERVAL, duration - start) / 2;
-  }
-
-  decoder.onerror = stopDecoder;
-  decoder.onloadedmetadata = () => {
-    if (!decoder.videoWidth || !decoder.videoHeight) return stopDecoder();
-    canvas.width = 180;
-    canvas.height = Math.round(canvas.width * decoder.videoHeight / decoder.videoWidth);
-    captureNext();
-  };
-  timer = setTimeout(stopDecoder, 20000);
-  decoder.src = src;
-
-  return {
-    show(time) {
-      requested = Math.min(count - 1, Math.floor(time / PREVIEW_INTERVAL));
-      displayFrame();
-    },
-    hide() { requested = null; },
-    destroy() {
-      stopDecoder();
-      frames.forEach(url => URL.revokeObjectURL(url));
-      frames.clear();
-    }
-  };
-}
-
-function clearScrubPreviews() {
-  scrubPreviews?.destroy();
-  scrubPreviews = null;
-  thumbnailEl.removeAttribute('src');
-  thumbnailEl.classList.add('hidden');
-  tooltipEl.classList.remove('visible');
-}
-
-function showScrubTooltip(frac) {
-  if (!Number.isFinite(video.duration) || !video.duration) return;
-  clearTimeout(idleTimer);
-  const time = frac * video.duration;
-  tooltipTime.textContent = fmt(time);
-  tooltipEl.style.setProperty('--position', (frac * 100) + '%');
-  tooltipEl.classList.add('visible');
-  scrubPreviews?.show(time);
-}
-
-function hideScrubTooltip() {
-  tooltipEl.classList.remove('visible');
-  scrubPreviews?.hide();
-  resetIdleTimer();
-}
 
 function seekFromEvent(clientX) {
   const r = progress.getBoundingClientRect();
@@ -1264,7 +1145,6 @@ progress.addEventListener('pointerdown', (e) => {
   progress.classList.add('dragging');
   progress.setPointerCapture(e.pointerId);
   const frac = seekFromEvent(e.clientX);
-  showScrubTooltip(frac);
   if (video.duration) video.currentTime = frac * video.duration;
   setProgressUI(frac);
   showControls();
@@ -1272,14 +1152,20 @@ progress.addEventListener('pointerdown', (e) => {
 });
 progress.addEventListener('pointermove', (e) => {
   const frac = seekFromEvent(e.clientX);
-  showScrubTooltip(frac);
   if (seeking) {
     if (video.duration) video.currentTime = frac * video.duration;
     setProgressUI(frac);
+  } else {
+    // hover time tooltip
+    const dur = video.duration || 0;
+    const clamped = Math.max(0.06, Math.min(0.94, frac));
+    tooltipEl.style.left = (clamped * 100) + '%';
+    tooltipEl.textContent = fmt(frac * dur);
+    tooltipEl.style.opacity = '1';
   }
 });
 progress.addEventListener('pointerleave', () => {
-  if (!seeking) hideScrubTooltip();
+  if (!seeking) tooltipEl.style.opacity = '0';
 });
 progress.addEventListener('pointerup', (e) => {
   if (!seeking) return;
@@ -1289,16 +1175,10 @@ progress.addEventListener('pointerup', (e) => {
   if (video.duration) video.currentTime = frac * video.duration;
   setProgressUI(frac);
   progress.releasePointerCapture(e.pointerId);
-  if (e.pointerType !== 'mouse' || !progress.matches(':hover')) hideScrubTooltip();
 });
-function cancelScrub() {
+progress.addEventListener('pointercancel', () => {
   seeking = false;
   progress.classList.remove('dragging');
-  hideScrubTooltip();
-}
-progress.addEventListener('pointercancel', cancelScrub);
-progress.addEventListener('lostpointercapture', () => {
-  if (seeking) cancelScrub();
 });
 
 let lastPlaybackSave = -Infinity;
@@ -1318,12 +1198,7 @@ video.addEventListener('progress', () => {
   const buffered = video.buffered.end(video.buffered.length - 1);
   bufferEl.style.width = Math.min(100, buffered / dur * 100) + '%';
 });
-video.addEventListener('error', clearScrubPreviews);
 video.addEventListener('loadedmetadata', () => {
-  clearScrubPreviews();
-  if (video.currentSrc && Number.isFinite(video.duration) && video.duration > 0) {
-    scrubPreviews = generateScrubPreviews(video.currentSrc, video.duration);
-  }
   syncVolumeUI();
   updateSkipIntro();
   resetIdleTimer();
