@@ -33,7 +33,7 @@ const state = {
   currentArc: null,
   prevHash: null,
   separateWatched: readSetting('onepace.separateWatched') !== 'off',
-  gridCols: /^(?:[1-9]|10)$/.test(savedCols) ? Number(savedCols) : 2,
+  gridCols: /^(?:[1-9]|10)$/.test(savedCols) ? Number(savedCols) : null,
   anilistToken: null,
   anilistUser: null
 };
@@ -54,7 +54,8 @@ function updateColumns() {
     }
   }
   // Keep the preferred count for wider screens, but show the actual count here.
-  const count = Math.min(state.gridCols, limit);
+  const defaultCols = window.innerWidth > 900 ? 4 : 2;
+  const count = Math.min(state.gridCols ?? defaultCols, limit);
   picker.value = String(count);
   for (const container of app.querySelectorAll('.arc-grid, .ep-grid')) {
     container.style.setProperty('--cols', count);

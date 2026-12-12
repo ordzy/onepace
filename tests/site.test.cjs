@@ -519,7 +519,7 @@ test('a malformed progress cache and invalid stored preferences cannot block sta
     w.localStorage.setItem('gridCols','0');
     w.localStorage.setItem('onepace.boost','infinity');
   });
-  assert.equal($('arc-grid').style.getPropertyValue('--cols'), '2');
+  assert.equal($('arc-grid').style.getPropertyValue('--cols'), '4');
   assert.equal(Object.keys(w.getCW()).length,0);
   assert.equal($('boost-value').textContent,'100%');
 });
@@ -1876,4 +1876,19 @@ test('mobile episode cards default to two columns and the picker tracks changes 
   w.dispatchEvent(new w.Event('resize'));
   assert.equal(cols(), '3');
   assert.equal(picker.value, '3');
+});
+
+test('default columns follow desktop and mobile widths until a count is chosen', async t => {
+  const { w, doc, $ } = await site(t, '#/arc/24');
+  const resize = width => {
+    w.innerWidth = width;
+    w.dispatchEvent(new w.Event('resize'));
+    return $('ep-grid').style.getPropertyValue('--cols');
+  };
+  assert.equal(resize(1200), '4');
+  assert.equal(doc.querySelector('.cols-select').value, '4');
+  assert.equal(resize(390), '2');
+  assert.equal(resize(1200), '4');
+  chooseColumns(w, 2);
+  assert.equal(resize(1280), '2');
 });
