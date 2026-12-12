@@ -794,6 +794,7 @@ const INTRO_END_BY_SEASON = new Map([
 ]);
 const INTRO_END_BY_EPISODE = new Map([
   ['24:1', 212], // Impel Down, episode 1
+  ['26:2', 222], // Marineford, episode 2
 ]);
 
 function pastIntro(item) {
@@ -2011,14 +2012,21 @@ for (const event of ['enterpictureinpicture', 'leavepictureinpicture', 'webkitpr
 document.addEventListener('fullscreenchange', updateCaptionMode);
 document.addEventListener('webkitfullscreenchange', updateCaptionMode);
 
-// The displayed 100% size and 10% height correspond to the previous 80% and 8%.
+// Normal size corresponds to the original 80% font size.
 function captionScale(value) {
   return value * 4 / 5;
+}
+// Give the low end finer control. The default 10% sits 4% above the
+// picture edge, while higher settings (20% and up) retain their positions.
+function captionBottom(height) {
+  if (height <= 10) return height * 4 / 10;
+  if (height < 20) return 4 + (height - 10) * 12 / 10;
+  return captionScale(height);
 }
 function positionCaptionCues() {
   const cues = captionTrack?.track?.cues;
   if (!cues) return;
-  const line = 100 - captionScale($('caption-height').valueAsNumber);
+  const line = 100 - captionBottom($('caption-height').valueAsNumber);
   for (let i = 0; i < cues.length; i++) {
     const cue = cues[i];
     cue.snapToLines = false;
@@ -2042,10 +2050,10 @@ function applyCaptionStyle() {
   const fontSize = `calc(max(14px, min(5vh, 2.8125vw)) * ${scale})`;
   captionStyle.textContent = `
     #video::cue { ${shared} text-shadow: ${shadow}; font-size: ${fontSize}; }
-    #player-captions { bottom: ${captionScale(height)}%; font-size: ${fontSize}; }
+    #player-captions { bottom: ${captionBottom(height)}%; font-size: ${fontSize}; }
     #player-captions span { ${shared} -webkit-text-stroke: ${stroke}em black; }
     .caption-sample span {
-      ${shared} bottom: ${captionScale(height)}%; font-size: ${16 * scale}px;
+      ${shared} bottom: ${captionBottom(height)}%; font-size: ${16 * scale}px;
       -webkit-text-stroke: ${stroke}em black; paint-order: stroke fill;
     }
     @supports (font-size: 1cqw) {

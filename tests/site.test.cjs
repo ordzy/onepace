@@ -1757,19 +1757,21 @@ test('existing synced checkpoints regain missing durations without moving the pl
   assert.match(doc.querySelector('.cw-time').textContent,/5:00 \/ 22:55/);
 });
 
-for (const [arc, season, time, seconds] of [
-  ['TASH', 25, '1:38', 98],
-  ['Marineford', 26, '2:25', 145]
+for (const [arc, season, episode, time, seconds] of [
+  ['TASH', 25, 1, '1:38', 98],
+  ['Marineford', 26, 1, '2:25', 145],
+  ['Marineford', 26, 2, '3:42', 222],
+  ['Marineford', 26, 3, '2:25', 145]
 ]) {
-  test(`${arc} skips to ${time} manually and automatically`, async t => {
-    const { w, $, video, emit } = await site(t, `#/watch/${season}/1/Dub`);
+  test(`${arc} episode ${episode} skips to ${time} manually and automatically`, async t => {
+    const { w, $, video, emit } = await site(t, `#/watch/${season}/${episode}/Dub`);
     emit('loadedmetadata');
     assert.ok(!hidden($('btn-skip-intro')));
     $('btn-skip-intro').click();
     assert.equal(video.currentTime, seconds);
     $('pref-intro').value = 'auto';
     $('pref-intro').dispatchEvent(new w.Event('change'));
-    w.playEpisode(season, 1, 'Dub');
+    w.playEpisode(season, episode, 'Dub');
     emit('loadedmetadata');
     assert.equal(video.currentTime, seconds);
   });
@@ -1926,8 +1928,8 @@ test('subtitle style presets and defaults match between player, Settings and act
   doc.querySelector('[data-sub="captions"]').click();
   const player = doc.querySelector('.caption-editor');
   const style = () => doc.querySelector('head style').textContent;
-  assert.equal(cues[0].line, 92);
-  assert.match(style(), /bottom: 8%/);
+  assert.equal(cues[0].line, 96);
+  assert.match(style(), /bottom: 4%/);
   assert.match(style(), /#video::cue.*rgba\(0,0,0,0\).*\* 0\.8\)/);
   assert.equal($('caption-height-value').textContent, '10%');
   assert.equal($('caption-size-value').textContent, '100%');
@@ -1960,7 +1962,7 @@ test('captions stack from the bottom, follow cue changes and hand off to native 
   cue.text = 'Top\nBottom';
   element.dispatchEvent(new w.Event('cuechange'));
   assert.equal(captions.textContent, 'Top\nBottom');
-  assert.equal(w.getComputedStyle(captions).bottom, '8%');
+  assert.equal(w.getComputedStyle(captions).bottom, '4%');
   video.webkitPresentationMode = 'picture-in-picture';
   emit('webkitpresentationmodechanged');
   assert.equal(track.mode, 'showing');
