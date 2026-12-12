@@ -313,7 +313,7 @@ test('OAuth response is removed from history and bound to the initiating profile
   for (const [account, fromSettings] of [['a', false], ['b', false], ['a', true]]) {
     const updates = [];
     const { w, $ } = await site(t, '#access_token=fake&token_type=Bearer', w => {
-      w.sessionStorage.setItem('onepace.anilist.connect', JSON.stringify({userId:'a',expires:Date.now()+60000,fromSettings}));
+      w.sessionStorage.setItem('onepace.anilist.connect', JSON.stringify({userId:'a',expires:Date.now()+60000,fromSettings,returnTo:'#/arc/24'}));
       w.supabase = { createClient: () => ({
         auth: {
           onAuthStateChange: fn => fn('INITIAL_SESSION', {user:{id:account}}),
@@ -323,7 +323,8 @@ test('OAuth response is removed from history and bound to the initiating profile
       }) };
     });
     await tick();
-    assert.equal(w.location.hash, fromSettings ? '#/settings' : '#/');
+    assert.equal(w.location.hash, fromSettings ? '#/arc/24' : '#/');
+    assert.equal(hidden($('settings-modal')), !fromSettings);
     if (fromSettings) assert.equal($('settings-anilist').textContent, 'Disconnect');
     assert.deepEqual(updates, account === 'a' ? ['fake'] : []);
     assert.equal(w.sessionStorage.getItem('onepace.anilist.connect'), null);
@@ -1140,7 +1141,11 @@ test('subtitle appearance updates live, persists and resets without restarting p
     control.dispatchEvent(new w.Event('input'));
   }
   const styles = doc.querySelector('head style').textContent;
-  assert.match(styles, /#video::cue.*#ffee00.*rgba\(0,0,0,0\).*1\.5px.*1\.25/);
+  assert.match(styles, /#video::cue.*#ffee00.*rgba\(0,0,0,0\).*1\.25/);
+  assert.match(styles, /-webkit-text-stroke: 0\.06em black; paint-order: stroke fill/);
+  const shadows = styles.match(/text-shadow: ([^;]+)/)[1].split(', ');
+  assert.ok(shadows.every(shadow => shadow.startsWith('0 0 ')));
+  assert.doesNotMatch(styles.split('.caption-sample')[1], /text-shadow/);
   assert.equal($('caption-opacity-value').textContent, '0%');
   assert.equal(video.currentTime, 340);
   assert.equal(video.querySelector('track'), track);
@@ -1285,9 +1290,14 @@ test('Settings replaces the profile AniList action and follows connection and ac
   });
   $('btn-profile').click();
   assert.doesNotMatch($('profile-menu').textContent, /AniList/);
-  doc.querySelector('#profile-menu [href="#/settings"]').click();
-  await tick(20);
-  assert.equal(w.location.hash, '#/settings');
+  $('open-settings').click();
+  assert.equal(w.location.hash, '#/');
+  assert.ok(hidden($('profile-menu')));
+  assert.ok(!hidden($('settings-modal')));
+  $('settings-close').click();
+  assert.equal(doc.activeElement, $('btn-profile'));
+  $('btn-profile').click();
+  $('open-settings').click();
   assert.equal($('settings-anilist').textContent, 'Connect');
   w.fetch = async () => ({ok:true,json:async () => ({data:{Viewer:{name:'test-user'}}})});
   authEvent('USER_UPDATED',{user:{id:'a',user_metadata:{anilistToken:'test'}}});
@@ -1302,10 +1312,14 @@ test('Settings replaces the profile AniList action and follows connection and ac
   assert.equal($('settings-anilist').textContent, 'Sign in');
   $('settings-anilist').click();
   assert.ok(!hidden($('auth-modal')));
+  assert.ok(hidden($('settings-modal')));
+  $('auth-close').click();
+  assert.ok(!hidden($('settings-modal')));
 });
 
 test('Settings carries appearance, library and playback choices across routes and reloads', async t => {
-  const { w, $, doc } = await site(t, '#/settings');
+  const { w, $, doc } = await site(t);
+  $('open-settings').click();
   const control = name => doc.querySelector('[data-control="' + name + '"]');
   assert.equal(doc.querySelectorAll('#accent-colors button').length,8);
   doc.querySelector('#accent-colors [title="Purple"]').click();
@@ -1318,7 +1332,7 @@ test('Settings carries appearance, library and playback choices across routes an
     assert.equal($(id).value, value);
   }
   assert.equal($('pref-autoplay').checked, false);
-  w.renderHome();
+  $('settings-close').click();
   assert.equal($('separate-watched').checked, false);
   const next = await site(t, '#/settings', win => {
     for (const key of Object.keys(w.localStorage)) win.localStorage.setItem(key,w.localStorage.getItem(key));
@@ -1327,13 +1341,16 @@ test('Settings carries appearance, library and playback choices across routes an
   assert.equal(next.$('settings-watched').checked,false);
   assert.equal(next.doc.querySelector('[data-control="pref-audio"]').value,'Sub');
   assert.equal(next.doc.querySelector('[data-control="pref-autoplay"]').checked,false);
+  assert.equal(next.w.location.hash,'#/');
+  next.$('settings-close').click();
   next.w.playEpisode(24,1,'Dub',true);
   next.emit('loadedmetadata');
   assert.equal(next.video.currentTime,212);
 });
 
 test('caption preview, player and loaded WebVTT cues share style and height', async t => {
-  const { w, video, $, doc } = await site(t, '#/settings');
+  const { w, video, $, doc } = await site(t);
+  $('open-settings').click();
   doc.querySelector('[data-control="english-captions"]').click();
   assert.equal(video.querySelector('track'),null);
   for (const [choice, value] of [['size','125'],['color','#ffff00'],['outline','1.5']]) {
@@ -1352,6 +1369,7 @@ test('caption preview, player and loaded WebVTT cues share style and height', as
   assert.match(doc.querySelector('head style').textContent,/bottom: 26%/);
   assert.match(read('styles.css'), /assets\/caption-preview\.jpg/);
   assert.equal(video.querySelector('track'),null);
+  $('settings-close').click();
   w.playEpisode(24,2,'Dub',true);
   const track = video.querySelector('track');
   const cues = [{},{}];
@@ -1361,11 +1379,45 @@ test('caption preview, player and loaded WebVTT cues share style and height', as
   $('caption-height').value = '40';
   $('caption-height').dispatchEvent(new w.Event('input'));
   assert.equal(cues[1].line,60);
-  assert.equal($('settings-height').value, '40');
   assert.equal(video.querySelector('track'),track);
   w.closePlayer(false);
+  $('open-settings').click();
+  assert.equal($('settings-height').value, '40');
   $('settings-caption-reset').click();
   assert.equal($('settings-height').value,'10');
   assert.equal($('caption-color').value,'#ffffff');
   assert.equal(w.localStorage.getItem('onepace.caption-height'),null);
+});
+
+test('Settings opens in place, preserves search and arc filters and restores focus', async t => {
+  const { w, $, doc, key } = await site(t);
+  const search = $('arc-search');
+  search.value = 'Impel';
+  search.dispatchEvent(new w.Event('input'));
+  let scrolls = 0;
+  w.scrollTo = () => scrolls++;
+  const length = w.history.length;
+  $('open-settings').click();
+  assert.equal(doc.activeElement, $('settings-close'));
+  assert.ok($('app').inert && doc.querySelector('.nav').inert);
+  assert.equal(w.history.length, length);
+  assert.equal(w.location.hash, '#/');
+  key('Escape');
+  assert.ok(hidden($('settings-modal')));
+  assert.ok(!$('app').inert && !doc.querySelector('.nav').inert);
+  assert.equal(doc.activeElement, $('open-settings'));
+  assert.equal($('arc-search'), search);
+  assert.equal(search.value, 'Impel');
+  assert.equal(scrolls, 0);
+  w.history.replaceState(null, '', '#/arc/8');
+  w.router();
+  w.setLangFilter(8,'Sub');
+  const card = doc.querySelector('.ep-card');
+  $('open-settings').click();
+  $('settings-backdrop').click();
+  assert.equal(w.location.hash, '#/arc/8');
+  assert.ok(hidden($('settings-modal')));
+  assert.equal(doc.querySelector('.ep-card'),card);
+  assert.equal(doc.querySelector('.filter-btn.active').dataset.lang,'Sub');
+  assert.equal(doc.querySelectorAll('#accent-colors button').length,8);
 });

@@ -94,13 +94,16 @@ function takeAniListCallback() {
     const intent = JSON.parse(sessionStorage.getItem(linkKey));
     sessionStorage.removeItem(linkKey);
     if (intent?.expires > Date.now()) {
-      if (intent.fromSettings) history.replaceState(null, '', '#/settings');
-      return { userId: intent.userId, token: params.get('access_token') };
+      if (intent.fromSettings && /^#\/arc\/\d+$/.test(intent.returnTo)) {
+        history.replaceState(null, '', intent.returnTo);
+      }
+      return { userId: intent.userId, token: params.get('access_token'), fromSettings: intent.fromSettings };
     }
   } catch {}
   return null;
 }
 let pendingLink = takeAniListCallback();
+const restoreSettings = pendingLink?.fromSettings;
 // A previous release cached a token without any account identifier.
 writeSetting('anilist.token', null);
 let supabaseClient = null;
@@ -1144,6 +1147,8 @@ function saveProgress({ starting = false } = {}) {
 }
 
 /* ============ Settings ============ */
+const settingsModal = $('settings-modal');
+let returnToSettings = false;
 const accentColors = {
   White: '#ffffff', Red: '#ef4444', Orange: '#f97316', Yellow: '#eab308',
   Green: '#22c55e', Blue: '#38bdf8', Purple: '#a855f7', Pink: '#ec4899'
@@ -1157,8 +1162,6 @@ function applyAccent(color) {
   $('accent-colors')?.querySelectorAll('button').forEach(button =>
     button.setAttribute('aria-pressed', String(button.value === color)));
 }
-applyAccent(readSetting('onepace.accent'));
-
 function populateSwatches(group, palette) {
   for (const [name, color] of Object.entries(palette)) {
     const button = document.createElement('button');
@@ -1185,8 +1188,8 @@ function setSeparateWatched(enabled) {
 }
 
 function syncCaptionSettings() {
-  const panel = app.querySelector('.caption-settings');
-  if (!panel) return;
+  if (settingsModal.classList.contains('hidden')) return;
+  const panel = settingsModal.querySelector('.caption-settings');
   for (const group of panel.querySelectorAll('[data-choice]')) {
     const value = $(group.dataset.choice).value;
     for (const button of group.querySelectorAll('button')) {
@@ -1206,8 +1209,35 @@ function syncCaptionSettings() {
   }
 }
 
-function renderSettings() {
-  app.replaceChildren($('settings-template').content.cloneNode(true));
+function openSettings() {
+  const profile = $('btn-profile');
+  $('profile-menu')?.classList.add('hidden');
+  (profile || $('open-settings'))?.focus({ preventScroll: true });
+  $('settings-watched').checked = state.separateWatched;
+  for (const control of settingsModal.querySelectorAll('[data-control^="pref-"]')) {
+    const prop = control.type === 'checkbox' ? 'checked' : 'value';
+    control[prop] = $(control.dataset.control)[prop];
+  }
+  updateSettingsAccount();
+  presentDialog(settingsModal);
+  syncCaptionSettings();
+  settingsModal.querySelector('.preferences-panel').scrollTop = 0;
+  $('settings-close').focus({ preventScroll: true });
+  app.inert = document.querySelector('.nav').inert = true;
+}
+
+function closeSettings() {
+  if (settingsModal.classList.contains('hidden')) return;
+  app.inert = document.querySelector('.nav').inert = false;
+  dismissDialog(settingsModal);
+  if (document.activeElement === document.body || settingsModal.contains(document.activeElement)) {
+    ($('btn-profile') || $('open-settings'))?.focus({ preventScroll: true });
+  }
+}
+
+function setupSettings() {
+  $('settings-close').addEventListener('click', closeSettings);
+  $('settings-backdrop').addEventListener('click', closeSettings);
   const accents = $('accent-colors');
   populateSwatches(accents, accentColors);
   applyAccent(readSetting('onepace.accent'));
@@ -1217,17 +1247,22 @@ function renderSettings() {
     writeSetting('onepace.accent', color);
     applyAccent(color);
   });
-  $('settings-watched').checked = state.separateWatched;
-  $('settings-watched').addEventListener('change', e => setSeparateWatched(e.target.checked));
+  $('settings-watched').addEventListener('change', e => {
+    setSeparateWatched(e.target.checked);
+    if ($('separate-watched')) renderHome();
+  });
   $('settings-anilist').addEventListener('click', () => {
-    if (!currentUser) openAuthModal();
-    else if (state.anilistToken) disconnectAniList();
+    if (!currentUser) {
+      returnToSettings = true;
+      closeSettings();
+      openAuthModal();
+    } else if (state.anilistToken) disconnectAniList();
     else connectAniList();
   });
   updateSettingsAccount();
 
   // Reuse the player's ranges, select options, persistence and live updates.
-  for (const control of app.querySelectorAll('[data-control]')) {
+  for (const control of settingsModal.querySelectorAll('[data-control]')) {
     const source = $(control.dataset.control);
     if (control.tagName === 'SELECT') control.innerHTML = source.innerHTML;
     if (control.type === 'range') {
@@ -1237,14 +1272,13 @@ function renderSettings() {
     }
     const prop = control.type === 'checkbox' ? 'checked' : 'value';
     const event = ['range', 'color'].includes(control.type) ? 'input' : 'change';
-    control[prop] = source[prop];
     control.addEventListener(event, () => {
       source[prop] = control[prop];
       source.dispatchEvent(new Event(event));
     });
   }
-  populateSwatches(app.querySelector('[data-choice="caption-color"]'), captionColors);
-  for (const group of app.querySelectorAll('[data-choice]')) {
+  populateSwatches(settingsModal.querySelector('[data-choice="caption-color"]'), captionColors);
+  for (const group of settingsModal.querySelectorAll('[data-choice]')) {
     group.addEventListener('click', e => {
       const button = e.target.closest('button');
       if (!button) return;
@@ -1254,8 +1288,8 @@ function renderSettings() {
     });
   }
   $('settings-caption-reset').addEventListener('click', () => $('caption-reset').click());
-  syncCaptionSettings();
 }
+setupSettings();
 
 /* ============ Nav ============ */
 $('btn-acknowledgments').addEventListener('click', () => $('acknowledgments-dialog').showModal());
@@ -1279,7 +1313,7 @@ function renderNav() {
           <div class="sync-summary">Continue Watching
             <div class="sync-status" id="profile-sync" role="status"></div>
           </div>
-          <a class="profile-menu-item" href="#/settings">Settings</a>
+          <button class="profile-menu-item" id="open-settings" aria-haspopup="dialog" aria-controls="settings-modal">Settings</button>
           <button class="profile-menu-item" onclick="signOut()">Sign Out</button>
         </div>
       </div>
@@ -1289,8 +1323,9 @@ function renderNav() {
       document.getElementById('profile-menu').classList.toggle('hidden');
     });
   } else {
-    authDiv.innerHTML = `<a class="nav-btn" href="#/settings">Settings</a><button class="nav-btn" onclick="openAuthModal()">Sign In</button>`;
+    authDiv.innerHTML = `<button class="nav-btn" id="open-settings" aria-haspopup="dialog" aria-controls="settings-modal">Settings</button><button class="nav-btn" onclick="openAuthModal()">Sign In</button>`;
   }
+  $('open-settings').addEventListener('click', openSettings);
   updateSettingsAccount();
   renderSyncStatus();
 }
@@ -1306,7 +1341,10 @@ document.addEventListener('click', (e) => {
 /* ============ Router ============ */
 function router() {
   if (!state.data || !bootReady) return;
+  closeSettings();
   const h = location.hash;
+  // Keep old bookmarks usable without leaving a settings route in history.
+  if (h === '#/settings') history.replaceState(null, '', '#/');
   const watch = /^#\/watch\/(\d+)\/(\d+)\/(Dub|Sub)$/.exec(h);
   if (watch) {
     const [, season, number, lang] = watch;
@@ -1328,11 +1366,11 @@ function router() {
   }
   closePlayer(false);
   closeModal();
-  if (h === '#/settings') renderSettings();
-  else if (h.startsWith('#/arc/')) renderArc(h.split('/')[2]);
+  if (h.startsWith('#/arc/')) renderArc(h.split('/')[2]);
   else renderHome();
   renderNav();
   window.scrollTo(0, 0);
+  if (h === '#/settings') openSettings();
 }
 window.addEventListener('hashchange', router);
 
@@ -1745,18 +1783,22 @@ function applyCaptionStyle() {
   const outline = $('caption-outline').valueAsNumber;
   const opacity = $('caption-opacity').valueAsNumber;
   const height = $('caption-height').valueAsNumber;
-  const offsets = [-outline, 0, outline];
-  const shadow = outline ? offsets.flatMap(x => offsets
-    .filter(y => x || y).map(y => `${x}px ${y}px 0 black`)).join(', ') : 'none';
-  const shared = `color: ${color}; background-color: rgba(0,0,0,${opacity / 100}); text-shadow: ${shadow};`;
+  // A real stroke follows the glyphs at any preview scale. Native WebVTT
+  // cues support text-shadow, so build contrast there with zero offset.
+  const stroke = outline * 0.04;
+  const shadow = outline ? Array(5).fill(`0 0 ${stroke}em black`).join(', ') : 'none';
+  const shared = `color: ${color}; background-color: rgba(0,0,0,${opacity / 100});`;
   captionStyle.textContent = `
-    #video::cue { ${shared} font-size: calc(max(14px, min(5vh, 2.8125vw)) * ${size / 100}); }
-    .caption-sample span { ${shared} bottom: ${height}%; font-size: ${16 * size / 100}px; }
+    #video::cue { ${shared} text-shadow: ${shadow}; font-size: calc(max(14px, min(5vh, 2.8125vw)) * ${size / 100}); }
+    .caption-sample span {
+      ${shared} bottom: ${height}%; font-size: ${16 * size / 100}px;
+      -webkit-text-stroke: ${stroke}em black; paint-order: stroke fill;
+    }
     @supports (font-size: 1cqw) {
       .caption-sample span { font-size: ${5.4 * size / 100}cqw; }
     }`;
   $('caption-size-value').textContent = size + '%';
-  $('caption-outline-value').textContent = outline ? outline + 'px' : 'Off';
+  $('caption-outline-value').textContent = outline ? Math.round(outline / $('caption-outline').max * 100) + '%' : 'Off';
   $('caption-opacity-value').textContent = opacity + '%';
   $('caption-height-value').textContent = height + '%';
   syncCaptionSettings();
@@ -2341,7 +2383,7 @@ document.addEventListener('keydown', (e) => {
   }
   const dialog = document.querySelector('.modal:not(.hidden), .player-info.showing');
   if (e.key === 'Tab' && dialog) {
-    const items = [...dialog.querySelectorAll('input,button,a[href]')].filter(item =>
+    const items = [...dialog.querySelectorAll('input,button,select,a[href]')].filter(item =>
       !item.disabled && !item.closest('.hidden'));
     const index = items.indexOf(document.activeElement);
     if (index === -1 || (e.shiftKey ? index === 0 : index === items.length - 1)) {
@@ -2363,6 +2405,7 @@ document.addEventListener('keydown', (e) => {
       return;
     }
     if (!$('auth-modal').classList.contains('hidden')) return closeAuthModal();
+    if (!settingsModal.classList.contains('hidden')) return closeSettings();
     if (!$('sync-modal').classList.contains('hidden')) return closeSyncModal();
     if ($('profile-menu')?.classList.contains('hidden') === false) {
       $('profile-menu').classList.add('hidden');
@@ -2498,7 +2541,8 @@ function connectAniList() {
   if (!currentUser) return;
   try {
     sessionStorage.setItem(linkKey, JSON.stringify({
-      userId: currentUser.id, expires: Date.now() + 15 * 60000, fromSettings: location.hash === '#/settings'
+      userId: currentUser.id, expires: Date.now() + 15 * 60000,
+      fromSettings: !settingsModal.classList.contains('hidden'), returnTo: location.hash
     }));
   } catch {
     showToast('Allow session storage to connect AniList.');
@@ -2689,6 +2733,7 @@ if ('serviceWorker' in navigator) {
     } catch {}
     
     router();
+    if (restoreSettings) openSettings();
     hideSplash();
     if (currentUser && !watchRoute) syncProgressFromDB();
   } catch (err) {
@@ -2754,6 +2799,10 @@ window.openAuthModal = function(mode = 'signin') {
 window.closeAuthModal = function() {
   authPassword.value = '';
   dismissDialog(authModal);
+  if (returnToSettings) {
+    returnToSettings = false;
+    openSettings();
+  }
 };
 $('auth-close').addEventListener('click', closeAuthModal);
 $('auth-backdrop').addEventListener('click', closeAuthModal);

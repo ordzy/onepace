@@ -32,81 +32,83 @@
 
   <main id="app"></main>
 
-  <template id="settings-template">
-    <div class="preferences-page">
-      <h1>Settings</h1>
-      <div class="preferences-panel">
-        <div class="preferences-grid">
-          <div>
-            <section>
-              <h2>Appearance</h2>
-              <div class="option-title" id="accent-label">Accent Color</div>
-              <div class="choice-row accent-colors" id="accent-colors" role="group" aria-labelledby="accent-label"></div>
-            </section>
-            <section>
-              <h2>Library</h2>
-              <label class="switch-row"><input type="checkbox" role="switch" id="settings-watched" />Move watched arcs below</label>
-            </section>
+  <div id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" class="modal hidden">
+    <div class="modal-backdrop" id="settings-backdrop"></div>
+    <div class="modal-card preferences-panel">
+      <header class="preferences-header">
+        <h2 id="settings-title">Settings</h2>
+        <button type="button" class="modal-close" id="settings-close" aria-label="Close settings">✕</button>
+      </header>
+      <div class="preferences-grid">
+        <div>
+          <section>
+            <h2>Appearance</h2>
+            <div class="option-title" id="accent-label">Accent Color</div>
+            <div class="choice-row accent-colors" id="accent-colors" role="group" aria-labelledby="accent-label"></div>
+          </section>
+          <section>
+            <h2>Library</h2>
+            <label class="switch-row"><input type="checkbox" role="switch" id="settings-watched" />Move watched arcs below</label>
+          </section>
+        </div>
+        <div>
+          <section>
+            <h2>Playback</h2>
+            <label class="switch-row"><input type="checkbox" role="switch" data-control="pref-autoplay" />Autoplay next episode</label>
+            <label class="select-row">Preferred audio <select data-control="pref-audio"></select></label>
+            <label class="select-row">Intros <select data-control="pref-intro"></select></label>
+          </section>
+          <section>
+            <h2>AniList</h2>
+            <div class="account-row">
+              <span id="settings-anilist-user" role="status"></span>
+              <button id="settings-anilist"></button>
+            </div>
+          </section>
+        </div>
+      </div>
+      <section class="preferences-grid caption-settings">
+        <div class="caption-heading">
+          <h2>Captions</h2>
+          <span>English dub</span>
+          <label class="switch-row"><input type="checkbox" role="switch" data-control="english-captions" />Show captions</label>
+        </div>
+        <div class="caption-choices">
+          <div class="option-title" id="size-label">Size <span id="custom-size"></span></div>
+          <div class="choice-row" role="group" aria-labelledby="size-label" data-choice="caption-size">
+            <button value="80">Small</button>
+            <button value="100">Normal</button>
+            <button value="125">Large</button>
+            <button value="150">Extra Large</button>
           </div>
-          <div>
-            <section>
-              <h2>Playback</h2>
-              <label class="switch-row"><input type="checkbox" role="switch" data-control="pref-autoplay" />Autoplay next episode</label>
-              <label class="select-row">Preferred audio <select data-control="pref-audio"></select></label>
-              <label class="select-row">Intros <select data-control="pref-intro"></select></label>
-            </section>
-            <section>
-              <h2>AniList</h2>
-              <div class="account-row">
-                <span id="settings-anilist-user" role="status"></span>
-                <button id="settings-anilist"></button>
-              </div>
-            </section>
+          <div class="option-title" id="color-label">Color
+            <label class="custom-color">Custom <input type="color" data-control="caption-color" aria-label="Custom caption color" /></label>
+          </div>
+          <div class="choice-row" role="group" aria-labelledby="color-label" data-choice="caption-color"></div>
+          <label class="option-title" for="settings-opacity">Background Opacity</label>
+          <div class="range-row">
+            <input id="settings-opacity" type="range" data-control="caption-opacity" />
+            <output for="settings-opacity"></output>
+          </div>
+          <div class="option-title" id="outline-label">Text Outline</div>
+          <div class="choice-row" role="group" aria-labelledby="outline-label" data-choice="caption-outline">
+            <button value="0">Off</button>
+            <button value="1.5">On</button>
           </div>
         </div>
-        <section class="preferences-grid caption-settings">
-          <div class="caption-heading">
-            <h2>Captions</h2>
-            <span>English dub</span>
-            <label class="switch-row"><input type="checkbox" role="switch" data-control="english-captions" />Show captions</label>
+        <div class="caption-example">
+          <div class="option-title">Preview</div>
+          <div class="caption-sample"><span>Sample Caption Text</span></div>
+          <label class="option-title" for="settings-height">Caption Height</label>
+          <div class="range-row">
+            <input id="settings-height" type="range" data-control="caption-height" />
+            <output for="settings-height"></output>
           </div>
-          <div class="caption-choices">
-            <div class="option-title" id="size-label">Size <span id="custom-size"></span></div>
-            <div class="choice-row" role="group" aria-labelledby="size-label" data-choice="caption-size">
-              <button value="80">Small</button>
-              <button value="100">Normal</button>
-              <button value="125">Large</button>
-              <button value="150">Extra Large</button>
-            </div>
-            <div class="option-title" id="color-label">Color
-              <label class="custom-color">Custom <input type="color" data-control="caption-color" aria-label="Custom caption color" /></label>
-            </div>
-            <div class="choice-row" role="group" aria-labelledby="color-label" data-choice="caption-color"></div>
-            <label class="option-title" for="settings-opacity">Background Opacity</label>
-            <div class="range-row">
-              <input id="settings-opacity" type="range" data-control="caption-opacity" />
-              <output for="settings-opacity"></output>
-            </div>
-            <div class="option-title" id="outline-label">Text Outline</div>
-            <div class="choice-row" role="group" aria-labelledby="outline-label" data-choice="caption-outline">
-              <button value="0">Off</button>
-              <button value="1.5">On</button>
-            </div>
-          </div>
-          <div class="caption-example">
-            <div class="option-title">Preview</div>
-            <div class="caption-sample"><span>Sample Caption Text</span></div>
-            <label class="option-title" for="settings-height">Caption Height</label>
-            <div class="range-row">
-              <input id="settings-height" type="range" data-control="caption-height" />
-              <output for="settings-height"></output>
-            </div>
-            <button id="settings-caption-reset">Reset caption style</button>
-          </div>
-        </section>
-      </div>
+          <button id="settings-caption-reset">Reset caption style</button>
+        </div>
+      </section>
     </div>
-  </template>
+  </div>
 
   <dialog class="modal-card acknowledgments-dialog" id="acknowledgments-dialog" aria-labelledby="acknowledgments-title">
     <form method="dialog">
