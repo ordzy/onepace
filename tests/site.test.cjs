@@ -696,6 +696,7 @@ test('player settings persist across loads, respect playable audio and keep manu
   emit('seeked');
   emit('timeupdate');
   assert.equal(video.currentTime, 5);
+  assert.ok(!hidden($('btn-skip-intro')));
   w.playIndex(1);
   emit('loadedmetadata');
   assert.equal(video.currentTime, 150);
@@ -1817,6 +1818,36 @@ test('Marineford 6 preserves the cold open and skips only 1:47–4:11', async t 
   emit('seeked');
   playTo(141);
   assert.equal(video.currentTime, 141);
+});
+
+test('Marineford 10 skips 2:50–5:15 and keeps the button on manual seeks in auto mode', async t => {
+  const { w, $, video, emit } = await site(t, '#/watch/26/10/Dub');
+  const button = $('btn-skip-intro');
+  emit('loadedmetadata');
+  video.currentTime = 169.9;
+  emit('timeupdate');
+  assert.ok(hidden(button));
+  video.currentTime = 170;
+  emit('timeupdate');
+  assert.ok(!hidden(button));
+  button.click();
+  assert.equal(video.currentTime, 315);
+  assert.ok(hidden(button));
+  $('pref-intro').value = 'auto';
+  $('pref-intro').dispatchEvent(new w.Event('change'));
+  w.playEpisode(26, 10, 'Dub');
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 0);
+  video.currentTime = 170.1;
+  emit('timeupdate');
+  assert.equal(video.currentTime, 315);
+  assert.ok(hidden(button));
+  video.currentTime = 200;
+  emit('seeked');
+  assert.ok(!hidden(button));
+  button.click();
+  assert.equal(video.currentTime, 315);
+  assert.ok(hidden(button));
 });
 
 test('iOS home screen retries a failed video directly and retains progress and captions', async t => {

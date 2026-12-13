@@ -796,6 +796,7 @@ const INTRO_BY_EPISODE = new Map([
   ['24:1', { start: 0, end: 212 }], // Impel Down, episode 1
   ['26:2', { start: 0, end: 222 }], // Marineford, episode 2
   ['26:6', { start: 107, end: 251 }], // Marineford, episode 6
+  ['26:10', { start: 170, end: 315 }], // Marineford, episode 10
 ]);
 
 function pastIntro(item) {
@@ -816,7 +817,7 @@ function updateSkipIntro() {
     video.currentTime = end;
   }
   previousIntroTime = time;
-  const available = preferences.intro === 'manual' && inIntro;
+  const available = preferences.intro !== 'off' && inIntro && video.currentTime < end;
   $('btn-skip-intro').classList.toggle('hidden', !available);
   return available ? end : null;
 }
