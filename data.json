@@ -3403,7 +3403,9 @@
                                           "anime":  "517-519",
                                           "still":  "/sz7Ozv4aeheSfBqGczQFJwjifOC.jpg",
                                           "manga":  "598-599",
-                                          "url":  null
+                                          "duration":  2045.910533,
+                                          "intro": {"start":156.04,"end":269.25},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ReturnToSabaody/RS01.mp4"
                                       },
                                       {
                                           "ep":  2,
@@ -3415,7 +3417,9 @@
                                           "anime":  "518-520",
                                           "still":  "/hCu3MTgFu5oxrKMjxv6gxXIhsyS.jpg",
                                           "manga":  "599-600",
-                                          "url":  null
+                                          "duration":  1874.639433,
+                                          "intro": {"start":0,"end":113.2},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ReturnToSabaody/RS02.mp4"
                                       },
                                       {
                                           "ep":  3,
@@ -3427,7 +3431,9 @@
                                           "anime":  "520-522",
                                           "still":  "/9LtTYRrXXed8oWRhRqy0sGwpjPv.jpg",
                                           "manga":  "601-602",
-                                          "url":  null
+                                          "duration":  2018.283,
+                                          "intro": {"start":0,"end":122.87},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ReturnToSabaody/RS03.mp4"
                                       }
                                   ]
                  },

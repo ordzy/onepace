@@ -58,9 +58,11 @@ async function scan() {
   const file = new URL('../data.json', import.meta.url);
   const raw = await readFile(file, 'utf8');
   const catalog = JSON.parse(raw.replace(/^\uFEFF/, ''));
-  const episodes = catalog.arcs.flatMap(a => a.episodes).filter(e => e.url);
+  // Keep the exact MP4 opening chapters for these cuts instead of estimating from captions.
+  const chapterCuts = new Set(['RS01', 'RS02', 'RS03']);
   const tracks = new Map();
   const id = ep => new URL(ep.url).pathname.split('/').pop().replace(/\.mp4$/i, '');
+  const episodes = catalog.arcs.flatMap(a => a.episodes).filter(e => e.url && !chapterCuts.has(id(e)));
   for (let i = 0; i < episodes.length; i += 6) {
     await Promise.all(episodes.slice(i, i + 6).map(async ep => {
       const url = new URL(ep.url);

@@ -1234,7 +1234,7 @@ test('manual completion skips watched cuts, crosses arcs and stops at unavailabl
   doc.querySelector('[data-ep="4"] .ep-watch').click();
   w.renderHome();
   assert.match(doc.querySelector('.cw-card').getAttribute('onclick'), /playEpisode\(24, 1,/);
-  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,27],[27,8,null]]) {
+  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,27],[27,8,28],[28,3,null]]) {
     w.renderArc(season);
     doc.querySelector('[data-ep="' + number + '"] .ep-watch').click();
     w.renderHome();
@@ -1790,7 +1790,9 @@ for (const [arc, season, episode, time, seconds] of [
   ['Marineford', 26, 1, '2:25', 145],
   ['Marineford', 26, 3, '2:25', 145],
   ['Post-War', 27, 1, '2:30', 150],
-  ['Post-War', 27, 8, '2:30', 150]
+  ['Post-War', 27, 8, '2:30', 150],
+  ['Return to Sabaody', 28, 2, '1:53.20', 113.2],
+  ['Return to Sabaody', 28, 3, '2:02.87', 122.87]
 ]) {
   test(`${arc} episode ${episode} skips to ${time} manually and automatically`, async t => {
     const { w, $, video, emit } = await site(t, `#/watch/${season}/${episode}/Dub`);
@@ -1806,7 +1808,7 @@ for (const [arc, season, episode, time, seconds] of [
   });
 }
 
-for (const [season, episode, start, end] of [[24, 1, 63.5, 212], [26, 2, 78.2, 222], [27, 5, 265, 415]]) {
+for (const [season, episode, start, end] of [[24, 1, 63.5, 212], [26, 2, 78.2, 222], [27, 5, 265, 415], [28, 1, 156.04, 269.25]]) {
   test(`manual skip is available only during the intro in ${season}:${episode}`, async t => {
     const { video, emit, $ } = await site(t, `#/watch/${season}/${episode}/Dub`);
     const skip = $('btn-skip-intro');
