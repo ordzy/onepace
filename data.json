@@ -3259,6 +3259,7 @@
                                           "still":  "/fgRqzTLhf51zdkHWltJb7HUMa5m.jpg",
                                           "manga":  "581-582",
                                           "duration":  2383.018,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PostWar/PW01.mp4"
                                       },
                                       {
@@ -3272,6 +3273,7 @@
                                           "still":  "/6LYnkxzN0H6gp54ofQqGM7MeEh0.jpg",
                                           "manga":  "583-584",
                                           "duration":  1807.68,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PostWar/PW02.mp4"
                                       },
                                       {
@@ -3285,6 +3287,7 @@
                                           "still":  "/oSvpxs4oFqGOeplSU3uD02Ht0VT.jpg",
                                           "manga":  "585-586",
                                           "duration":  2403.401,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PostWar/PW03.mp4"
                                       },
                                       {
@@ -3298,6 +3301,7 @@
                                           "still":  "/5RCxiXxQxTwdJ658sg8X4sAmZI8.jpg",
                                           "manga":  "587-588",
                                           "duration":  2548.312433,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PostWar/PW04.mp4"
                                       },
                                       {
@@ -3311,6 +3315,7 @@
                                           "still":  "/qpMtKHpL3DRKnaHlmU5NcWJmzAh.jpg",
                                           "manga":  "589-590",
                                           "duration":  2166.7646,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PostWar/PW05.mp4"
                                       },
                                       {
@@ -3324,6 +3329,7 @@
                                           "still":  "/66EfYdMzY4LHryyZAVcTuvwLyOD.jpg",
                                           "manga":  "591-592",
                                           "duration":  2470.0676,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PostWar/PW06.mp4"
                                       },
                                       {
@@ -3337,6 +3343,7 @@
                                           "still":  "/5wqsGOD1DjqBJ578sku1gODpSez.jpg",
                                           "manga":  "593-594",
                                           "duration":  2211.166667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PostWar/PW07.mp4"
                                       },
                                       {
@@ -3362,6 +3369,7 @@
                                           "still":  "/d90iQMyhs50hPNDm4KzDbU5thVo.jpg",
                                           "manga":  "595-597",
                                           "duration":  3610.083333,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PostWar/PW08.mp4"
                                       },
                                       {

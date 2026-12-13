@@ -3,7 +3,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
-const references = { TB01: 150, SA01: 150, ID02: 150, TASH01: 98, MF01: 145 };
+const references = { TB01: 150, SA01: 150, ID02: 150, TASH01: 98, MF01: 145, PW01: 150 };
 // Preserve reviewed cut points when the detected theme still starts within a second.
 const reviewed = { ID01: [63.5, 212], MF02: [78.2, 222], MF06: [107, 251], MF10: [170, 315] };
 
@@ -14,7 +14,8 @@ export function phrases(vtt, limit = Infinity) {
     if (!cue) continue;
     const time = Number(cue[1] || 0) * 3600 + Number(cue[2]) * 60 + Number(cue[3]);
     if (time >= limit) break;
-    for (const word of cue[4].replace(/<[^>]*>/g, '').toLowerCase().match(/[a-z]+/g) || []) {
+    // The Post-War song has Japanese lyrics with inconsistent word spacing.
+    for (const word of cue[4].replace(/<[^>]*>/g, '').toLowerCase().match(/[a-z]+|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu) || []) {
       words.push({ time, word });
     }
   }

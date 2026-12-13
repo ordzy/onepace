@@ -1778,7 +1778,9 @@ test('existing synced checkpoints regain missing durations without moving the pl
 for (const [arc, season, episode, time, seconds] of [
   ['TASH', 25, 1, '1:38', 98],
   ['Marineford', 26, 1, '2:25', 145],
-  ['Marineford', 26, 3, '2:25', 145]
+  ['Marineford', 26, 3, '2:25', 145],
+  ['Post-War', 27, 1, '2:30', 150],
+  ['Post-War', 27, 8, '2:30', 150]
 ]) {
   test(`${arc} episode ${episode} skips to ${time} manually and automatically`, async t => {
     const { w, $, video, emit } = await site(t, `#/watch/${season}/${episode}/Dub`);
@@ -1831,6 +1833,9 @@ test('an unmatched intro disables skipping even with auto skip enabled', async t
 
 test('subtitle matching distinguishes a delayed song from dialogue and a short repeated chorus', async () => {
   const { detect, phrases } = await import('../scripts/scan-intros.mjs');
+  const lyrics = '00:01.000 --> 00:04.000\n';
+  assert.deepEqual(phrases(lyrics + '歌をう たう'), phrases(lyrics + '歌 を うたう'));
+  assert.equal(phrases(lyrics + '歌をうたう').size, 2);
   const song = offset => Array.from({ length: 20 }, (_, i) =>
     '00:' + String(i + offset).padStart(2, '0') + '.000 --> 00:59.000\nline ' +
     String.fromCharCode(97 + i) + ' in the song').join('\n\n');
