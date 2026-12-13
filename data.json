@@ -3456,6 +3456,7 @@
                                           "manga":  "603-604",
                                           "duration":  1865.13,
                                           "intro": {"start":0,"end":113.213},
+                                          "outroStart": 1775.7,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI01.mp4"
                                       },
                                       {
@@ -3470,6 +3471,7 @@
                                           "manga":  "605-606",
                                           "duration":  1730.796,
                                           "intro": {"start":0,"end":113.213},
+                                          "outroStart": 1641.45,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI02.mp4"
                                       },
                                       {
@@ -3484,6 +3486,8 @@
                                           "manga":  "607-608",
                                           "duration":  1656.221,
                                           "intro": {"start":0,"end":113.213},
+                                          "outroStart": 1566.2,
+                                          "embeddedCaptions": true,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI03.mp4"
                                       },
                                       {
@@ -3652,6 +3656,7 @@
                                           "manga":  "632-633",
                                           "duration":  1714.538667,
                                           "intro": {"start":0,"end":113.246},
+                                          "outroStart": 1624.5,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI15.mp4"
                                       },
                                       {

@@ -791,8 +791,9 @@ function pastIntro(item) {
 }
 
 let previousIntroTime = 0;
-function updateSkipIntro() {
-  const { start, end } = state.playlist[state.index]?.intro ?? {};
+function updateSkipButton() {
+  const episode = state.playlist[state.index];
+  const { start, end } = episode?.intro ?? {};
   const time = video.currentTime;
   const inIntro = time >= start && time < end && end < video.duration;
   // Only auto-skip when playback crosses the start, so a seek into the intro sticks.
@@ -801,8 +802,12 @@ function updateSkipIntro() {
   }
   previousIntroTime = time;
   const available = preferences.intro !== 'off' && inIntro && video.currentTime < end;
-  $('btn-skip-intro').classList.toggle('hidden', !available);
-  return available ? end : null;
+  const inOutro = time >= episode?.outroStart && time < video.duration;
+  const button = $('btn-skip-intro');
+  const label = inOutro ? 'Skip Outro' : 'Skip Intro';
+  if (button.textContent !== label) button.textContent = label;
+  button.classList.toggle('hidden', !available && !inOutro);
+  return inOutro ? video.duration : available ? end : null;
 }
 
 function playEpisode(season, ep, lang, resume) {
@@ -1708,10 +1713,10 @@ $('btn-next').addEventListener('click', () => playIndex(state.index + 1));
 $('btn-back10').addEventListener('click', () => video.currentTime = Math.max(0, video.currentTime - 10));
 $('btn-fwd10').addEventListener('click', () => video.currentTime = Math.min(video.duration || 0, video.currentTime + 10));
 $('btn-skip-intro').addEventListener('click', () => {
-  const introEnd = updateSkipIntro();
-  if (introEnd === null) return;
-  video.currentTime = introEnd;
-  updateSkipIntro();
+  const skipTarget = updateSkipButton();
+  if (skipTarget === null) return;
+  video.currentTime = skipTarget;
+  updateSkipButton();
 });
 let lastAudibleVolume = 1;
 $('btn-volume').addEventListener('click', () => {
@@ -2130,7 +2135,9 @@ function clearCaptions() {
 }
 
 function loadCaptions() {
-  const dub = state.playlist[state.index]?.lang === 'Dub';
+  const episode = state.playlist[state.index];
+  const dub = episode?.lang === 'Dub' && !episode.embeddedCaptions;
+  $('embedded-captions').classList.toggle('hidden', !episode?.embeddedCaptions);
   $('caption-options').classList.toggle('hidden', !dub);
   if (!dub || !captionToggle.checked || !video.src) return;
   const url = new URL(video.src);
@@ -2223,7 +2230,7 @@ $('pref-intro').value = preferences.intro;
 $('pref-intro').addEventListener('change', e => {
   preferences.intro = e.target.value;
   writeSetting('onepace.intro', preferences.intro);
-  updateSkipIntro();
+  updateSkipButton();
 });
 $('pref-autoplay').checked = preferences.autoplay;
 $('pref-autoplay').addEventListener('change', e => {
@@ -2510,7 +2517,7 @@ progress.addEventListener('lostpointercapture', () => {
 let lastPlaybackSave = -Infinity;
 video.addEventListener('timeupdate', () => { 
   updateProgressUI(); 
-  updateSkipIntro();
+  updateSkipButton();
   updateAutoplay();
   trackReplay();
   const now = performance.now();
@@ -2550,7 +2557,7 @@ video.addEventListener('loadedmetadata', () => {
     scrubPreviews = loadScrubPreviews(video.currentSrc, video.duration);
   }
   syncVolumeUI();
-  updateSkipIntro();
+  updateSkipButton();
   resetIdleTimer();
 });
 video.addEventListener('playing', () => {
@@ -2591,7 +2598,7 @@ video.addEventListener('seeked', () => {
   hideLoading();
   updateBuffer();
   updateProgressUI();
-  updateSkipIntro();
+  updateSkipButton();
   updateAutoplay();
   saveProgress();
   checkEpisodeCompletion();

@@ -1276,3 +1276,5 @@ select.cols-select {
 @media (prefers-reduced-motion: reduce) {
   .arc-card, .ep-card, .cw-card, .profile-menu, .modal-card, .splash-logo { animation: none; }
 }
+
+#embedded-captions { cursor: default; color: var(--text-dim); }

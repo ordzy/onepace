@@ -37,7 +37,7 @@ async function site(t, hash = '#/', setup = () => {}) {
   let paused = true;
   Object.defineProperties(video, {
     currentSrc: { get() { return this.src; } },
-    duration: { value: 1500 },
+    duration: { value: 1500, configurable: true },
     paused: { get: () => paused }
   });
   video.load = () => { paused = true; video.currentTime = 0; };
@@ -2214,4 +2214,33 @@ test('caption alignment follows the chosen edge at zero and old outline strength
   $('caption-reset').click();
   assert.equal(choice('alignment', 'bottom').getAttribute('aria-pressed'), 'true');
   assert.equal(cues[0].lineAlign, 'end');
+});
+
+test('Fish-Man Island skips only confirmed outros and keeps embedded captions exclusive to FI03', async t => {
+  const { w, video, $, emit } = await site(t, '#/', w => w.localStorage.setItem('onepace.captions', 'on'));
+  const button = $('btn-skip-intro');
+  for (const [ep, start] of [[1, 1775.7], [2, 1641.45], [3, 1566.2], [15, 1624.5]]) {
+    w.playEpisode(29, ep, 'Dub');
+    Object.defineProperty(video, 'duration', { value: start + 90 });
+    emit('loadedmetadata');
+    assert.equal(button.textContent, 'Skip Intro');
+    assert.equal(!!video.querySelector('track'), ep !== 3);
+    assert.equal(hidden($('embedded-captions')), ep !== 3);
+    assert.equal(hidden($('caption-options')), ep === 3);
+    video.currentTime = start - 1;
+    emit('timeupdate');
+    assert.ok(hidden(button));
+    video.currentTime = start;
+    emit('timeupdate');
+    assert.ok(!hidden(button));
+    assert.equal(button.textContent, 'Skip Outro');
+    button.click();
+    assert.equal(video.currentTime, video.duration);
+    assert.ok(hidden(button));
+  }
+  w.playEpisode(29, 4, 'Dub');
+  video.currentTime = video.duration - 30;
+  emit('timeupdate');
+  assert.ok(hidden(button));
+  assert.equal(w.localStorage.getItem('onepace.captions'), 'on');
 });
