@@ -1775,6 +1775,16 @@ test('existing synced checkpoints regain missing durations without moving the pl
   assert.match(doc.querySelector('.cw-time').textContent,/5:00 \/ 27:55/);
 });
 
+test('Post-War follows story order and loads captions for the matching file', async t => {
+  const { w, video } = await site(t, '#/', w => w.localStorage.setItem('onepace.captions', 'on'));
+  // The first upload is Cheer, the sixth episode in story order.
+  for (const [i, id] of ['PW02', 'PW03', 'PW04', 'PW05', 'PW06', 'PW01', 'PW07', 'PW08'].entries()) {
+    w.playEpisode(27, i + 1, 'Dub');
+    assert.equal(new URL(video.src).pathname, '/PostWar/' + id + '.mp4');
+    assert.equal(new URL(video.querySelector('track').src).pathname, '/subtitles/PostWar/' + id + '.en.vtt');
+  }
+});
+
 for (const [arc, season, episode, time, seconds] of [
   ['TASH', 25, 1, '1:38', 98],
   ['Marineford', 26, 1, '2:25', 145],
@@ -1796,7 +1806,22 @@ for (const [arc, season, episode, time, seconds] of [
   });
 }
 
-for (const [season, episode, start, end] of [[24, 1, 63.5, 212], [26, 2, 78.2, 222]]) {
+for (const [season, episode, start, end] of [[24, 1, 63.5, 212], [26, 2, 78.2, 222], [27, 5, 265, 415]]) {
+  test(`manual skip is available only during the intro in ${season}:${episode}`, async t => {
+    const { video, emit, $ } = await site(t, `#/watch/${season}/${episode}/Dub`);
+    const skip = $('btn-skip-intro');
+    emit('loadedmetadata');
+    video.currentTime = start - 0.1;
+    emit('timeupdate');
+    assert.ok(hidden(skip));
+    video.currentTime = start;
+    emit('timeupdate');
+    assert.ok(!hidden(skip));
+    skip.click();
+    assert.equal(video.currentTime, end);
+    assert.ok(hidden(skip));
+  });
+
   test(`auto skip preserves the opening scene in ${season}:${episode}`, async t => {
     const { video, emit, $ } = await site(t, `#/watch/${season}/${episode}/Dub`, w => {
       w.localStorage.setItem('onepace.intro', 'auto');

@@ -3,9 +3,13 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
-const references = { TB01: 150, SA01: 150, ID02: 150, TASH01: 98, MF01: 145, PW01: 150 };
-// Preserve reviewed cut points when the detected theme still starts within a second.
-const reviewed = { ID01: [63.5, 212], MF02: [78.2, 222], MF06: [107, 251], MF10: [170, 315] };
+const references = { TB01: 150, SA01: 150, ID02: 150, TASH01: 98, MF01: 145, PW01: 150, PW07: 150 };
+// Reviewed start, end, and optional tolerance in seconds.
+const reviewed = {
+  ID01: [63.5, 212], MF02: [78.2, 222], MF06: [107, 251], MF10: [170, 315],
+  PW06: [265, 415],
+  PW08: [0, 150, 1.5] // 1.37 seconds of leading silence before the PW07 opening.
+};
 
 export function phrases(vtt, limit = Infinity) {
   const words = [];
@@ -88,7 +92,7 @@ async function scan() {
     const cut = reviewed[name];
     let intro = null;
     if (hit) {
-      const [start, end] = cut && Math.abs(cut[0] - hit.start) <= 1 ? cut : [hit.start, hit.end];
+      const [start, end] = cut && Math.abs(cut[0] - hit.start) <= (cut[2] ?? 1) ? cut : [hit.start, hit.end];
       intro = { start, end };
     }
     console.log(name, intro ? `${intro.start}–${intro.end}s (${hit.name}, ${hit.score} matches)` : 'No known intro — review, skip disabled');
