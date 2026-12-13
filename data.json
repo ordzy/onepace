@@ -3454,7 +3454,9 @@
                                           "anime":  "523-524",
                                           "still":  "/uAvLt7Fh2JPccE8XQ9uiRlT7NZp.jpg",
                                           "manga":  "603-604",
-                                          "url":  null
+                                          "duration":  1865.13,
+                                          "intro": {"start":0,"end":113.213},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI01.mp4"
                                       },
                                       {
                                           "ep":  2,
@@ -3466,7 +3468,9 @@
                                           "anime":  "524-526",
                                           "still":  "/v3bgpT8oDUTY5Z3yUUYVO6ANbx7.jpg",
                                           "manga":  "605-606",
-                                          "url":  null
+                                          "duration":  1730.796,
+                                          "intro": {"start":0,"end":113.213},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI02.mp4"
                                       },
                                       {
                                           "ep":  3,
@@ -3478,7 +3482,9 @@
                                           "anime":  "526-527",
                                           "still":  "/7wiBVphIzWcIaPOBHHF5uQzliHR.jpg",
                                           "manga":  "607-608",
-                                          "url":  null
+                                          "duration":  1656.221,
+                                          "intro": {"start":0,"end":113.213},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI03.mp4"
                                       },
                                       {
                                           "ep":  4,
@@ -3490,7 +3496,9 @@
                                           "anime":  "528-529",
                                           "still":  "/aHfOk25lobdFSR0gGItZHuC0tip.jpg",
                                           "manga":  "609-610",
-                                          "url":  null
+                                          "duration":  1762.958333,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI04.mp4"
                                       },
                                       {
                                           "ep":  5,
@@ -3502,7 +3510,9 @@
                                           "anime":  "530-531",
                                           "still":  "/lAzBOpwp9MkHjio0ojFgs45S2db.jpg",
                                           "manga":  "611-612",
-                                          "url":  null
+                                          "duration":  1673.541667,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI05.mp4"
                                       },
                                       {
                                           "ep":  6,
@@ -3514,7 +3524,9 @@
                                           "anime":  "532-533",
                                           "still":  "/A59Zsju5sRAMTyqgW9MIWtG2LB8.jpg",
                                           "manga":  "613-614",
-                                          "url":  null
+                                          "duration":  1813.25,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI06.mp4"
                                       },
                                       {
                                           "ep":  7,
@@ -3526,7 +3538,9 @@
                                           "anime":  "533-534",
                                           "still":  "/v5Cenbbshcb8LXIrvk55AqsdmyW.jpg",
                                           "manga":  "614-615",
-                                          "url":  null
+                                          "duration":  1113.75,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI07.mp4"
                                       },
                                       {
                                           "ep":  8,
@@ -3538,7 +3552,9 @@
                                           "anime":  "535-537",
                                           "still":  "/tByixXjVrFB8FwAHk0rgIP7l3Q1.jpg",
                                           "manga":  "616-618",
-                                          "url":  null
+                                          "duration":  2688.75,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI08.mp4"
                                       },
                                       {
                                           "ep":  9,
@@ -3550,7 +3566,9 @@
                                           "anime":  "538-539, 541",
                                           "still":  "/lyCKRgpf9r7wXMLUMKyQbP4FRF1.jpg",
                                           "manga":  "619-620",
-                                          "url":  null
+                                          "duration":  2041.708333,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI09.mp4"
                                       },
                                       {
                                           "ep":  10,
@@ -3562,7 +3580,9 @@
                                           "anime":  "540-541",
                                           "still":  "/4Q7BzJr4TwM2VZsxXQpNp2ehEZl.jpg",
                                           "manga":  "621-622",
-                                          "url":  null
+                                          "duration":  2114.083333,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI10.mp4"
                                       },
                                       {
                                           "ep":  11,
@@ -3574,7 +3594,9 @@
                                           "anime":  "543-545",
                                           "still":  "/d5fWH2oT3d9OLDnc5zeCyWJzoa1.jpg",
                                           "manga":  "623-624",
-                                          "url":  null
+                                          "duration":  2139.208333,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI11.mp4"
                                       },
                                       {
                                           "ep":  12,
@@ -3586,7 +3608,9 @@
                                           "anime":  "545-546",
                                           "still":  "/trcR3ON4l8r3UiDwUc1gDwDDn1S.jpg",
                                           "manga":  "625-626",
-                                          "url":  null
+                                          "duration":  2383.166667,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI12.mp4"
                                       },
                                       {
                                           "ep":  13,
@@ -3598,7 +3622,9 @@
                                           "anime":  "547-550",
                                           "still":  "/hw7fIf15kyGFj2PHfds0aHy3G2.jpg",
                                           "manga":  "627-629",
-                                          "url":  null
+                                          "duration":  2141.875,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI13.mp4"
                                       },
                                       {
                                           "ep":  14,
@@ -3610,7 +3636,9 @@
                                           "anime":  "550-551",
                                           "still":  "/y4TaTmKvW5L38PR4vdN54cCYgZA.jpg",
                                           "manga":  "630-631",
-                                          "url":  null
+                                          "duration":  1737.041667,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI14.mp4"
                                       },
                                       {
                                           "ep":  15,
@@ -3622,7 +3650,9 @@
                                           "anime":  "552-553",
                                           "still":  "/dordWa9tnbz1gSgeWLdYe9fnatF.jpg",
                                           "manga":  "632-633",
-                                          "url":  null
+                                          "duration":  1714.538667,
+                                          "intro": {"start":0,"end":113.246},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI15.mp4"
                                       },
                                       {
                                           "ep":  16,
@@ -3634,7 +3664,9 @@
                                           "anime":  "554-556",
                                           "still":  "/4Bfq70bstdoHjpczuets1No9CJj.jpg",
                                           "manga":  "634-635",
-                                          "url":  null
+                                          "duration":  2174.0,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI16.mp4"
                                       },
                                       {
                                           "ep":  17,
@@ -3646,7 +3678,9 @@
                                           "anime":  "556-558",
                                           "still":  "/2Bjw2Lmuep8nrk6OTRzgOjBsqS6.jpg",
                                           "manga":  "636-637",
-                                          "url":  null
+                                          "duration":  1700.875,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI17.mp4"
                                       },
                                       {
                                           "ep":  18,
@@ -3658,7 +3692,9 @@
                                           "anime":  "559-560",
                                           "still":  "/gEPiZNIcozSw0tiJvzSkOmcIUnn.jpg",
                                           "manga":  "638-639",
-                                          "url":  null
+                                          "duration":  1583.416667,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI18.mp4"
                                       },
                                       {
                                           "ep":  19,
@@ -3670,7 +3706,9 @@
                                           "anime":  "561-562",
                                           "still":  "/p8CsLDkD1FfbZzrghIi373Viavr.jpg",
                                           "manga":  "640-641",
-                                          "url":  null
+                                          "duration":  1867.625,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI19.mp4"
                                       },
                                       {
                                           "ep":  20,
@@ -3682,7 +3720,9 @@
                                           "anime":  "563-567",
                                           "still":  "/qF2GsXOcm3GIZtztCIxv8ZaEDmH.jpg",
                                           "manga":  "642-645",
-                                          "url":  null
+                                          "duration":  1828.041667,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI20.mp4"
                                       },
                                       {
                                           "ep":  21,
@@ -3694,7 +3734,9 @@
                                           "anime":  "562-567",
                                           "still":  "/rE9DNJhFQqrQaE625DxaEVA2mQA.jpg",
                                           "manga":  "643-646",
-                                          "url":  null
+                                          "duration":  1769.5,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI21.mp4"
                                       },
                                       {
                                           "ep":  22,
@@ -3706,7 +3748,9 @@
                                           "anime":  "567-569",
                                           "still":  "/Aoj6qJ5LTQWPQ0pqtVWV2Fspc9Y.jpg",
                                           "manga":  "647-649",
-                                          "url":  null
+                                          "duration":  2569.125,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI22.mp4"
                                       },
                                       {
                                           "ep":  23,
@@ -3718,7 +3762,9 @@
                                           "anime":  "570-571",
                                           "still":  "/wHLiCvUhwyaYRz2HoJEugeUxiBN.jpg",
                                           "manga":  "650-651",
-                                          "url":  null
+                                          "duration":  1900.791667,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI23.mp4"
                                       },
                                       {
                                           "ep":  24,
@@ -3730,7 +3776,9 @@
                                           "anime":  "572-573",
                                           "still":  "/ahWpFv9wMUQFJsLDwQVZHPUmYd4.jpg",
                                           "manga":  "652-653",
-                                          "url":  null
+                                          "duration":  1977.541667,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/FishmanIsland/FI24.mp4"
                                       }
                                   ]
                  },

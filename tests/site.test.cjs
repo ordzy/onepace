@@ -1234,7 +1234,7 @@ test('manual completion skips watched cuts, crosses arcs and stops at unavailabl
   doc.querySelector('[data-ep="4"] .ep-watch').click();
   w.renderHome();
   assert.match(doc.querySelector('.cw-card').getAttribute('onclick'), /playEpisode\(24, 1,/);
-  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,27],[27,8,28],[28,3,null]]) {
+  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,27],[27,8,28],[28,3,29],[29,24,null]]) {
     w.renderArc(season);
     doc.querySelector('[data-ep="' + number + '"] .ep-watch').click();
     w.renderHome();
@@ -1792,7 +1792,10 @@ for (const [arc, season, episode, time, seconds] of [
   ['Post-War', 27, 1, '2:30', 150],
   ['Post-War', 27, 8, '2:30', 150],
   ['Return to Sabaody', 28, 2, '1:53.20', 113.2],
-  ['Return to Sabaody', 28, 3, '2:02.87', 122.87]
+  ['Return to Sabaody', 28, 3, '2:02.87', 122.87],
+  ['Fishman Island', 29, 3, '1:53.213', 113.213],
+  ['Fishman Island', 29, 4, '2:30.083', 150.083],
+  ['Fishman Island', 29, 15, '1:53.246', 113.246]
 ]) {
   test(`${arc} episode ${episode} skips to ${time} manually and automatically`, async t => {
     const { w, $, video, emit } = await site(t, `#/watch/${season}/${episode}/Dub`);
