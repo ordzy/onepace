@@ -784,32 +784,15 @@ function dismissDialog(dialog) {
 }
 
 /* ============ Player ============ */
-const INTRO_END_BY_SEASON = new Map([
-  [21, 150], // Thriller Bark
-  [22, 150], // Sabaody Archipelago
-  [23, 150], // Amazon Lily
-  [24, 150], // Impel Down
-  [25, 98], // The Adventures of the Straw Hats
-  [26, 145], // Marineford
-]);
-const INTRO_BY_EPISODE = new Map([
-  ['24:1', { start: 0, end: 212 }], // Impel Down, episode 1
-  ['26:2', { start: 0, end: 222 }], // Marineford, episode 2
-  ['26:6', { start: 107, end: 251 }], // Marineford, episode 6
-  ['26:10', { start: 170, end: 315 }], // Marineford, episode 10
-]);
-
 function pastIntro(item) {
-  return item.time > (introRange(item.season, item.ep).end ?? 5);
-}
-
-function introRange(season = state.currentArc?.season, episode = state.playlist[state.index]?.ep) {
-  return INTRO_BY_EPISODE.get(`${season}:${episode}`) ?? { start: 0, end: INTRO_END_BY_SEASON.get(season) };
+  const arc = state.data.arcs.find(a => a.season === item.season);
+  const episode = arc?.episodes.find(e => e.ep === item.ep && e.lang === item.lang);
+  return item.time > (episode?.intro?.end ?? 5);
 }
 
 let previousIntroTime = 0;
 function updateSkipIntro() {
-  const { start, end } = introRange();
+  const { start, end } = state.playlist[state.index]?.intro ?? {};
   const time = video.currentTime;
   const inIntro = time >= start && time < end && end < video.duration;
   // Only auto-skip when playback crosses the start, so a seek into the intro sticks.
@@ -856,14 +839,13 @@ function playingEpisode(ep) {
 
 function openPlayer(startAt, retry = false) {
   // Explicit restart and saved positions both take precedence over automatic intro skipping.
-  const intro = introRange();
-  state.startAt = startAt ?? (preferences.intro === 'auto' && !intro.start ? intro.end : 0);
+  const ep = state.playlist[state.index];
+  state.startAt = startAt ?? (preferences.intro === 'auto' && ep.intro?.start === 0 ? ep.intro.end : 0);
   previousIntroTime = state.startAt ?? 0;
   overlay.classList.remove('hidden');
   overlay.classList.remove('controls-hidden');
   $('player-notices').appendChild($('sync-notices'));
   setPlayerInfoVisible(false);
-  const ep = state.playlist[state.index];
   const want = `#/watch/${state.currentArc.season}/${ep.ep}/${ep.lang}`;
   if (!location.hash.startsWith('#/watch/')) {
     state.prevHash = location.hash || '#/';

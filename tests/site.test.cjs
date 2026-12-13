@@ -452,9 +452,13 @@ test('all playable episodes support direct selection, picker order and intro pre
       assert.equal(video.src, ep.url);
       assert.equal($('btn-prev').disabled, i === 0);
       assert.equal($('btn-next').disabled, i === playable.length - 1);
-      if ([21,22,23,24].includes(arc.season)) {
-        $('btn-skip-intro').click();
-        assert.equal(video.currentTime, arc.season === 24 && ep.ep === 1 ? 212 : 150);
+      const button = $('btn-skip-intro');
+      assert.equal(hidden(button), ep.intro?.start !== 0);
+      if (ep.intro) {
+        video.currentTime = ep.intro.start;
+        emit('timeupdate');
+        button.click();
+        assert.equal(video.currentTime, ep.intro.end);
       }
       count++;
     }
@@ -603,7 +607,7 @@ test('resume and start over override auto-skip in the details and picker', async
   assert.equal(video.currentTime, 90);
   w.playIndex(0);
   emit('loadedmetadata');
-  assert.equal(video.currentTime, 212);
+  assert.equal(video.currentTime, 0);
   $('player-episodes').click();
   const row = doc.querySelectorAll('.episode-play')[1];
   assert.match(row.textContent, /6% played/);
@@ -691,11 +695,11 @@ test('player settings persist across loads, respect playable audio and keep manu
   assert.equal(w.sortedEps(tracks, 'all')[1].lang, 'Dub');
   emit('loadedmetadata');
   assert.equal(video.playbackRate, 1.5);
-  assert.equal(video.currentTime, 212);
-  video.currentTime = 5;
+  assert.equal(video.currentTime, 0);
+  video.currentTime = 95;
   emit('seeked');
   emit('timeupdate');
-  assert.equal(video.currentTime, 5);
+  assert.equal(video.currentTime, 95);
   assert.ok(!hidden($('btn-skip-intro')));
   w.playIndex(1);
   emit('loadedmetadata');
@@ -1386,7 +1390,7 @@ test('Settings carries appearance, library and playback choices across routes an
   next.$('settings-close').click();
   next.w.playEpisode(24,1,'Dub',true);
   next.emit('loadedmetadata');
-  assert.equal(next.video.currentTime,212);
+  assert.equal(next.video.currentTime,0);
 });
 
 test('caption preview, player and loaded WebVTT cues share style and height', async t => {
@@ -1774,7 +1778,6 @@ test('existing synced checkpoints regain missing durations without moving the pl
 for (const [arc, season, episode, time, seconds] of [
   ['TASH', 25, 1, '1:38', 98],
   ['Marineford', 26, 1, '2:25', 145],
-  ['Marineford', 26, 2, '3:42', 222],
   ['Marineford', 26, 3, '2:25', 145]
 ]) {
   test(`${arc} episode ${episode} skips to ${time} manually and automatically`, async t => {
@@ -1790,6 +1793,53 @@ for (const [arc, season, episode, time, seconds] of [
     assert.equal(video.currentTime, seconds);
   });
 }
+
+for (const [season, episode, start, end] of [[24, 1, 63.5, 212], [26, 2, 78.2, 222]]) {
+  test(`auto skip preserves the opening scene in ${season}:${episode}`, async t => {
+    const { video, emit, $ } = await site(t, `#/watch/${season}/${episode}/Dub`, w => {
+      w.localStorage.setItem('onepace.intro', 'auto');
+    });
+    emit('loadedmetadata');
+    assert.equal(video.currentTime, 0);
+    video.currentTime = start - 0.1;
+    emit('timeupdate');
+    assert.equal(video.currentTime, start - 0.1);
+    assert.ok(hidden($('btn-skip-intro')));
+    video.currentTime = start + 0.1;
+    emit('timeupdate');
+    assert.equal(video.currentTime, end);
+  });
+}
+
+test('an unmatched intro disables skipping even with auto skip enabled', async t => {
+  const { w, video, emit, $ } = await site(t, '#/arc/26', w => {
+    w.localStorage.setItem('onepace.intro', 'auto');
+  });
+  const ep = catalog.arcs.find(a => a.season === 26).episodes[0];
+  const original = ep.intro;
+  try {
+    ep.intro = null;
+    w.playEpisode(26, 1, 'Dub');
+    emit('loadedmetadata');
+    assert.equal(video.currentTime, 0);
+    video.currentTime = 10;
+    emit('timeupdate');
+    assert.equal(video.currentTime, 10);
+    assert.ok(hidden($('btn-skip-intro')));
+  } finally { ep.intro = original; }
+});
+
+test('subtitle matching distinguishes a delayed song from dialogue and a short repeated chorus', async () => {
+  const { detect, phrases } = await import('../scripts/scan-intros.mjs');
+  const song = offset => Array.from({ length: 20 }, (_, i) =>
+    '00:' + String(i + offset).padStart(2, '0') + '.000 --> 00:59.000\nline ' +
+    String.fromCharCode(97 + i) + ' in the song').join('\n\n');
+  const themes = [{ name: 'test', duration: 20, sample: phrases(song(0)) }];
+  assert.equal(detect(phrases(song(30)), themes).start, 30);
+  assert.equal(detect(phrases(song(0)), themes).start, 0);
+  assert.equal(detect(phrases(song(0), 8), themes), null);
+  assert.equal(detect(phrases(song(0).replaceAll('song', 'dialogue').replaceAll('line', 'other')), themes), null);
+});
 
 test('Marineford 6 preserves the cold open and skips only 1:47–4:11', async t => {
   const { w, $, video, emit } = await site(t, '#/watch/26/6/Dub');

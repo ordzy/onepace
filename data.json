@@ -2281,6 +2281,7 @@
                                           "still":  "/8gOlFxzGBeEAWKtLk307D3641da.jpg",
                                           "manga":  "442-443",
                                           "duration":  1767.0,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB01.mp4"
                                       },
                                       {
@@ -2294,6 +2295,7 @@
                                           "still":  "/7gVCtqiABYCY0maMrqcRamPYjTf.jpg",
                                           "manga":  "444-445",
                                           "duration":  1506.875,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB02.mp4"
                                       },
                                       {
@@ -2307,6 +2309,7 @@
                                           "still":  "/kNuEnlwIq4vEkLKTKrm8LNt8hsB.jpg",
                                           "manga":  "446-448",
                                           "duration":  2235.041667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB03.mp4"
                                       },
                                       {
@@ -2320,6 +2323,7 @@
                                           "still":  "/nzsm1NmVMK7W08RQ83ks3ZZxjam.jpg",
                                           "manga":  "449-450",
                                           "duration":  1468.541667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB04.mp4"
                                       },
                                       {
@@ -2333,6 +2337,7 @@
                                           "still":  "/u08AaM5Sw38FFMrZEqGxMunHRW9.jpg",
                                           "manga":  "451-452",
                                           "duration":  1135.625,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB05.mp4"
                                       },
                                       {
@@ -2346,6 +2351,7 @@
                                           "still":  "/sTuaJcvDUhDcZYdBeLATwJE396q.jpg",
                                           "manga":  "453-454",
                                           "duration":  1391.166667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB06.mp4"
                                       },
                                       {
@@ -2359,6 +2365,7 @@
                                           "still":  "/hCmRcIKzN3eXomUbkYiQUukl2iv.jpg",
                                           "manga":  "455-456",
                                           "duration":  1611.166667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB07.mp4"
                                       },
                                       {
@@ -2372,6 +2379,7 @@
                                           "still":  "/6C41EeWPotxX3BliQlXpKSxr9JT.jpg",
                                           "manga":  "457-458",
                                           "duration":  1380.916667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB08.mp4"
                                       },
                                       {
@@ -2385,6 +2393,7 @@
                                           "still":  "/pPGuFSxGknz4V2q6UOkDf3nOAe9.jpg",
                                           "manga":  "459-460",
                                           "duration":  1712.0,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB09.mp4"
                                       },
                                       {
@@ -2398,6 +2407,7 @@
                                           "still":  "/sk0u2n5Dnaufjs5jpkHOQF7IrQ6.jpg",
                                           "manga":  "461-462",
                                           "duration":  1451.875,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB10.mp4"
                                       },
                                       {
@@ -2411,6 +2421,7 @@
                                           "still":  "/kNdyWR20SiijVPwzBy2KeJXxLaE.jpg",
                                           "manga":  "463-464",
                                           "duration":  1413.791667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB11.mp4"
                                       },
                                       {
@@ -2424,6 +2435,7 @@
                                           "still":  "/y0uXfqiLyC44LbJ1FgwQ2uMOVWj.jpg",
                                           "manga":  "465-466",
                                           "duration":  1390.541667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB12.mp4"
                                       },
                                       {
@@ -2437,6 +2449,7 @@
                                           "still":  "/fbxj0tKS7wUs1PzfTKncHaQBDVN.jpg",
                                           "manga":  "467-468",
                                           "duration":  1255.291667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB13.mp4"
                                       },
                                       {
@@ -2450,6 +2463,7 @@
                                           "still":  "/bJG3l5mjiy6lmqPoRIzE2yiseTI.jpg",
                                           "manga":  "469-470",
                                           "duration":  1285.625,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB14.mp4"
                                       },
                                       {
@@ -2463,6 +2477,7 @@
                                           "still":  "/3IpUAcxv16g9EjIwDSJ7mpyJRat.jpg",
                                           "manga":  "471-472",
                                           "duration":  1322.916667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB15.mp4"
                                       },
                                       {
@@ -2476,6 +2491,7 @@
                                           "still":  "/1QzthpyB1Zuno1Of7KXMDATv5gN.jpg",
                                           "manga":  "473-474",
                                           "duration":  1496.375,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB16.mp4"
                                       },
                                       {
@@ -2489,6 +2505,7 @@
                                           "still":  "/1PyJUjahTEhkce7gbrg3tyV6Rlh.jpg",
                                           "manga":  "475-476",
                                           "duration":  1444.375,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB17.mp4"
                                       },
                                       {
@@ -2502,6 +2519,7 @@
                                           "still":  "/jtV4KpbuNUCGcGdLyJkDoIx8knm.jpg",
                                           "manga":  "477-479",
                                           "duration":  1477.416667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB18.mp4"
                                       },
                                       {
@@ -2515,6 +2533,7 @@
                                           "still":  "/Akw23lXf4ePfTDWenaRP918Jey7.jpg",
                                           "manga":  "480-482",
                                           "duration":  1826.416667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB19.mp4"
                                       },
                                       {
@@ -2528,6 +2547,7 @@
                                           "still":  "/6kBhCZ6Qm77PW1HIniFuQNKeurz.jpg",
                                           "manga":  "483-485",
                                           "duration":  2107.541667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB20.mp4"
                                       },
                                       {
@@ -2541,6 +2561,7 @@
                                           "still":  "/1wEWx6GxQv5Gw17XeAN8y5aKAik.jpg",
                                           "manga":  "486-487",
                                           "duration":  2135.166667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB21.mp4"
                                       },
                                       {
@@ -2554,6 +2575,7 @@
                                           "still":  "/gkoqnqhelcf2Y8wMwwLjFyUsXGP.jpg",
                                           "manga":  "488-489",
                                           "duration":  1490.25,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ThrillerBark/TB22.mp4"
                                       }
                                   ]
@@ -2576,6 +2598,7 @@
                                           "still":  "/iiD0JUK5miTPgxgOljUKvlzrBHV.jpg",
                                           "manga":  "490-491",
                                           "duration":  1885.625,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/SabaodyArchipelago/SA01.mp4"
                                       },
                                       {
@@ -2589,6 +2612,7 @@
                                           "still":  "/wZMJG6dmlDFjXHIyePvNFTV1kcV.jpg",
                                           "manga":  "492-493",
                                           "duration":  1528.083333,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/SabaodyArchipelago/SA02.mp4"
                                       },
                                       {
@@ -2602,6 +2626,7 @@
                                           "still":  "/hfmqGVQSTlmYj025uX0cwyePERg.jpg",
                                           "manga":  "494-495",
                                           "duration":  1488.875,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/SabaodyArchipelago/SA03.mp4"
                                       },
                                       {
@@ -2615,6 +2640,7 @@
                                           "still":  "/dpKZWjCh9LYQ2lmhEuQo8Z0Z7ZA.jpg",
                                           "manga":  "496-497",
                                           "duration":  1952.25,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/SabaodyArchipelago/SA04.mp4"
                                       },
                                       {
@@ -2628,6 +2654,7 @@
                                           "still":  "/nxaqiUl9plSmaJQ8QTrqe4uOSxb.jpg",
                                           "manga":  "498-500",
                                           "duration":  2697.5,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/SabaodyArchipelago/SA05.mp4"
                                       },
                                       {
@@ -2641,6 +2668,7 @@
                                           "still":  "/dxli08uN7WyuEhYRD5EOVJfajsy.jpg",
                                           "manga":  "501-502",
                                           "duration":  1769.0,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/SabaodyArchipelago/SA06.mp4"
                                       },
                                       {
@@ -2654,6 +2682,7 @@
                                           "still":  "/9EbgcSYr0xpr923lrcHfm7ueixJ.jpg",
                                           "manga":  "503-504",
                                           "duration":  1562.041667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/SabaodyArchipelago/SA07.mp4"
                                       },
                                       {
@@ -2667,6 +2696,7 @@
                                           "still":  "/vLw6R4UjDXJXvoxHHeS9MwPWaBf.jpg",
                                           "manga":  "505-506",
                                           "duration":  1504.291667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/SabaodyArchipelago/SA08.mp4"
                                       },
                                       {
@@ -2680,6 +2710,7 @@
                                           "still":  "/h3APQXFdO62UcXJb065imzf0ypr.jpg",
                                           "manga":  "507-508",
                                           "duration":  1409.625,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/SabaodyArchipelago/SA09.mp4"
                                       },
                                       {
@@ -2693,6 +2724,7 @@
                                           "still":  "/rtr3g4vd32s3erV8zg89ZiAjXQM.jpg",
                                           "manga":  "509-511",
                                           "duration":  1880.708333,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/SabaodyArchipelago/SA10.mp4"
                                       },
                                       {
@@ -2706,6 +2738,7 @@
                                           "still":  "/6NjerXtdiFVn6tOCDhk9czZapCq.jpg",
                                           "manga":  "512-513",
                                           "duration":  1485.583333,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/SabaodyArchipelago/SA11.mp4"
                                       }
                                   ]
@@ -2728,6 +2761,7 @@
                                           "still":  "/x73CPhIvzFXFtbWdOU8LEm7ZCkk.jpg",
                                           "manga":  "514-515",
                                           "duration":  1639.916667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/AmazonLily/AL01.mp4"
                                       },
                                       {
@@ -2741,6 +2775,7 @@
                                           "still":  "/43S4EHV9rfzjE5C9RYBnEEBhu3t.jpg",
                                           "manga":  "516-517",
                                           "duration":  1627.208333,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/AmazonLily/AL02.mp4"
                                       },
                                       {
@@ -2754,6 +2789,7 @@
                                           "still":  "/knavDSd3Mr6JO8FJG1BCCp8Gxcf.jpg",
                                           "manga":  "518-519",
                                           "duration":  1440.791667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/AmazonLily/AL03.mp4"
                                       },
                                       {
@@ -2767,6 +2803,7 @@
                                           "still":  "/AfRKQXFNvwtOm7NCYezJ2wKx3pv.jpg",
                                           "manga":  "520-522",
                                           "duration":  2325.458333,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/AmazonLily/AL04.mp4"
                                       },
                                       {
@@ -2780,6 +2817,7 @@
                                           "still":  "/q6Eeh3xnM2elZY1031X9c2pVDSD.jpg",
                                           "manga":  "523-524",
                                           "duration":  1731.708333,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/AmazonLily/AL05.mp4"
                                       }
                                   ]
@@ -2802,6 +2840,7 @@
                                           "still":  "/u0x1gvMzP3ugMoLA7TbKPLS5QQj.jpg",
                                           "manga":  "525-526",
                                           "duration":  1675.875,
+                                          "intro": {"start":63.5,"end":212},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ImpelDown/ID01.mp4"
                                       },
                                       {
@@ -2815,6 +2854,7 @@
                                           "still":  "/p5PXZCu21bUyrkrbACvlCXiaz2a.jpg",
                                           "manga":  "527-528",
                                           "duration":  1647.458333,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ImpelDown/ID02.mp4"
                                       },
                                       {
@@ -2828,6 +2868,7 @@
                                           "still":  "/fDdcdt7UuvQ4IWeodyTNAZgzLXR.jpg",
                                           "manga":  "529-531",
                                           "duration":  2479.458333,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ImpelDown/ID03.mp4"
                                       },
                                       {
@@ -2841,6 +2882,7 @@
                                           "still":  "/gtpCpp1JtVf0RMo93lNhna15c5u.jpg",
                                           "manga":  "532-533",
                                           "duration":  1744.416667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ImpelDown/ID04.mp4"
                                       },
                                       {
@@ -2854,6 +2896,7 @@
                                           "still":  "/pxkvVsheDzsZfJEL8CRo81ZvHDJ.jpg",
                                           "manga":  "534-536",
                                           "duration":  2267.625,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ImpelDown/ID05.mp4"
                                       },
                                       {
@@ -2867,6 +2910,7 @@
                                           "still":  "/tHsAPYhp8t0TD0YubeTkcUkKpTR.jpg",
                                           "manga":  "537-538",
                                           "duration":  2083.125,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ImpelDown/ID06.mp4"
                                       },
                                       {
@@ -2880,6 +2924,7 @@
                                           "still":  "/3JT1D7nqv2ZlGkz9KyECNd81ewQ.jpg",
                                           "manga":  "539-540",
                                           "duration":  1859.791667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ImpelDown/ID07.mp4"
                                       },
                                       {
@@ -2893,6 +2938,7 @@
                                           "still":  "/mf31yBBiHstwlYmIzwz8O3OHFbG.jpg",
                                           "manga":  "541-543",
                                           "duration":  2392.666667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ImpelDown/ID08.mp4"
                                       },
                                       {
@@ -2906,6 +2952,7 @@
                                           "still":  "/9cAdtQwhW8nDUvQ1ByY7Z0Iz7Zm.jpg",
                                           "manga":  "544-546",
                                           "duration":  2444.791667,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ImpelDown/ID09.mp4"
                                       },
                                       {
@@ -2919,6 +2966,7 @@
                                           "still":  "/2VbBEZKxyKgT7VumzbBo15a4k1b.jpg",
                                           "manga":  "547-548",
                                           "duration":  1744.333333,
+                                          "intro": {"start":0,"end":150},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/ImpelDown/ID10.mp4"
                                       }
                                   ]
@@ -2941,6 +2989,7 @@
                                           "still":  "/oQAXt52b7EmIieFARmB0IgdaE9L.jpg",
                                           "manga":  "543-560",
                                           "duration":  1384.516467,
+                                          "intro": {"start":0,"end":98},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/TheAdventuresOfTheStrawHats/TASH01.mp4"
                                       }
                                   ]
@@ -2963,6 +3012,7 @@
                                           "still":  "/nSvKZ5FM0efhki6rHdX3NJgQeSY.jpg",
                                           "manga":  "549-550",
                                           "duration":  1876.791667,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF01.mp4"
                                       },
                                       {
@@ -2976,6 +3026,7 @@
                                           "still":  "/vBjZkSgD3RbIQ8FYYTZMwJ4bM81.jpg",
                                           "manga":  "551-552",
                                           "duration":  2052.75,
+                                          "intro": {"start":78.2,"end":222},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF02.mp4"
                                       },
                                       {
@@ -2989,6 +3040,7 @@
                                           "still":  "/qD5iqKJCZco6JjdvwKpbxOx1As8.jpg",
                                           "manga":  "553-554",
                                           "duration":  1117.666667,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF03.mp4"
                                       },
                                       {
@@ -3002,6 +3054,7 @@
                                           "still":  "/tjlkhqU5nszMgHDBcPN3Javb84v.jpg",
                                           "manga":  "555-556",
                                           "duration":  1504.416667,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF04.mp4"
                                       },
                                       {
@@ -3015,6 +3068,7 @@
                                           "still":  "/sHDdeUEykblibQxhWM3P5CoAZGU.jpg",
                                           "manga":  "557-558",
                                           "duration":  1643.5,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF05.mp4"
                                       },
                                       {
@@ -3028,6 +3082,7 @@
                                           "still":  "/q3OwApZdlGh05Z06jxoxtrlgDQe.jpg",
                                           "manga":  "559-560",
                                           "duration":  1590.041667,
+                                          "intro": {"start":107,"end":251},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF06.mp4"
                                       },
                                       {
@@ -3041,6 +3096,7 @@
                                           "still":  "/hw5tulStQ9uZfGz6cmcaB7zbn2H.jpg",
                                           "manga":  "561-562",
                                           "duration":  1758.833333,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF07.mp4"
                                       },
                                       {
@@ -3054,6 +3110,7 @@
                                           "still":  "/2w2mpKBrPg2vdzETowpgzrzSxCd.jpg",
                                           "manga":  "563-564",
                                           "duration":  1728.625,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF08.mp4"
                                       },
                                       {
@@ -3067,6 +3124,7 @@
                                           "still":  "/E9gxB0sxwC6sEwPOfg4FnpR9uD.jpg",
                                           "manga":  "565-566",
                                           "duration":  1600.541667,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF09.mp4"
                                       },
                                       {
@@ -3080,6 +3138,7 @@
                                           "still":  "/zyMeePPWStlefnVXqC5vmYHC0E8.jpg",
                                           "manga":  "567",
                                           "duration":  887.625,
+                                          "intro": {"start":170,"end":315},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF10.mp4"
                                       },
                                       {
@@ -3093,6 +3152,7 @@
                                           "still":  "/uBtpgjCQHjEsV8r1YSLNDJioV4h.jpg",
                                           "manga":  "568-569",
                                           "duration":  1556.916667,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF11.mp4"
                                       },
                                       {
@@ -3106,6 +3166,7 @@
                                           "still":  "/hsU76HXVujGHy8aKa0eGSHJBbTa.jpg",
                                           "manga":  "570-571",
                                           "duration":  1513.666667,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF12.mp4"
                                       },
                                       {
@@ -3119,6 +3180,7 @@
                                           "still":  "/ypsvj47Lc0EZjkf6sebjhVidxqs.jpg",
                                           "manga":  "572-573",
                                           "duration":  1638.958333,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF13.mp4"
                                       },
                                       {
@@ -3132,6 +3194,7 @@
                                           "still":  "/xyEuRpaBQdNr354U8tfNOXdkpgo.jpg",
                                           "manga":  "574",
                                           "duration":  1144.166667,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF14.mp4"
                                       },
                                       {
@@ -3145,6 +3208,7 @@
                                           "still":  "/lFnFztXdqWvXONXpYxx6koHiLEI.jpg",
                                           "manga":  "575-576",
                                           "duration":  1854.125,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF15.mp4"
                                       },
                                       {
@@ -3158,6 +3222,7 @@
                                           "still":  "/kh4K6uUjjXlv49k0vXVTMSi02Bh.jpg",
                                           "manga":  "577-578",
                                           "duration":  1616.583333,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF16.mp4"
                                       },
                                       {
@@ -3171,6 +3236,7 @@
                                           "still":  "/3tkNhXofjNwdnkRcgRr2VPPBt6u.jpg",
                                           "manga":  "579-580",
                                           "duration":  1598.541667,
+                                          "intro": {"start":0,"end":145},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Marineford/MF17.mp4"
                                       }
                                   ]
