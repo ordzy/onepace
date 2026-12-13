@@ -402,7 +402,7 @@ function continueCard(item) {
   const arc = state.data.arcs.find(a => a.season === item.season);
   const ep = arc.episodes.find(e => e.ep === item.ep && e.lang === item.lang);
   const elapsed = fmt(item.time);
-  const remaining = item.duration ? fmt(Math.max(0, item.duration - item.time)) : '--:--';
+  const total = item.duration ? fmt(item.duration) : '--:--';
   const args = `${item.season}, ${item.ep}, '${item.lang}'`;
   return `<div class="cw-card" tabindex="0" role="group" onclick="playEpisode(${args}, true)">
     ${episodeImage(arc, ep, 'cw-image')}
@@ -414,7 +414,7 @@ function continueCard(item) {
       <div class="cw-stats">
         <span class="cw-number">EP ${item.ep}/${uniqueEps(arc)}</span>
         <div class="cw-progress"><div class="cw-progress-fill" style="width:${item.pct}%"></div></div>
-        <span class="cw-time" title="Elapsed / remaining">${isUpNext(item) ? 'Up next' : elapsed + ' / ' + remaining}</span>
+        <span class="cw-time" title="Elapsed / total">${isUpNext(item) ? 'Up next' : elapsed + ' / ' + total}</span>
       </div>
     </div>
   </div>`;
@@ -1939,29 +1939,69 @@ function inPiP() {
 }
 
 async function exitPiP() {
-  if (document.pictureInPictureElement === video) return document.exitPictureInPicture();
+  if (document.pictureInPictureElement === video && document.exitPictureInPicture) return document.exitPictureInPicture();
   video.webkitSetPresentationMode('inline');
 }
 
+let pipCheck;
 function updatePiP() {
+  clearTimeout(pipCheck);
   $('btn-pip').setAttribute('aria-pressed', String(inPiP()));
 }
 
+function watchPiPRequest(attempt) {
+  clearTimeout(pipCheck);
+  if (!inPiP()) pipCheck = setTimeout(() => offerNativePiP(attempt), 2000);
+}
+
+function offerNativePiP(attempt) {
+  if (attempt !== mediaAttempt || overlay.classList.contains('hidden') || inPiP()) return;
+  if (!video.webkitEnterFullscreen) return showToast('Picture in Picture did not start.');
+  const toast = showToast('Try the PiP button in the native player. ');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn btn-secondary';
+  button.style.pointerEvents = 'auto';
+  button.textContent = 'Open player';
+  button.onclick = () => {
+    toast.remove();
+    if (attempt !== mediaAttempt || overlay.classList.contains('hidden') || inPiP()) return;
+    try { video.webkitEnterFullscreen(); }
+    catch { showToast('Native playback is unavailable.'); }
+  };
+  toast.appendChild(button);
+}
+
 async function togglePiP() {
+  const attempt = mediaAttempt;
   try {
     if (inPiP()) return await exitPiP();
     if (!video.readyState) return showToast('Wait for the video to load before starting Picture in Picture.');
-    // Use WebKit directly while the tap is still active on iOS.
+    // Request directly on the tap. The standard API reports failures, unlike the legacy setter.
     let failure;
-    if (video.webkitSetPresentationMode && video.webkitSupportsPresentationMode?.('picture-in-picture')) {
-      try {
-        video.webkitSetPresentationMode('picture-in-picture');
-        return;
-      } catch (err) { failure = err; }
-    }
     if (video.requestPictureInPicture && document.pictureInPictureEnabled !== false) {
-      return await video.requestPictureInPicture();
+      try {
+        const request = video.requestPictureInPicture();
+        watchPiPRequest(attempt);
+        await request;
+        return;
+      } catch (err) {
+        if (attempt !== mediaAttempt) return;
+        clearTimeout(pipCheck);
+        failure = err;
+      }
     }
+    if (attempt !== mediaAttempt || overlay.classList.contains('hidden') || inPiP()) return;
+    if (video.webkitSetPresentationMode && failure?.name !== 'SecurityError') {
+      try {
+        if (!video.webkitSupportsPresentationMode || video.webkitSupportsPresentationMode('picture-in-picture')) {
+          video.webkitSetPresentationMode('picture-in-picture');
+          watchPiPRequest(attempt);
+          return;
+        }
+      } catch (err) { failure ??= err; }
+    }
+    if (video.webkitEnterFullscreen && failure?.name !== 'SecurityError') return offerNativePiP(attempt);
     if (failure) throw failure;
     showToast('Picture in Picture is disabled or unsupported in this browser.');
   } catch (err) {
@@ -3029,6 +3069,7 @@ function showToast(msg, target = 'toast-container') {
     t.style.opacity = '0';
     setTimeout(() => t.remove(), 300);
   }, 4000);
+  return t;
 }
 
 /* ============ Boot ============ */

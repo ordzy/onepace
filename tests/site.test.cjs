@@ -1494,7 +1494,7 @@ test('completed cuts stay hidden until actual replay exceeds five percent, exclu
   assert.equal(doc.querySelector('.cw-card'),null);
 });
 
-test('Continue Watching shows the first episode still, title and elapsed / remaining time', async t => {
+test('Continue Watching shows the first episode still, title and elapsed / total time', async t => {
   const {w,doc} = await site(t);
   const arc = catalog.arcs.find(a => a.season === 24);
   const ep = arc.episodes[0];
@@ -1505,7 +1505,7 @@ test('Continue Watching shows the first episode still, title and elapsed / remai
   w.renderHome();
   assert.equal(doc.querySelector('.cw-title').textContent,ep.title);
   assert.equal(doc.querySelector('.cw-arc').textContent,arc.name);
-  assert.equal(doc.querySelector('.cw-time').textContent,'5:20 / 19:40');
+  assert.equal(doc.querySelector('.cw-time').textContent,'5:20 / 25:00');
   assert.equal(doc.querySelector('.cw-number').textContent,'EP 1/10');
   assert.equal(doc.querySelector('.cw-play, .section-sub'),null);
   const image = doc.querySelector('.cw-image');
@@ -1767,7 +1767,7 @@ test('existing synced checkpoints regain missing durations without moving the pl
   assert.equal(w.getCW()['24:1:Dub'].duration,catalog.arcs.find(a=>a.season===24).episodes[0].duration);
   assert.equal(w.getCW()['24:1:Dub'].time,300);
   assert.equal(w.getCW()['24:2:Dub'].duration,null);
-  assert.match(doc.querySelector('.cw-time').textContent,/5:00 \/ 22:55/);
+  assert.match(doc.querySelector('.cw-time').textContent,/5:00 \/ 27:55/);
 });
 
 for (const [arc, season, episode, time, seconds] of [
@@ -1887,8 +1887,6 @@ test('PWA recovery keeps CORS for a connected Web Audio source even at normal ga
 test('PiP uses native WebKit presentation on the tap and tracks inline return', async t => {
   const { video, $, emit } = await site(t, '#/watch/24/1/Dub');
   Object.defineProperty(video, 'readyState', { value: 4 });
-  let standardCalls = 0;
-  video.requestPictureInPicture = async () => { standardCalls++; };
   video.webkitSupportsPresentationMode = mode => mode === 'picture-in-picture';
   video.webkitSetPresentationMode = mode => {
     video.webkitPresentationMode = mode;
@@ -1900,10 +1898,54 @@ test('PiP uses native WebKit presentation on the tap and tracks inline return', 
   $('btn-pip').click();
   assert.equal(video.webkitPresentationMode, 'inline');
   assert.equal($('btn-pip').getAttribute('aria-pressed'), 'false');
-  assert.equal(standardCalls, 0);
 });
 
-test('PiP falls back to standard playback and explains a browser rejection', async t => {
+test('PiP requests standard presentation on tap when both APIs exist', async t => {
+  const { video, $, doc, emit } = await site(t, '#/watch/24/1/Dub');
+  Object.defineProperty(video, 'readyState', { value: 4 });
+  let legacyCalls = 0;
+  video.webkitSupportsPresentationMode = () => true;
+  video.webkitSetPresentationMode = () => { legacyCalls++; };
+  video.requestPictureInPicture = async () => {
+    doc.pictureInPictureElement = video;
+    emit('enterpictureinpicture');
+  };
+  doc.exitPictureInPicture = async () => {
+    doc.pictureInPictureElement = null;
+    emit('leavepictureinpicture');
+  };
+  $('btn-pip').click();
+  assert.equal($('btn-pip').getAttribute('aria-pressed'), 'true');
+  $('btn-pip').click();
+  assert.equal($('btn-pip').getAttribute('aria-pressed'), 'false');
+  assert.equal(legacyCalls, 0);
+});
+
+for (const mode of ['pending standard request', 'silent WebKit failure']) {
+  test(`iOS PWA offers native controls after a ${mode}`, async t => {
+    const { video, $, w } = await site(t, '#/watch/24/1/Dub', w => { w.navigator.standalone = true; });
+    Object.defineProperty(video, 'readyState', { value: 4 });
+    let check, opened = false;
+    const schedule = w.setTimeout;
+    w.setTimeout = (fn, ms) => {
+      if (ms !== 2000) return schedule(fn, ms);
+      check = fn;
+    };
+    video.requestPictureInPicture = async () => {
+      if (mode === 'pending standard request') return new Promise(() => {});
+      throw new w.DOMException('', 'NotSupportedError');
+    };
+    video.webkitSetPresentationMode = () => {};
+    video.webkitEnterFullscreen = () => { opened = true; };
+    $('btn-pip').click();
+    await tick();
+    check();
+    $('toast-container').querySelector('button').click();
+    assert.ok(opened);
+  });
+}
+
+test('PiP explains a browser permissions rejection', async t => {
   const { video, $, key, w } = await site(t, '#/watch/24/1/Dub');
   Object.defineProperty(video, 'readyState', { value: 4 });
   video.webkitSupportsPresentationMode = () => true;
