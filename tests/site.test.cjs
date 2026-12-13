@@ -1234,7 +1234,7 @@ test('manual completion skips watched cuts, crosses arcs and stops at unavailabl
   doc.querySelector('[data-ep="4"] .ep-watch').click();
   w.renderHome();
   assert.match(doc.querySelector('.cw-card').getAttribute('onclick'), /playEpisode\(24, 1,/);
-  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,null]]) {
+  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,27],[27,8,null]]) {
     w.renderArc(season);
     doc.querySelector('[data-ep="' + number + '"] .ep-watch').click();
     w.renderHome();

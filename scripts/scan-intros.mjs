@@ -61,19 +61,29 @@ async function scan() {
       const url = new URL(ep.url);
       url.pathname = '/subtitles' + url.pathname.replace(/\.mp4$/i, '.en.vtt');
       const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      // S3 can return 403 for a missing object when the viewer cannot list the bucket.
+      if (response.status === 403 || response.status === 404) {
+        console.warn(id(ep), 'Captions unavailable (' + response.status + '), keeping existing timing');
+        return;
+      }
       if (!response.ok) throw new Error(url + ' returned ' + response.status);
       const text = await response.text();
       if (!text.startsWith('WEBVTT') || phrases(text).size < 20) throw new Error('Invalid captions for ' + id(ep));
       tracks.set(id(ep), text);
     }));
   }
-  const themes = Object.entries(references).map(([name, duration]) => ({
-    name, duration, sample: phrases(tracks.get(name), duration - 5)
-  }));
+  const themes = Object.entries(references)
+    .filter(([name]) => tracks.has(name))
+    .map(([name, duration]) => ({ name, duration, sample: phrases(tracks.get(name), duration - 5) }));
   const results = new Map();
   for (const ep of episodes) {
     const name = id(ep);
+    if (!tracks.has(name)) continue;
     const hit = detect(phrases(tracks.get(name)), themes);
+    if (!hit && themes.length < Object.keys(references).length) {
+      console.warn(name, 'Incomplete reference set, keeping existing timing');
+      continue;
+    }
     const cut = reviewed[name];
     let intro = null;
     if (hit) {
@@ -87,7 +97,9 @@ async function scan() {
   if (!process.argv.includes('--write')) return;
   // Keep existing formatting, including BOM and CRLF. Verify before replacing the catalog.
   const updated = raw.replace(/^( *)(?:"intro": [^\r\n]+,\r?\n *)?("url": +"(https:[^"]+)")(\r?\n)/gm,
-    (line, spaces, url, key, newline) => spaces + '"intro": ' + JSON.stringify(results.get(key)) + ',' + newline + spaces + url + newline);
+    (line, spaces, url, key, newline) => results.has(key)
+      ? spaces + '"intro": ' + JSON.stringify(results.get(key)) + ',' + newline + spaces + url + newline
+      : line);
   const parsed = JSON.parse(updated.replace(/^\uFEFF/, ''));
   const { isDeepStrictEqual } = await import('node:util');
   if (!isDeepStrictEqual(parsed, catalog)) throw new Error('Unexpected catalog format');
