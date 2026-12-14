@@ -3804,7 +3804,9 @@
                                           "anime":  "574, 579",
                                           "still":  "/sBMugfQr5zei4Zcb3mi2FqY9ifI.jpg",
                                           "manga":  "654-655",
-                                          "url":  null
+                                          "duration":  1716.541667,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH01.mp4"
                                       },
                                       {
                                           "ep":  2,
@@ -3816,7 +3818,9 @@
                                           "anime":  "580-583",
                                           "still":  "/9FerY4Efv5Igaj3YzVSwj3I6AGY.jpg",
                                           "manga":  "656-658",
-                                          "url":  null
+                                          "duration":  2769.333333,
+                                          "intro": {"start":0,"end":150.083},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH02.mp4"
                                       },
                                       {
                                           "ep":  3,
@@ -3828,7 +3832,9 @@
                                           "anime":  "583-585",
                                           "still":  "/n03dT5Jo61QFsHMflbaSYieeyXG.jpg",
                                           "manga":  "659-660",
-                                          "url":  null
+                                          "duration":  1804.208333,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH03.mp4"
                                       },
                                       {
                                           "ep":  4,
@@ -3840,7 +3846,9 @@
                                           "anime":  "585-587",
                                           "still":  "/fibSkEjPA8HJRG4ZicRTGehGI3J.jpg",
                                           "manga":  "661-662",
-                                          "url":  null
+                                          "duration":  1510.75,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH04.mp4"
                                       },
                                       {
                                           "ep":  5,
@@ -3852,7 +3860,9 @@
                                           "anime":  "588-589",
                                           "still":  "/qGKca4w4jEa1LImTuuVXD10JmmT.jpg",
                                           "manga":  "663-664",
-                                          "url":  null
+                                          "duration":  2143.25,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH05.mp4"
                                       },
                                       {
                                           "ep":  6,
@@ -3864,7 +3874,9 @@
                                           "anime":  "591-592",
                                           "still":  "/j8CaYp9qjEddjxiaylj82ZLaHGV.jpg",
                                           "manga":  "665-666",
-                                          "url":  null
+                                          "duration":  1761.708333,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH06.mp4"
                                       },
                                       {
                                           "ep":  7,
@@ -3876,7 +3888,9 @@
                                           "anime":  "593-594",
                                           "still":  "/kPfa9JD4fAEV0RXUaSMcOJJRycr.jpg",
                                           "manga":  "667-668",
-                                          "url":  null
+                                          "duration":  1879.416667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH07.mp4"
                                       },
                                       {
                                           "ep":  8,
@@ -3888,7 +3902,9 @@
                                           "anime":  "595-596",
                                           "still":  "/zHmsJACMtrbzSyEyC6A8Cz3DpXo.jpg",
                                           "manga":  "669-670",
-                                          "url":  null
+                                          "duration":  1687.083333,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH08.mp4"
                                       },
                                       {
                                           "ep":  9,
@@ -3900,7 +3916,9 @@
                                           "anime":  "597-598",
                                           "still":  "/rlDDkw2AxJe2SvQVL4rRE7Nsztk.jpg",
                                           "manga":  "671-672",
-                                          "url":  null
+                                          "duration":  1627.75,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH09.mp4"
                                       },
                                       {
                                           "ep":  10,
@@ -3912,7 +3930,9 @@
                                           "anime":  "599-600",
                                           "still":  "/8NZzKmm0gVSXeFEnHJyzFZHdl1B.jpg",
                                           "manga":  "673-674",
-                                          "url":  null
+                                          "duration":  1653.0,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH10.mp4"
                                       },
                                       {
                                           "ep":  11,
@@ -3924,7 +3944,9 @@
                                           "anime":  "601-602",
                                           "still":  "/hFrz7puarEwvYOImrhXpvOG7ME3.jpg",
                                           "manga":  "675-676",
-                                          "url":  null
+                                          "duration":  1573.791667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH11.mp4"
                                       },
                                       {
                                           "ep":  12,
@@ -3936,7 +3958,9 @@
                                           "anime":  "603-604",
                                           "still":  "/ydxscDXkQnlHA5vZwhVWEy7QjrA.jpg",
                                           "manga":  "677-678",
-                                          "url":  null
+                                          "duration":  1355.791667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH12.mp4"
                                       },
                                       {
                                           "ep":  13,
@@ -3948,7 +3972,9 @@
                                           "anime":  "604-606",
                                           "still":  "/onkEGcAm5olVLALuOHo6H63kIhC.jpg",
                                           "manga":  "679-680",
-                                          "url":  null
+                                          "duration":  1360.041667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH13.mp4"
                                       },
                                       {
                                           "ep":  14,
@@ -3960,7 +3986,9 @@
                                           "anime":  "607-608",
                                           "still":  "/e6hNdl7tRBaF3NWzYgPWbvQd2O5.jpg",
                                           "manga":  "681-682",
-                                          "url":  null
+                                          "duration":  1197.041667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH14.mp4"
                                       },
                                       {
                                           "ep":  15,
@@ -3972,7 +4000,9 @@
                                           "anime":  "609-610",
                                           "still":  "/u1yVK4vUViTeRIt94WTSFmFyj7T.jpg",
                                           "manga":  "683-684",
-                                          "url":  null
+                                          "duration":  1316.75,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH15.mp4"
                                       },
                                       {
                                           "ep":  16,
@@ -3984,7 +4014,9 @@
                                           "anime":  "611-612",
                                           "still":  "/17aDnXwUSiqnOmpcZnb8vBC4rwZ.jpg",
                                           "manga":  "685-686",
-                                          "url":  null
+                                          "duration":  1331.833333,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH16.mp4"
                                       },
                                       {
                                           "ep":  17,
@@ -3996,7 +4028,9 @@
                                           "anime":  "613-614",
                                           "still":  "/lzrCUWVCOZaUpcYPuMsPPefdubq.jpg",
                                           "manga":  "687-688",
-                                          "url":  null
+                                          "duration":  1337.458333,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH17.mp4"
                                       },
                                       {
                                           "ep":  18,
@@ -4008,7 +4042,9 @@
                                           "anime":  "615-616",
                                           "still":  "/pBpKLU7fIYrlF55hIpmVk0TOKxm.jpg",
                                           "manga":  "689-690",
-                                          "url":  null
+                                          "duration":  1356.458333,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH18.mp4"
                                       },
                                       {
                                           "ep":  19,
@@ -4020,7 +4056,9 @@
                                           "anime":  "617-618",
                                           "still":  "/AwsqHLo2eknhLzqRTAtsjDzjuHg.jpg",
                                           "manga":  "691-692",
-                                          "url":  null
+                                          "duration":  1313.125,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH19.mp4"
                                       },
                                       {
                                           "ep":  20,
@@ -4032,7 +4070,9 @@
                                           "anime":  "619-621",
                                           "still":  "/iA05rZztQI9yqvv8Yxlo1mhx0Ih.jpg",
                                           "manga":  "693-695",
-                                          "url":  null
+                                          "duration":  1561.166667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH20.mp4"
                                       },
                                       {
                                           "ep":  21,
@@ -4044,7 +4084,9 @@
                                           "anime":  "622-623",
                                           "still":  "/7DDJ4DdPe8PrZWru3AXB2VgyCrY.jpg",
                                           "manga":  "696-697",
-                                          "url":  null
+                                          "duration":  1452.625,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH21.mp4"
                                       },
                                       {
                                           "ep":  22,
@@ -4056,7 +4098,9 @@
                                           "anime":  "624-626, 628",
                                           "still":  "/jPt7oO0cisYUEEme1U5U2c36Y0g.jpg",
                                           "manga":  "698-699",
-                                          "url":  null
+                                          "duration":  1553.75,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/PunkHazard/PH22.mp4"
                                       }
                                   ]
                  },
