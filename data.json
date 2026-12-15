@@ -4121,7 +4121,9 @@
                                           "anime":  "628-631",
                                           "still":  "/vkJvERuHG4AvGVFdLpZisNeZpy1.jpg",
                                           "manga":  "700-701",
-                                          "url":  null
+                                          "duration":  1790.875,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR02.mp4"
                                       },
                                       {
                                           "ep":  2,
@@ -4133,7 +4135,9 @@
                                           "anime":  "631-633",
                                           "still":  "/aoQpajMh56vmr3PaskNVdUtBNtc.jpg",
                                           "manga":  "702-703",
-                                          "url":  null
+                                          "duration":  1313.166667,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR03.mp4"
                                       },
                                       {
                                           "ep":  3,
@@ -4145,7 +4149,9 @@
                                           "anime":  "633-635",
                                           "still":  "/8YPW7p4dPqHyqD2ICxONz6z62s1.jpg",
                                           "manga":  "704-705",
-                                          "url":  null
+                                          "duration":  1626.875,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR04.mp4"
                                       },
                                       {
                                           "ep":  4,
@@ -4157,7 +4163,9 @@
                                           "anime":  "634-637",
                                           "still":  "/aT0LdCpH1wBZw9BIgOIK3miuLSu.jpg",
                                           "manga":  "706-707",
-                                          "url":  null
+                                          "duration":  1071.291667,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR05.mp4"
                                       },
                                       {
                                           "ep":  5,
@@ -4169,7 +4177,9 @@
                                           "anime":  "637-638",
                                           "still":  "/dnEFkbGY095slZRBS0OPLD0vWm4.jpg",
                                           "manga":  "708-709",
-                                          "url":  null
+                                          "duration":  1284.041667,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR06.mp4"
                                       },
                                       {
                                           "ep":  6,
@@ -4181,7 +4191,9 @@
                                           "anime":  "639-642",
                                           "still":  "/dHXZVaFyBtCSxCZ2W51vxmWCHru.jpg",
                                           "manga":  "710-711",
-                                          "url":  null
+                                          "duration":  1614.25,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR01.mp4"
                                       },
                                       {
                                           "ep":  7,
@@ -4193,7 +4205,9 @@
                                           "anime":  "640-643",
                                           "still":  "/hauwq6Af3ZkNNhF9fA9OlYn0QPI.jpg",
                                           "manga":  "712-713",
-                                          "url":  null
+                                          "duration":  1658.833333,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR07.mp4"
                                       },
                                       {
                                           "ep":  8,
@@ -4205,7 +4219,9 @@
                                           "anime":  "643-645",
                                           "still":  "/jYKKempupbUu94JplmvcqRn8PCF.jpg",
                                           "manga":  "714-715",
-                                          "url":  null
+                                          "duration":  1262.0,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR08.mp4"
                                       },
                                       {
                                           "ep":  9,
@@ -4217,7 +4233,9 @@
                                           "anime":  "646-647",
                                           "still":  "/hvPo9m60aw8fO7eJw3yIHIZTCYk.jpg",
                                           "manga":  "716-717",
-                                          "url":  null
+                                          "duration":  1307.875,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR09.mp4"
                                       },
                                       {
                                           "ep":  10,
@@ -4229,7 +4247,9 @@
                                           "anime":  "648-649",
                                           "still":  "/sGOYZfnDwWhHkTpAOkB8itH5gQi.jpg",
                                           "manga":  "718-719",
-                                          "url":  null
+                                          "duration":  1299.375,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR010.mp4"
                                       },
                                       {
                                           "ep":  11,
@@ -4241,7 +4261,9 @@
                                           "anime":  "650-651",
                                           "still":  "/8KAycvGhfolnNTXBJh94NypKoYw.jpg",
                                           "manga":  "720-721",
-                                          "url":  null
+                                          "duration":  1853.708333,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR011.mp4"
                                       },
                                       {
                                           "ep":  12,
@@ -4253,7 +4275,9 @@
                                           "anime":  "652-654",
                                           "still":  "/1B2jl917vdS92rfgiHUe7V0NFhd.jpg",
                                           "manga":  "722-723",
-                                          "url":  null
+                                          "duration":  1630.541667,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR012.mp4"
                                       },
                                       {
                                           "ep":  13,
@@ -4265,7 +4289,9 @@
                                           "anime":  "655-657",
                                           "still":  "/joREInF4ExmNuryAzsNZxeIg3TY.jpg",
                                           "manga":  "724-725",
-                                          "url":  null
+                                          "duration":  1359.333333,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR013.mp4"
                                       },
                                       {
                                           "ep":  14,
@@ -4277,7 +4303,9 @@
                                           "anime":  "648, 657-659",
                                           "still":  "/sGOYZfnDwWhHkTpAOkB8itH5gQi.jpg",
                                           "manga":  "726-727",
-                                          "url":  null
+                                          "duration":  1810.25,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR014.mp4"
                                       },
                                       {
                                           "ep":  15,
@@ -4289,7 +4317,9 @@
                                           "anime":  "660-661",
                                           "still":  "/aRJWj45bscjBRijMNi2msqQHJQo.jpg",
                                           "manga":  "728-729",
-                                          "url":  null
+                                          "duration":  1559.291667,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR015.mp4"
                                       },
                                       {
                                           "ep":  16,
@@ -4301,7 +4331,9 @@
                                           "anime":  "657, 662-663",
                                           "still":  "/r2FK6yXCd8RktmSryC8lMuJsqEe.jpg",
                                           "manga":  "730-731",
-                                          "url":  null
+                                          "duration":  1636.916667,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR016.mp4"
                                       },
                                       {
                                           "ep":  17,
@@ -4313,7 +4345,9 @@
                                           "anime":  "664-665",
                                           "still":  "/yKK9zxdXD7JM4PxBkB9nmHclQRf.jpg",
                                           "manga":  "732-733",
-                                          "url":  null
+                                          "duration":  1360.041667,
+                                          "intro": {"start":0,"end":149.667},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR017.mp4"
                                       },
                                       {
                                           "ep":  18,
@@ -4325,7 +4359,9 @@
                                           "anime":  "666-667",
                                           "still":  "/l2rKyXMJYg3NxHBbPyrCwkT41KY.jpg",
                                           "manga":  "734-735",
-                                          "url":  null
+                                          "duration":  1572.625,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR018.mp4"
                                       },
                                       {
                                           "ep":  19,
@@ -4337,7 +4373,9 @@
                                           "anime":  "668-670",
                                           "still":  "/14gxSTWUTgARymGm5gdzSNN0mEO.jpg",
                                           "manga":  "736-737",
-                                          "url":  null
+                                          "duration":  1275.708333,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR019.mp4"
                                       },
                                       {
                                           "ep":  20,
@@ -4349,7 +4387,9 @@
                                           "anime":  "670-672",
                                           "still":  "/tnwRQN2Reah33unyXBhFuBkRp9A.jpg",
                                           "manga":  "738-739",
-                                          "url":  null
+                                          "duration":  1551.583333,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR020.mp4"
                                       },
                                       {
                                           "ep":  21,
@@ -4361,7 +4401,9 @@
                                           "anime":  "672-675",
                                           "still":  "/mGm6Ej1HaAio2dQ12rigMrpgAd1.jpg",
                                           "manga":  "740-741",
-                                          "url":  null
+                                          "duration":  1680.541667,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR021.mp4"
                                       },
                                       {
                                           "ep":  22,
@@ -4373,7 +4415,9 @@
                                           "anime":  "675-678",
                                           "still":  "/MpsF5qqLznjM4kO5RFLSjk6U5F.jpg",
                                           "manga":  "742-743",
-                                          "url":  null
+                                          "duration":  1787.75,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR022.mp4"
                                       },
                                       {
                                           "ep":  23,
@@ -4385,7 +4429,9 @@
                                           "anime":  "678-680",
                                           "still":  "/i54vzGaU5tRrjNfezHehxONcDZY.jpg",
                                           "manga":  "744-745",
-                                          "url":  null
+                                          "duration":  1734.458333,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR023.mp4"
                                       },
                                       {
                                           "ep":  24,
@@ -4397,7 +4443,9 @@
                                           "anime":  "681-683",
                                           "still":  "/xeOkWn6aYj4oQtSe3fe1UytMpbj.jpg",
                                           "manga":  "746-747",
-                                          "url":  null
+                                          "duration":  1710.958333,
+                                          "intro": {"start":0,"end":149.917},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR024.mp4"
                                       },
                                       {
                                           "ep":  25,
@@ -4409,7 +4457,9 @@
                                           "anime":  "683-686",
                                           "still":  "/kG3FeNr8bnSk644SPoBMlm1A6hQ.jpg",
                                           "manga":  "748-749",
-                                          "url":  null
+                                          "duration":  1368.416667,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR025.mp4"
                                       },
                                       {
                                           "ep":  26,
@@ -4421,7 +4471,9 @@
                                           "anime":  "685-688",
                                           "still":  "/tm4LmKrGtpFFswx0XaAcvDUd0u3.jpg",
                                           "manga":  "750-751",
-                                          "url":  null
+                                          "duration":  1559.416667,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR026.mp4"
                                       },
                                       {
                                           "ep":  27,
@@ -4433,7 +4485,9 @@
                                           "anime":  "688-691",
                                           "still":  "/xhCdh2UehX4ouSKiO9OWfT0pysE.jpg",
                                           "manga":  "752-753",
-                                          "url":  null
+                                          "duration":  1562.166667,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR027.mp4"
                                       },
                                       {
                                           "ep":  28,
@@ -4445,7 +4499,9 @@
                                           "anime":  "691-693",
                                           "still":  "/boLZTJiJ04j1mzDtZujkOgUagRT.jpg",
                                           "manga":  "754-755",
-                                          "url":  null
+                                          "duration":  1590.708333,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR028.mp4"
                                       },
                                       {
                                           "ep":  29,
@@ -4457,7 +4513,9 @@
                                           "anime":  "693-696",
                                           "still":  "/d7u9M45V04aiLPrDZ7akL4d0Sp.jpg",
                                           "manga":  "756-757",
-                                          "url":  null
+                                          "duration":  1598.125,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR029.mp4"
                                       },
                                       {
                                           "ep":  30,
@@ -4469,7 +4527,9 @@
                                           "anime":  "694, 696-698",
                                           "still":  "/fFetnAae8JavKhnbYHl6FPD2FyY.jpg",
                                           "manga":  "758-759",
-                                          "url":  null
+                                          "duration":  1409.833333,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR030.mp4"
                                       },
                                       {
                                           "ep":  31,
@@ -4481,7 +4541,9 @@
                                           "anime":  "699-700",
                                           "still":  "/riJJZ4AuElaJK27mCDJFjR4w59s.jpg",
                                           "manga":  "760-761",
-                                          "url":  null
+                                          "duration":  1329.583333,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR031.mp4"
                                       },
                                       {
                                           "ep":  32,
@@ -4493,7 +4555,9 @@
                                           "anime":  "701-702",
                                           "still":  "/ysHwBDruIOfx2DC0YTvrcAWO9RH.jpg",
                                           "manga":  "762-763",
-                                          "url":  null
+                                          "duration":  1770.291667,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR032.mp4"
                                       },
                                       {
                                           "ep":  33,
@@ -4505,7 +4569,9 @@
                                           "anime":  "703-704",
                                           "still":  "/4fOZpX6XoQUYDQzrrVd6OByE7WO.jpg",
                                           "manga":  "764-765",
-                                          "url":  null
+                                          "duration":  1830.125,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR033.mp4"
                                       },
                                       {
                                           "ep":  34,
@@ -4517,7 +4583,9 @@
                                           "anime":  "705-706",
                                           "still":  "/mjmVLgog3tLSaVzyyhLn7GXf3p1.jpg",
                                           "manga":  "766-767",
-                                          "url":  null
+                                          "duration":  1791.333333,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR034.mp4"
                                       },
                                       {
                                           "ep":  35,
@@ -4529,7 +4597,9 @@
                                           "anime":  "707-711",
                                           "still":  "/xBy2tkLmpcM5J3z5zJ9KXqlDFGL.jpg",
                                           "manga":  "768-769",
-                                          "url":  null
+                                          "duration":  1488.166667,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR035.mp4"
                                       },
                                       {
                                           "ep":  36,
@@ -4541,7 +4611,9 @@
                                           "anime":  "708-711",
                                           "still":  "/5cdVq5XrYreJfoWKqCQNR8ZCtyK.jpg",
                                           "manga":  "770-771",
-                                          "url":  null
+                                          "duration":  1630.708333,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR036.mp4"
                                       },
                                       {
                                           "ep":  37,
@@ -4553,7 +4625,9 @@
                                           "anime":  "711-713",
                                           "still":  "/1zdq1OgscMziy89DlbzNaDNVJ4a.jpg",
                                           "manga":  "772-773",
-                                          "url":  null
+                                          "duration":  1763.25,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR037.mp4"
                                       },
                                       {
                                           "ep":  38,
@@ -4565,7 +4639,9 @@
                                           "anime":  "714-716",
                                           "still":  "/kRoCNjAOFShqdsDGNuAaBvnbE5r.jpg",
                                           "manga":  "774-775",
-                                          "url":  null
+                                          "duration":  1803.333333,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR038.mp4"
                                       },
                                       {
                                           "ep":  39,
@@ -4577,7 +4653,9 @@
                                           "anime":  "716-719",
                                           "still":  "/gl43zNbtFnFhJQ8emCV5IoG5BHX.jpg",
                                           "manga":  "776-778",
-                                          "url":  null
+                                          "duration":  2612.958333,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR039.mp4"
                                       },
                                       {
                                           "ep":  40,
@@ -4589,7 +4667,9 @@
                                           "anime":  "714-715, 720-723",
                                           "still":  "/kRoCNjAOFShqdsDGNuAaBvnbE5r.jpg",
                                           "manga":  "779-781",
-                                          "url":  null
+                                          "duration":  2510.375,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR040.mp4"
                                       },
                                       {
                                           "ep":  41,
@@ -4601,7 +4681,9 @@
                                           "anime":  "723-725",
                                           "still":  "/itBtHiee2bAfLWajHOrYVMxjpnV.jpg",
                                           "manga":  "782-783",
-                                          "url":  null
+                                          "duration":  1786.708333,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR041.mp4"
                                       },
                                       {
                                           "ep":  42,
@@ -4613,7 +4695,9 @@
                                           "anime":  "726-728",
                                           "still":  "/noxwpaUzZiTMV8FqGn1khuq7a7D.jpg",
                                           "manga":  "784-785",
-                                          "url":  null
+                                          "duration":  1819.666667,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR042.mp4"
                                       },
                                       {
                                           "ep":  43,
@@ -4625,7 +4709,9 @@
                                           "anime":  "728-730",
                                           "still":  "/8IrAkM4z709YHsSgBYpI54cfrEt.jpg",
                                           "manga":  "786-787",
-                                          "url":  null
+                                          "duration":  1739.125,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR043.mp4"
                                       },
                                       {
                                           "ep":  44,
@@ -4637,7 +4723,9 @@
                                           "anime":  "730-733",
                                           "still":  "/28uKohySdovKdNvkhgGQsYLkG3z.jpg",
                                           "manga":  "788-790",
-                                          "url":  null
+                                          "duration":  2390.583333,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR044.mp4"
                                       },
                                       {
                                           "ep":  45,
@@ -4649,7 +4737,9 @@
                                           "anime":  "734-736",
                                           "still":  "/lJq3XhjW7A2aUxvmPkg0ckAxMrD.jpg",
                                           "manga":  "791-793",
-                                          "url":  null
+                                          "duration":  2468.166667,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR045.mp4"
                                       },
                                       {
                                           "ep":  46,
@@ -4661,7 +4751,9 @@
                                           "anime":  "737-739",
                                           "still":  "/pI4geLPo3oHlyvE24HkHi5mamQM.jpg",
                                           "manga":  "794-795",
-                                          "url":  null
+                                          "duration":  2216.75,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR046.mp4"
                                       },
                                       {
                                           "ep":  47,
@@ -4673,7 +4765,9 @@
                                           "anime":  "740-742",
                                           "still":  "/rWPKiNmEulv7T2oE0zrYBKVmwrb.jpg",
                                           "manga":  "796-797",
-                                          "url":  null
+                                          "duration":  2256.541667,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR047.mp4"
                                       },
                                       {
                                           "ep":  48,
@@ -4685,7 +4779,9 @@
                                           "anime":  "742-745",
                                           "still":  "/3ojqqHNs4qShHbqCD2WQu50LuTS.jpg",
                                           "manga":  "798-800",
-                                          "url":  null
+                                          "duration":  2608.958333,
+                                          "intro": {"start":0,"end":150.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Dressrosa/DR048.mp4"
                                       }
                                   ]
                  },

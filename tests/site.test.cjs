@@ -1234,7 +1234,7 @@ test('manual completion skips watched cuts, crosses arcs and stops at unavailabl
   doc.querySelector('[data-ep="4"] .ep-watch').click();
   w.renderHome();
   assert.match(doc.querySelector('.cw-card').getAttribute('onclick'), /playEpisode\(24, 1,/);
-  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,27],[27,8,28],[28,3,29],[29,24,30],[30,22,null]]) {
+  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,27],[27,8,28],[28,3,29],[29,24,30],[30,22,31],[31,48,null]]) {
     w.renderArc(season);
     doc.querySelector('[data-ep="' + number + '"] .ep-watch').click();
     w.renderHome();
@@ -1785,6 +1785,19 @@ test('Post-War follows story order and loads captions for the matching file', as
   }
 });
 
+test('Dressrosa follows story order and keeps each video paired with its captions', async t => {
+  const { w, video, $ } = await site(t, '#/', w => w.localStorage.setItem('onepace.captions', 'on'));
+  w.playEpisode(31, 1, 'Dub');
+  // The sixth episode was uploaded first. S3 uses DR010 through DR048 for double digits.
+  for (let ep = 1; ep <= 48; ep++) {
+    const id = 'DR0' + ([2, 3, 4, 5, 6, 1][ep - 1] ?? ep);
+    assert.equal(new URL(video.src).pathname, '/Dressrosa/' + id + '.mp4');
+    assert.equal(new URL(video.querySelector('track').src).pathname, '/subtitles/Dressrosa/' + id + '.en.vtt');
+    assert.equal($('btn-next').disabled, ep === 48);
+    if (ep < 48) $('btn-next').click();
+  }
+});
+
 for (const [arc, season, episode, time, seconds] of [
   ['TASH', 25, 1, '1:38', 98],
   ['Marineford', 26, 1, '2:25', 145],
@@ -1797,7 +1810,11 @@ for (const [arc, season, episode, time, seconds] of [
   ['Fishman Island', 29, 4, '2:30.083', 150.083],
   ['Fishman Island', 29, 15, '1:53.246', 113.246],
   ['Punk Hazard', 30, 1, '2:30.083', 150.083],
-  ['Punk Hazard', 30, 22, '2:30.042', 150.042]
+  ['Punk Hazard', 30, 22, '2:30.042', 150.042],
+  ['Dressrosa', 31, 1, '2:30.125', 150.125],
+  ['Dressrosa', 31, 6, '2:29.917', 149.917],
+  ['Dressrosa', 31, 17, '2:29.667', 149.667],
+  ['Dressrosa', 31, 48, '2:30.125', 150.125]
 ]) {
   test(`${arc} episode ${episode} skips to ${time} manually and automatically`, async t => {
     const { w, $, video, emit } = await site(t, `#/watch/${season}/${episode}/Dub`);
