@@ -297,6 +297,32 @@ function isUpNext(item) {
   return item.time === 1 && !item.duration;
 }
 
+function upNextItem(arc, ep, now) {
+  return {
+    season: arc.season, ep: ep.ep, lang: ep.lang, title: ep.title, arcName: arc.name,
+    poster: arc.poster, time: 1, duration: null, pct: 0, lastWatched: now,
+    pending: Boolean(currentUser)
+  };
+}
+
+// An explicit advance takes priority even if the player closes before metadata arrives.
+function queuePlayerAdvance(arc, ep) {
+  const watched = watchedEpisodes();
+  if (!ep.url || watched.has(`${arc.season}:${ep.ep}`)) return;
+  const map = getCW();
+  const key = cwKey(arc.season, ep.ep, ep.lang);
+  const point = resumePoint(map, arc.season, ep, watched);
+  // Saving the outgoing episode and selecting the next can share a millisecond.
+  const now = Math.max(Date.now(), ...Object.values(map).map(item => item.lastWatched + 1));
+  map[key] = {
+    ...(point || upNextItem(arc, ep, now)),
+    lastWatched: now, suggestedAt: now, pending: Boolean(currentUser),
+    promoteOnly: !point?.pending
+  };
+  setCW(map);
+  if (currentUser && writingProgress === currentUser.id) flushAfterAdvance = true;
+}
+
 function queueAfterCompletion(map, arc, number, ids, now) {
   const arcs = state.data.arcs;
   for (const candidate of [arc, arcs[arcs.indexOf(arc) + 1]]) {
@@ -324,9 +350,7 @@ function queueAfterCompletion(map, arc, number, ids, now) {
       return;
     }
     map[cwKey(season, next.ep, next.lang)] = {
-      season, ep: next.ep, lang: next.lang, title: next.title, arcName: candidate.name,
-      poster: candidate.poster, time: 1, duration: null, pct: 0, lastWatched: now,
-      pending: Boolean(currentUser), queuedFrom: `${arc.season}:${number}`
+      ...upNextItem(candidate, next, now), queuedFrom: `${arc.season}:${number}`
     };
     return;
   }
@@ -856,7 +880,7 @@ function updateSkipButton() {
   return inOutro ? video.duration : available ? end : null;
 }
 
-function playEpisode(season, ep, lang, resume) {
+function playEpisode(season, ep, lang, resume, { advance = false } = {}) {
   const arc = state.data.arcs.find(a => a.season === Number(season));
   if (!arc) return;
   const playable = { episodes: arc.episodes.filter(episode => episode.url) };
@@ -870,6 +894,7 @@ function playEpisode(season, ep, lang, resume) {
   }
   if (!overlay.classList.contains('hidden')) {
     saveProgress();
+    if (advance) queuePlayerAdvance(arc, target);
     flushProgress();
   }
   state.currentArc = arc;
@@ -1090,7 +1115,7 @@ function requestEpisodeShortcut(key) {
   const confirmed = pendingShortcut === key;
   clearEpisodeShortcut();
   if (!state.playlist[index]) return;
-  if (confirmed) return playIndex(index);
+  if (confirmed) return playIndex(index, { advance: next });
   cancelAutoplay();
   pendingShortcut = key;
   $('episode-shortcut').textContent = `Press ${key.toUpperCase()} again to go to the ${next ? 'next' : 'previous'} episode`;
@@ -1099,12 +1124,13 @@ function requestEpisodeShortcut(key) {
 window.addEventListener('blur', clearEpisodeShortcut);
 overlay.addEventListener('click', clearEpisodeShortcut, true);
 
-function playIndex(i) {
+function playIndex(i, { advance = false } = {}) {
   if (i < 0 || i >= state.playlist.length) return;
   saveProgress();
+  const ep = state.playlist[i];
+  if (advance) queuePlayerAdvance(state.currentArc, ep);
   flushProgress();
   state.index = i;
-  const ep = state.playlist[i];
   openPlayer(resumePoint(getCW(), state.currentArc.season, ep)?.time);
 }
 
@@ -1115,6 +1141,7 @@ function togglePlay() {
 
 let progressTimer;
 let writingProgress = null;
+let flushAfterAdvance = false;
 let storeDuration = true;
 let syncState = {};
 
@@ -1194,6 +1221,14 @@ async function writeCheckpoint(userId, item) {
   }
   if (inserted.error) throw inserted.error;
   if (!inserted.data.length && currentUser?.id === userId) {
+    // Move an existing destination to the front without replacing a resume
+    // time recorded on another device since this player last synced.
+    if (item.promoteOnly) {
+      const { data, error } = await table.update({ updated_at: updatedAt }).match(key)
+        .or(`and(time.gt.0,or(updated_at.is.null,updated_at.lt.${updatedAt}))`).select('*');
+      if (error) throw error;
+      if (data.length && Number(data[0].time) > 0) return data[0];
+    }
     // A suggestion must never overwrite actual playback from another device.
     if (isUpNext(item)) {
       const { data, error } = await table.select('*').match(key).maybeSingle();
@@ -1262,7 +1297,8 @@ async function uploadCheckpoints(userId, pending) {
       if (newer) {
         const duration = Number(newer.duration) || item.duration || (Number(newer.time) > 1 &&
           state.data.arcs.find(a => a.season === item.season)?.episodes.find(e => e.ep === item.ep && e.lang === item.lang)?.duration) || null;
-        map[key] = { ...item, queuedFrom: undefined, suggestedAt: undefined,
+        map[key] = { ...item, queuedFrom: undefined, promoteOnly: undefined,
+          suggestedAt: item.promoteOnly ? Date.parse(newer.updated_at) : undefined,
           pending: false, synced: true, time: Number(newer.time), duration,
           lastWatched: Date.parse(newer.updated_at), pct: duration ? Math.round(newer.time / duration * 100) : 0 };
         syncState.lastUpload = null;
@@ -1271,6 +1307,7 @@ async function uploadCheckpoints(userId, pending) {
         progressRead++;
         delete map[key];
       } else {
+        delete map[key].promoteOnly;
         map[key].pending = false;
         map[key].synced = true;
       }
@@ -1309,8 +1346,13 @@ async function flushProgress() {
     console.error('Failed to sync progress:', error);
   } finally {
     writingProgress = null;
+    const advancePending = flushAfterAdvance;
+    flushAfterAdvance = false;
     renderSyncStatus();
-    if (currentUser && navigator.onLine && hasPending()) scheduleProgress();
+    if (currentUser && navigator.onLine && hasPending()) {
+      if (advancePending && !syncState.writeError) flushProgress();
+      else scheduleProgress();
+    }
   }
 }
 
@@ -1345,13 +1387,19 @@ function saveProgress({ starting = false } = {}) {
       lastSample.duration === video.duration) return;
   lastSample = { key, time, duration: video.duration };
   const map = getCW();
+  const previous = map[key];
+  // Keep the explicit choice ahead of older episodes during the five-second
+  // grace period, including on devices that only receive the Up next row.
+  if (time <= 5 && previous?.suggestedAt && isUpNext(previous)) return;
+  const now = Math.max(Date.now(), (previous?.lastWatched || 0) + 1);
   map[key] = {
     pending: Boolean(currentUser),
+    suggestedAt: time <= 5 && previous?.suggestedAt ? now : undefined,
     season: arc.season, ep: ep.ep, lang: ep.lang,
     title: ep.title, arcName: arc.name, poster: arc.poster,
     time, duration: video.duration,
     pct: Math.round(time / video.duration * 100),
-    lastWatched: Date.now()
+    lastWatched: now
   };
   setCW(map);
   
@@ -1853,7 +1901,7 @@ for (const surface of [video, $('player-clicklayer')]) {
 $('player-back').addEventListener('click', () => closePlayer());
 $('btn-play').addEventListener('click', togglePlay);
 $('btn-prev').addEventListener('click', () => playIndex(state.index - 1));
-$('btn-next').addEventListener('click', () => playIndex(state.index + 1));
+$('btn-next').addEventListener('click', () => playIndex(state.index + 1, { advance: true }));
 $('btn-back10').addEventListener('click', () => video.currentTime = Math.max(0, video.currentTime - 10));
 $('btn-fwd10').addEventListener('click', () => video.currentTime = Math.min(video.duration || 0, video.currentTime + 10));
 $('btn-skip-intro').addEventListener('click', () => {
@@ -3035,9 +3083,9 @@ function canAutoplay() {
     episodeMenu.classList.contains('hidden') && !playerInfo.classList.contains('showing') &&
     state.index + 1 < state.playlist.length;
 }
-function playUpcoming() {
+function playUpcoming(options) {
   if (!canAutoplay()) return;
-  playIndex(state.index + 1);
+  playIndex(state.index + 1, options);
 }
 function updateAutoplay() {
   const remaining = video.duration - video.currentTime;
@@ -3052,7 +3100,7 @@ function updateAutoplay() {
     (point ? ` · Resume at ${fmt(point.time)}` : '');
   autoplay.classList.remove('hidden');
 }
-$('autoplay-play').addEventListener('click', playUpcoming);
+$('autoplay-play').addEventListener('click', () => playUpcoming({ advance: true }));
 $('autoplay-cancel').addEventListener('click', cancelAutoplay);
 
 function upcomingArc() {
@@ -3063,7 +3111,7 @@ $('btn-next-arc').addEventListener('click', () => {
   if (!arc) return;
   const first = sortedEps(arc, 'all').find(ep => ep.url);
   if (first) {
-    playEpisode(arc.season, first.ep, first.lang, true);
+    playEpisode(arc.season, first.ep, first.lang, true, { advance: true });
   } else {
     closePlayer(false);
     history.replaceState(null, '', `#/arc/${arc.season}`);

@@ -486,6 +486,7 @@ test('automatic advance and next arc use one watch history entry', async t => {
   assert.match(video.src, /SA10.mp4$/);
   $('autoplay-play').click();
   assert.match(video.src, /SA11.mp4$/);
+  assert.equal(w.continueWatchingItems(w.getCW())[0].ep, 11);
   emit('ended');
   assert.ok(!hidden($('btn-next-arc')));
   $('btn-next-arc').click();
@@ -2679,4 +2680,107 @@ test('download can be cancelled between ranges and rejects a truncated prefix', 
     assert.ok(hidden($('download-progress')));
     assert.match(video.src, /ID01.mp4$/);
   }
+});
+
+test('Next puts the selected episode first before metadata and keeps it ahead of the outgoing checkpoint', async t => {
+  const { w, video, emit, $, doc } = await site(t, '#/watch/24/1/Dub');
+  w.Date.now = () => 10000;
+  emit('loadedmetadata');
+  emit('playing');
+  video.currentTime = 378;
+  $('btn-next').click();
+  const selected = () => w.continueWatchingItems(w.getCW())[0];
+  assert.equal(selected().ep, 2);
+  assert.ok(w.isUpNext(selected()));
+  assert.equal(w.getCW()['24:1:Dub'].time, 378);
+  assert.equal(w.watchedEpisodes().size, 0);
+  emit('loadedmetadata');
+  emit('playing');
+  video.currentTime = 3;
+  emit('seeked');
+  assert.equal(selected().ep, 2);
+  video.currentTime = 6;
+  emit('seeked');
+  assert.equal(selected().time, 6);
+  $('btn-next').click();
+  w.closePlayer(false);
+  w.renderHome();
+  assert.equal(doc.querySelectorAll('.cw-card').length, 1);
+  assert.match(doc.querySelector('.cw-number').textContent, /EP 3\//);
+  assert.equal(doc.querySelector('.cw-time').textContent, 'Up next');
+  assert.equal(w.getCW()['24:2:Dub'].time, 6);
+});
+
+test('Next Arc promotes the saved episode before loading and syncs without overwriting another device', async t => {
+  const db = syncBackend();
+  const key = 'shared/23/1/Dub';
+  db.rows.set(key, {user_id:'shared', season:23, ep:1, lang:'Dub', time:188, updated_at:new Date(5000).toISOString()});
+  const a = await site(t, '#/watch/22/11/Dub', db.connect);
+  const b = await site(t, '#/', db.connect);
+  a.emit('loadedmetadata');
+  a.emit('playing');
+  a.video.currentTime = a.video.duration;
+  a.emit('ended');
+  db.rows.get(key).time = 231;
+  a.$('btn-next-arc').click();
+  const selected = a.w.continueWatchingItems(a.w.getCW())[0];
+  assert.equal(selected.season, 23);
+  assert.equal(selected.ep, 1);
+  assert.equal(selected.time, 188);
+  a.w.closePlayer(false);
+  await tick();
+  assert.equal(db.rows.get(key).time, 231);
+  assert.ok(Date.parse(db.rows.get(key).updated_at) > 5000);
+  await b.w.syncProgressFromDB();
+  assert.match(b.doc.querySelector('.cw-arc').textContent, /Amazon Lily/);
+  assert.match(b.doc.querySelector('.cw-time').textContent, /3:51/);
+  assert.equal(b.w.watchedEpisodes().has('23:1'), false);
+});
+
+test('confirmed Next syncs a fresh Up next card without waiting for playback and respects completed episodes', async t => {
+  const db = syncBackend();
+  const a = await site(t, '#/watch/24/1/Dub', db.connect);
+  const b = await site(t, '#/', db.connect);
+  a.emit('playing');
+  a.video.currentTime = 369;
+  a.key('n');
+  assert.equal(a.w.getCW()['24:2:Dub'], undefined);
+  a.key('n');
+  assert.equal(a.w.continueWatchingItems(a.w.getCW())[0].ep, 2);
+  await tick();
+  await b.w.syncProgressFromDB();
+  assert.equal(b.doc.querySelectorAll('.cw-card').length, 1);
+  assert.match(b.doc.querySelector('.cw-number').textContent, /EP 2\//);
+  assert.equal(b.doc.querySelector('.cw-time').textContent, 'Up next');
+  a.w.setWatched(24, 3, true);
+  a.$('btn-next').click();
+  assert.ok(a.w.watchedEpisodes().has('24:3'));
+  assert.equal(a.w.getCW()['24:3:Dub'], undefined);
+});
+
+test('offline Next Arc survives closing before playback, reload and reconnect', async t => {
+  const db = syncBackend();
+  const offline = w => {
+    Object.defineProperty(w.navigator, 'onLine', {value:false, configurable:true});
+    db.connect(w);
+  };
+  const a = await site(t, '#/watch/22/11/Dub', offline);
+  a.emit('playing');
+  a.video.currentTime = a.video.duration;
+  a.emit('ended');
+  a.$('btn-next-arc').click();
+  a.w.closePlayer(false);
+  assert.ok(a.w.getCW()['23:1:Dub'].pending);
+  assert.equal(db.rows.size, 0);
+  const b = await site(t, '#/', w => {
+    for (const key of Object.keys(a.w.localStorage)) w.localStorage.setItem(key, a.w.localStorage.getItem(key));
+    offline(w);
+  });
+  assert.match(b.doc.querySelector('.cw-arc').textContent, /Amazon Lily/);
+  assert.equal(b.doc.querySelector('.cw-time').textContent, 'Up next');
+  Object.defineProperty(b.w.navigator, 'onLine', {value:true});
+  b.w.dispatchEvent(new b.w.Event('online'));
+  await tick();
+  assert.equal(db.rows.get('shared/23/1/Dub').time, 1);
+  assert.equal(b.w.hasPending(), false);
 });
