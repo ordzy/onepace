@@ -2494,3 +2494,108 @@ test('replay keeps the prior completion through offline sync and counts once per
   assert.equal(b.w.watchedEpisodes().size, 1);
   assert.equal(b.w.continueWatchingItems(b.w.getCW()).length, 0);
 });
+
+async function downloadPlayer(t) {
+  const requests = [], revoked = [];
+  const player = await site(t, '#/watch/24/1/Dub', w => {
+    w.URL.createObjectURL = file => 'blob:' + file.type;
+    w.URL.revokeObjectURL = url => revoked.push(url);
+    w.XMLHttpRequest = class {
+      open(method, url) { this.method = method; this.url = url; }
+      send() { requests.push(this); }
+      abort() { this.aborted = true; }
+      finish(status = 200) {
+        this.status = status;
+        this.response = new w.Blob(['video'], {type:'application/octet-stream'});
+        this.onload();
+      }
+    };
+  });
+  player.emit('loadedmetadata');
+  player.emit('playing');
+  player.$('btn-settings').click();
+  assert.equal(requests.length, 0);
+  return { ...player, requests, revoked, button:player.$('download-video') };
+}
+
+test('Download Video buffers the whole episode and keeps position, speed, captions and progress', async t => {
+  const { w, video, emit, $, button, requests, revoked } = await downloadPlayer(t);
+  const src = video.src;
+  $('playback-speed').value = '1.5';
+  $('playback-speed').dispatchEvent(new w.Event('input'));
+  video.currentTime = 250;
+  button.click();
+  const [request] = requests;
+  assert.equal(request.method, 'GET');
+  assert.equal(request.url, src);
+  assert.equal(request.responseType, 'blob');
+  request.onprogress({lengthComputable:true, loaded:10, total:40});
+  assert.equal($('download-progress').textContent, '25%');
+  assert.equal(video.src, src);
+  assert.ok(!video.paused);
+  video.currentTime = 321.5;
+  emit('seeked');
+  request.finish();
+  emit('timeupdate');
+  assert.equal(w.getCW()['24:1:Dub'].time, 321.5);
+  emit('loadedmetadata');
+  emit('progress');
+  assert.equal(video.src, 'blob:video/mp4');
+  assert.equal(video.currentTime, 321.5);
+  assert.equal(video.playbackRate, 1.5);
+  assert.ok(!video.paused && button.disabled);
+  assert.equal($('progress-buffer').style.width, '100%');
+  $('english-captions').click();
+  assert.match(video.querySelector('track').src, /\/subtitles\/ImpelDown\/ID01.en.vtt$/);
+  video.currentTime = 1463;
+  emit('timeupdate');
+  assert.ok(w.watchedEpisodes().has('24:1'));
+  w.playIndex(1);
+  assert.deepEqual(revoked, ['blob:video/mp4']);
+  assert.ok(!button.disabled);
+  assert.equal($('progress-buffer').style.width, '0%');
+});
+
+test('cancelling or leaving the episode aborts the transfer and ignores late results', async t => {
+  const { w, video, $, button, requests } = await downloadPlayer(t);
+  button.click();
+  button.click();
+  assert.ok(requests[0].aborted);
+  button.click();
+  requests[0].finish();
+  assert.match(video.src, /ID01.mp4$/);
+  w.playIndex(1);
+  assert.ok(requests[1].aborted);
+  requests[1].finish();
+  assert.match(video.src, /ID02.mp4$/);
+  assert.equal($('download-progress').textContent, '');
+  button.click();
+  w.closePlayer(false);
+  assert.ok(requests[2].aborted);
+  requests[2].finish();
+  assert.ok(!video.hasAttribute('src'));
+});
+
+test('failed and partial downloads keep streaming, and a rejected local file restores a paused position', async t => {
+  const { video, emit, $, button, requests, revoked } = await downloadPlayer(t);
+  const src = video.src;
+  video.currentTime = 1497;
+  video.pause();
+  button.click();
+  requests[0].onerror();
+  assert.equal(video.src, src);
+  button.click();
+  requests[1].finish(206);
+  assert.equal(video.src, src);
+  button.click();
+  requests[2].finish();
+  emit('loadedmetadata');
+  assert.ok(video.paused);
+  assert.equal(video.currentTime, 1497);
+  emit('error');
+  emit('loadedmetadata');
+  assert.deepEqual(revoked, ['blob:video/mp4']);
+  assert.equal(video.src, src);
+  assert.equal(video.currentTime, 1497);
+  assert.ok(video.paused && !button.disabled && hidden($('player-error')));
+});

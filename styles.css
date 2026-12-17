@@ -1117,6 +1117,8 @@ select.cols-select {
   transition: background .15s;
 }
 .settings-item .ico-label { width: 18px; height: 18px; fill: currentColor; }
+#download-progress { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text-dim); }
+#download-video:disabled { color: var(--blue); cursor: default; }
 .caption-setting {
   display: flex; align-items: center; gap: 10px; cursor: pointer;
   font-size: 13px; min-height: 44px; padding: 6px 12px; border-radius: 8px;

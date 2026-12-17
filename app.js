@@ -885,7 +885,7 @@ const installedApp = navigator.standalone === true ||
 let mediaAttempt;
 
 function playingEpisode(ep) {
-  return mediaAttempt?.episode === ep && video.currentSrc === mediaAttempt.url;
+  return mediaAttempt?.episode === ep && !mediaAttempt.restore && video.currentSrc === mediaAttempt.url;
 }
 
 function openPlayer(startAt, retry = false) {
@@ -914,7 +914,8 @@ function openPlayer(startAt, retry = false) {
   // A connected Web Audio source needs CORS or the browser will mute it.
   if (retry && !mediaSource && boostGainValue === 1) video.removeAttribute('crossorigin');
   else video.crossOrigin = 'anonymous';
-  mediaAttempt = { episode: ep, url: url.href, retry };
+  releaseVideoDownload();
+  mediaAttempt = { episode: ep, url: url.href, streamUrl: url.href, retry };
   video.src = url.href;
   loadCaptions();
   video.defaultPlaybackRate = selectedSpeed;
@@ -946,6 +947,11 @@ function retryPosition() {
 function showPlaybackError(err) {
   cancelAutoplay();
   if (overlay.classList.contains('hidden') || !video.hasAttribute('src')) return;
+  if (mediaAttempt.localUrl) {
+    switchVideoSource(null);
+    showToast('Couldn’t play the download. Returning to streaming.');
+    return;
+  }
   const code = video.error?.code;
   if (installedApp && !mediaAttempt.retry && navigator.onLine !== false &&
       (code === 2 || code === 4 || err?.name === 'NotSupportedError')) {
@@ -1053,6 +1059,8 @@ function closePlayer(navigate = true) {
   state.startAt = null;
   clearCaptions();
   video.removeAttribute('src');
+  releaseVideoDownload();
+  mediaAttempt = null;
   video.load();
   document.body.style.overflow = '';
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -2341,7 +2349,7 @@ function loadCaptions() {
   $('embedded-captions').classList.toggle('hidden', !episode?.embeddedCaptions);
   $('caption-options').classList.toggle('hidden', !dub);
   if (!dub || !captionToggle.checked || !video.src) return;
-  const url = new URL(video.src);
+  const url = new URL(mediaAttempt.streamUrl);
   const track = document.createElement('track');
   captionTrack = track;
   track.kind = 'subtitles';
@@ -2384,6 +2392,75 @@ captionToggle.addEventListener('change', () => {
   loadCaptions();
 });
 
+// Request a complete, browser-managed Blob. Native preload can stop after
+// a few seconds, and a separate fetch alone won't serve the player's seeks.
+const downloadButton = $('download-video');
+let downloadRequest;
+
+function releaseVideoDownload() {
+  const request = downloadRequest;
+  downloadRequest = null;
+  request?.abort();
+  if (mediaAttempt?.localUrl) URL.revokeObjectURL(mediaAttempt.localUrl);
+  downloadButton.disabled = false;
+  $('download-label').textContent = 'Download Video';
+  $('download-progress').textContent = '';
+}
+
+function switchVideoSource(localUrl) {
+  // Keep the same episode, captions, progress and playback session.
+  const restore = mediaAttempt.restore || {
+    time: state.startAt ?? video.currentTime,
+    playing: !video.paused
+  };
+  if (!localUrl) releaseVideoDownload();
+  mediaAttempt = { ...mediaAttempt, url: localUrl || mediaAttempt.streamUrl, localUrl, restore };
+  video.src = mediaAttempt.url;
+  video.load();
+  video.playbackRate = boosting ? 2 : selectedSpeed;
+  if (restore.playing) startPlayback();
+  updateBuffer();
+}
+
+downloadButton.addEventListener('click', () => {
+  if (!mediaAttempt || mediaAttempt.localUrl) return;
+  if (downloadRequest) return releaseVideoDownload();
+  const request = downloadRequest = new XMLHttpRequest();
+  $('download-label').textContent = 'Cancel Download';
+  $('download-progress').textContent = '0%';
+  request.onprogress = event => {
+    if (request !== downloadRequest) return;
+    $('download-progress').textContent = event.lengthComputable && event.total
+      ? Math.floor(100 * event.loaded / event.total) + '%'
+      : Math.floor(event.loaded / 1048576) + ' MB';
+  };
+  function failed() {
+    if (request !== downloadRequest) return;
+    releaseVideoDownload();
+    showToast('Download failed. You can keep streaming or try again.');
+  }
+  request.onerror = request.ontimeout = failed;
+  request.onload = () => {
+    if (request !== downloadRequest) return;
+    const file = request.response;
+    if (request.status !== 200 || !file?.size) return failed();
+    let url;
+    try {
+      url = URL.createObjectURL(file.type === 'video/mp4' ? file : file.slice(0, file.size, 'video/mp4'));
+    } catch { return failed(); }
+    downloadRequest = null;
+    downloadButton.disabled = true;
+    $('download-label').textContent = 'Fully Buffered';
+    $('download-progress').textContent = '100%';
+    switchVideoSource(url);
+  };
+  try {
+    request.open('GET', mediaAttempt.streamUrl);
+    request.responseType = 'blob';
+    request.send();
+  } catch { failed(); }
+});
+
 /* Settings menu */
 const settingsWrap = $('settings-wrap');
 const settingsMenu = $('settings-menu');
@@ -2393,7 +2470,7 @@ function showSettingsPanel(name) {
   settingsRoot.classList.toggle('hidden', Boolean(name));
   settingsMenu.scrollTop = 0;
 }
-settingsMenu.querySelectorAll('.settings-item').forEach(item => {
+settingsMenu.querySelectorAll('.settings-item[data-sub]').forEach(item => {
   item.addEventListener('click', () => showSettingsPanel(item.dataset.sub));
 });
 settingsMenu.querySelectorAll('.settings-back').forEach(btn => {
@@ -2716,7 +2793,8 @@ progress.addEventListener('lostpointercapture', () => {
 });
 
 let lastPlaybackSave = -Infinity;
-video.addEventListener('timeupdate', () => { 
+video.addEventListener('timeupdate', () => {
+  if (mediaAttempt?.restore) return;
   updateProgressUI(); 
   updateSkipButton();
   updateAutoplay();
@@ -2729,6 +2807,10 @@ video.addEventListener('timeupdate', () => {
   checkEpisodeCompletion();
 });
 function updateBuffer() {
+  if (mediaAttempt?.localUrl) {
+    bufferEl.style.width = '100%';
+    return;
+  }
   const dur = video.duration || 0;
   if (!dur || !video.buffered.length) {
     bufferEl.style.width = '0%';
@@ -2750,12 +2832,21 @@ video.addEventListener('error', () => {
 });
 video.addEventListener('loadedmetadata', () => {
   if (overlay.classList.contains('hidden')) return;
-  clearScrubPreviews();
-  if (state.startAt > 0 && state.startAt < video.duration - 5) video.currentTime = state.startAt;
+  const restore = mediaAttempt.restore;
+  if (restore) {
+    previousIntroTime = restore.time;
+    video.currentTime = restore.time;
+    mediaAttempt.restore = null;
+  } else if (state.startAt > 0 && state.startAt < video.duration - 5) {
+    video.currentTime = state.startAt;
+  }
   state.startAt = null;
   video.playbackRate = boosting ? 2 : selectedSpeed;
-  if (video.currentSrc && Number.isFinite(video.duration) && video.duration > 0) {
-    scrubPreviews = loadScrubPreviews(video.currentSrc, video.duration);
+  if (!restore || !scrubPreviews) {
+    clearScrubPreviews();
+    if (video.currentSrc && Number.isFinite(video.duration) && video.duration > 0) {
+      scrubPreviews = loadScrubPreviews(mediaAttempt.streamUrl, video.duration);
+    }
   }
   syncVolumeUI();
   updateSkipButton();
