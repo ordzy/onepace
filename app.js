@@ -23,7 +23,8 @@ const savedIntro = readSetting('onepace.intro');
 const preferences = {
   audio: readSetting('onepace.audio') === 'Sub' ? 'Sub' : 'Dub',
   intro: ['auto', 'off'].includes(savedIntro) ? savedIntro : 'manual',
-  autoplay: readSetting('onepace.autoplay') !== 'off'
+  autoplay: readSetting('onepace.autoplay') !== 'off',
+  ambilight: readSetting('onepace.ambilight') === 'on'
 };
 const savedCols = readSetting('gridCols');
 const state = {
@@ -938,6 +939,8 @@ function hideLoading() {
 }
 
 function updatePlayerUI() {
+  stopAmbilight();
+  clearTimeout(pipCheck);
   clearEpisodeShortcut();
   resetAutoplay();
   renderSyncStatus();
@@ -961,7 +964,8 @@ function updatePlayerUI() {
   const arc = state.currentArc;
   const ep = state.playlist[state.index];
   state.aniListEpisodeProgress = getAniListEpisodeProgress(arc, ep);
-  $('player-title').textContent = `${arc.name} — EP ${String(ep.ep).padStart(2, '0')}${ep.alt ? ' (Alt)' : ''}${ep.filler ? ' (Filler)' : ''} · ${ep.title}`;
+  $('player-arc').textContent = arc.name;
+  $('player-episode').textContent = `Episode ${ep.ep} "${ep.title}"${ep.alt ? ' (Alt)' : ''}${ep.filler ? ' (Filler)' : ''}`;
   const sibling = state.currentArc.episodes.find(e => e.url && e.ep === ep.ep && e.lang !== ep.lang);
   if (sibling) { $('player-subs').classList.remove('hidden'); $('player-subs').textContent = 'Switch: ' + sibling.lang; }
   else { $('player-subs').classList.add('hidden'); }
@@ -994,6 +998,8 @@ function closePlayer(navigate = true) {
   clearTouchGesture();
   setPlayerInfoVisible(false);
   overlay.classList.add('hidden');
+  stopAmbilight();
+  clearTimeout(pipCheck);
   document.body.appendChild($('sync-notices'));
   overlay.classList.remove('controls-hidden');
   video.pause();
@@ -1770,7 +1776,7 @@ function showEpisodePreview(button, ep, scrollToRow) {
   hideEpisodePreview();
   button.setAttribute('aria-expanded', 'true');
   episodePreview.innerHTML = `
-    <strong>${String(ep.ep).padStart(2, '0')} · ${esc(ep.title)}</strong>
+    <strong>${ep.ep} · ${esc(ep.title)}</strong>
     <small>${esc(ep.lang)} audio${ep.filler ? ' · Filler' : ''}${ep.alt ? ' · Alt' : ''}</small>
     <p>${esc(ep.description) || 'No synopsis available for this episode.'}</p>
     ${ep.anime ? `<small>Anime episodes: ${esc(ep.anime)}</small>` : ''}
@@ -1805,7 +1811,7 @@ episodeToggle.addEventListener('click', event => {
   episodeList.innerHTML = state.playlist.map((ep, index) => `
     <li>
       <button type="button" class="episode-play" ${index === state.index ? 'aria-current="true"' : ''}>
-        <span>${String(ep.ep).padStart(2, '0')}</span><span>${esc(ep.title)}
+        <span>${ep.ep}</span><span>${esc(ep.title)}
           <span class="episode-status">${watchLabel(state.currentArc.season, ep, watched, map)}</span>
         </span>
       </button>
@@ -1920,6 +1926,41 @@ $('player-overview').addEventListener('click', () => {
   else showPlayerInfo(ep.ep, ep.lang);
 });
 
+// Sample the playing video at low resolution. Paused frames only need a redraw after seeking.
+const ambilight = $('ambilight');
+let ambientTimer;
+function stopAmbilight() {
+  clearTimeout(ambientTimer);
+  overlay.classList.remove('ambient');
+}
+
+function drawAmbilight() {
+  clearTimeout(ambientTimer);
+  if (!preferences.ambilight || document.hidden || overlay.classList.contains('hidden') ||
+      inPiP() || video.error || video.readyState < 2 || video.webkitDisplayingFullscreen) {
+    return stopAmbilight();
+  }
+  try {
+    ambilight.getContext('2d').drawImage(video, 0, 0, ambilight.width, ambilight.height);
+    overlay.classList.add('ambient');
+  } catch {
+    return stopAmbilight();
+  }
+  if (!video.paused && !video.ended) ambientTimer = setTimeout(drawAmbilight, 100);
+}
+for (const event of ['loadeddata', 'playing', 'pause', 'seeked', 'webkitbeginfullscreen', 'webkitendfullscreen']) {
+  video.addEventListener(event, drawAmbilight);
+}
+video.addEventListener('emptied', stopAmbilight);
+video.addEventListener('error', stopAmbilight);
+document.addEventListener('visibilitychange', drawAmbilight);
+$('pref-ambilight').checked = preferences.ambilight;
+$('pref-ambilight').addEventListener('change', e => {
+  preferences.ambilight = e.target.checked;
+  writeSetting('onepace.ambilight', preferences.ambilight ? 'on' : 'off');
+  drawAmbilight();
+});
+
 /* Picture in Picture */
 $('btn-pip').addEventListener('click', togglePiP);
 function inPiP() {
@@ -1931,21 +1972,42 @@ async function exitPiP() {
   video.webkitSetPresentationMode('inline');
 }
 
-let pipCheck;
+// iPadOS can report a desktop Mac user agent. Use the native presentation
+// setter on the original tap, before an asynchronous request can consume it.
+const mobileWebKit = navigator.standalone === true || /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let pipCheck, failedNativeAttempt;
 function updatePiP() {
-  clearTimeout(pipCheck);
+  if (inPiP()) {
+    clearTimeout(pipCheck);
+    failedNativeAttempt = null;
+  }
   $('btn-pip').setAttribute('aria-pressed', String(inPiP()));
+  drawAmbilight();
 }
 
-function watchPiPRequest(attempt) {
+function watchPiPRequest(attempt, native = false) {
   clearTimeout(pipCheck);
-  if (!inPiP()) pipCheck = setTimeout(() => offerNativePiP(attempt), 2000);
+  if (!inPiP()) pipCheck = setTimeout(() => {
+    if (attempt !== mediaAttempt || inPiP()) return;
+    if (native) failedNativeAttempt = attempt;
+    offerNativePiP(attempt, native && video.requestPictureInPicture && document.pictureInPictureEnabled !== false);
+  }, 2000);
 }
 
-function offerNativePiP(attempt) {
+function enterWebKitPiP(attempt) {
+  if (!video.webkitSetPresentationMode ||
+      (video.webkitSupportsPresentationMode && !video.webkitSupportsPresentationMode('picture-in-picture'))) return false;
+  video.webkitSetPresentationMode('picture-in-picture');
+  watchPiPRequest(attempt, true);
+  return true;
+}
+
+function offerNativePiP(attempt, retryStandard = false) {
   if (attempt !== mediaAttempt || overlay.classList.contains('hidden') || inPiP()) return;
-  if (!video.webkitEnterFullscreen) return showToast('Picture in Picture did not start.');
-  const toast = showToast('Try the PiP button in the native player. ');
+  const hint = retryStandard ? 'Tap PiP again to retry.' : 'Picture in Picture did not start.';
+  if (!video.webkitEnterFullscreen) return showToast(hint);
+  const toast = showToast(hint + ' You can also try PiP in the native player. ');
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'btn btn-secondary';
@@ -1965,9 +2027,21 @@ async function togglePiP() {
   try {
     if (inPiP()) return await exitPiP();
     if (!video.readyState) return showToast('Wait for the video to load before starting Picture in Picture.');
-    // Request directly on the tap. The standard API reports failures, unlike the legacy setter.
+    const standard = video.requestPictureInPicture && document.pictureInPictureEnabled !== false;
+    const nativeFirst = mobileWebKit && (!standard || failedNativeAttempt !== attempt);
     let failure;
-    if (video.requestPictureInPicture && document.pictureInPictureEnabled !== false) {
+    if (mobileWebKit && video.paused && !video.ended && (standard || video.webkitSetPresentationMode)) {
+      startPlayback();
+    }
+    if (nativeFirst) {
+      try {
+        if (enterWebKitPiP(attempt)) return;
+      } catch (err) {
+        if (err.name === 'SecurityError') throw err;
+        failure = err;
+      }
+    }
+    if (standard) {
       try {
         const request = video.requestPictureInPicture();
         watchPiPRequest(attempt);
@@ -1976,18 +2050,15 @@ async function togglePiP() {
       } catch (err) {
         if (attempt !== mediaAttempt) return;
         clearTimeout(pipCheck);
+        if (err.name === 'SecurityError') throw err;
         failure = err;
       }
     }
     if (attempt !== mediaAttempt || overlay.classList.contains('hidden') || inPiP()) return;
-    if (video.webkitSetPresentationMode && failure?.name !== 'SecurityError') {
+    if (!nativeFirst && failedNativeAttempt !== attempt) {
       try {
-        if (!video.webkitSupportsPresentationMode || video.webkitSupportsPresentationMode('picture-in-picture')) {
-          video.webkitSetPresentationMode('picture-in-picture');
-          watchPiPRequest(attempt);
-          return;
-        }
-      } catch (err) { failure ??= err; }
+        if (enterWebKitPiP(attempt)) return;
+      } catch (err) { failure = err; }
     }
     if (video.webkitEnterFullscreen && failure?.name !== 'SecurityError') return offerNativePiP(attempt);
     if (failure) throw failure;

@@ -2070,7 +2070,7 @@ for (const mode of ['pending standard request', 'silent WebKit failure']) {
       if (mode === 'pending standard request') return new Promise(() => {});
       throw new w.DOMException('', 'NotSupportedError');
     };
-    video.webkitSetPresentationMode = () => {};
+    if (mode === 'silent WebKit failure') video.webkitSetPresentationMode = () => {};
     video.webkitEnterFullscreen = () => { opened = true; };
     $('btn-pip').click();
     await tick();
@@ -2262,4 +2262,114 @@ test('Fish-Man Island skips only confirmed outros and keeps embedded captions ex
   emit('timeupdate');
   assert.ok(hidden(button));
   assert.equal(w.localStorage.getItem('onepace.captions'), 'on');
+});
+
+test('player separates the arc and episode, and picker numbers are unpadded', async t => {
+  const { $ } = await site(t, '#/watch/24/1/Dub');
+  assert.equal($('player-arc').textContent, 'Impel Down');
+  assert.equal($('player-episode').textContent, 'Episode 1 "The Underwater Prison, Impel Down"');
+  $('player-episodes').click();
+  const rows = $('episode-list').querySelectorAll('.episode-play');
+  assert.equal(rows[0].firstElementChild.textContent, '1');
+  assert.equal(rows[9].firstElementChild.textContent, '10');
+  $('episode-list').querySelector('.episode-details').click();
+  assert.match($('episode-preview').querySelector('strong').textContent, /^1 · /);
+  rows[9].click();
+  assert.equal($('player-episode').textContent, 'Episode 10 "Thank You"');
+});
+
+test('ambient lighting starts off, shares settings and stops when hidden, in PiP or closed', async t => {
+  const { w, doc, video, $, emit } = await site(t, '#/watch/24/1/Dub');
+  const frames = [];
+  $('ambilight').getContext = () => ({ drawImage: (...args) => frames.push(args) });
+  const active = () => $('player-overlay').classList.contains('ambient');
+  Object.defineProperty(video, 'readyState', { value: 4 });
+  emit('playing');
+  assert.equal($('pref-ambilight').checked, false);
+  assert.equal(frames.length, 0);
+  $('pref-ambilight').click();
+  assert.deepEqual(frames[0], [video, 0, 0, 80, 45]);
+  assert.ok(active());
+  assert.equal(w.localStorage.getItem('onepace.ambilight'), 'on');
+  doc.pictureInPictureElement = video;
+  emit('enterpictureinpicture');
+  assert.ok(!active());
+  doc.pictureInPictureElement = null;
+  emit('leavepictureinpicture');
+  assert.ok(active());
+  Object.defineProperty(doc, 'hidden', { value: true, configurable: true });
+  doc.dispatchEvent(new w.Event('visibilitychange'));
+  assert.ok(!active());
+  Object.defineProperty(doc, 'hidden', { value: false });
+  doc.dispatchEvent(new w.Event('visibilitychange'));
+  assert.ok(active());
+  video.pause();
+  const before = frames.length;
+  emit('seeked');
+  assert.equal(frames.length, before + 1);
+  w.closePlayer(false);
+  assert.ok(!active());
+  const next = await site(t, '#/settings', win => win.localStorage.setItem('onepace.ambilight', 'on'));
+  const control = next.doc.querySelector('[data-control="pref-ambilight"]');
+  assert.ok(control.checked);
+  control.click();
+  assert.equal(next.$('pref-ambilight').checked, false);
+  assert.equal(next.w.localStorage.getItem('onepace.ambilight'), 'off');
+});
+
+test('touch iPad enters native PiP on the tap with both APIs and resumes paused playback', async t => {
+  const { video, $, emit } = await site(t, '#/watch/24/1/Dub', w => {
+    Object.defineProperties(w.navigator, { platform: { value: 'MacIntel' }, maxTouchPoints: { value: 5 } });
+  });
+  Object.defineProperty(video, 'readyState', { value: 4 });
+  video.pause();
+  let standard = 0;
+  video.requestPictureInPicture = () => { standard++; };
+  video.webkitSetPresentationMode = mode => {
+    video.webkitPresentationMode = mode;
+    emit('webkitpresentationmodechanged');
+  };
+  $('btn-pip').click();
+  assert.equal(video.paused, false);
+  assert.equal(video.webkitPresentationMode, 'picture-in-picture');
+  assert.equal(standard, 0);
+});
+
+test('iPhone falls back on the same tap if native presentation throws', async t => {
+  const { video, $, doc, emit } = await site(t, '#/watch/24/1/Dub', w => {
+    Object.defineProperty(w.navigator, 'userAgent', { value: 'iPhone' });
+  });
+  Object.defineProperty(video, 'readyState', { value: 4 });
+  const calls = [];
+  video.webkitSetPresentationMode = () => { calls.push('native'); throw new Error(); };
+  video.requestPictureInPicture = () => {
+    calls.push('standard');
+    doc.pictureInPictureElement = video;
+    emit('enterpictureinpicture');
+  };
+  $('btn-pip').click();
+  assert.deepEqual(calls, ['native', 'standard']);
+  assert.equal($('btn-pip').getAttribute('aria-pressed'), 'true');
+});
+
+test('a silent iOS native failure can be retried with the standard API on a fresh tap', async t => {
+  const { video, $, w, doc, emit } = await site(t, '#/watch/24/1/Dub', w => { w.navigator.standalone = true; });
+  Object.defineProperty(video, 'readyState', { value: 4 });
+  const schedule = w.setTimeout;
+  let check;
+  w.setTimeout = (fn, ms) => {
+    if (ms === 2000) check = fn;
+    else return schedule(fn, ms);
+  };
+  video.webkitSetPresentationMode = () => {};
+  video.requestPictureInPicture = () => {
+    doc.pictureInPictureElement = video;
+    emit('enterpictureinpicture');
+  };
+  $('btn-pip').click();
+  assert.equal(doc.pictureInPictureElement, undefined);
+  check();
+  assert.match($('toast-container').lastChild.innerText, /Tap PiP again/);
+  $('btn-pip').click();
+  assert.equal(doc.pictureInPictureElement, video);
 });

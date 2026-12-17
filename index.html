@@ -55,6 +55,7 @@
           <section>
             <h2>Playback</h2>
             <label class="switch-row"><input type="checkbox" role="switch" data-control="pref-autoplay" />Autoplay next episode</label>
+            <label class="switch-row"><input type="checkbox" role="switch" data-control="pref-ambilight" />Ambient lighting</label>
             <label class="select-row">Preferred audio <select data-control="pref-audio"></select></label>
             <label class="select-row">Intros <select data-control="pref-intro"></select></label>
           </section>
@@ -194,7 +195,10 @@
       <button id="player-back" class="icon-btn" title="Back (Esc)">
         <svg class="ico" viewBox="0 0 24 24"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2z"/></svg>
       </button>
-      <div class="player-title" id="player-title"></div>
+      <div class="player-title" id="player-title">
+        <strong id="player-arc"></strong>
+        <span id="player-episode"></span>
+      </div>
       <div class="player-top-right">
         <div id="episode-picker">
           <button type="button" id="player-episodes" class="badge-btn" aria-label="Episodes" aria-controls="episode-menu" aria-expanded="false">
@@ -215,6 +219,7 @@
       </div>
     </div>
 
+    <canvas id="ambilight" width="80" height="45" aria-hidden="true"></canvas>
     <video id="video" playsinline preload="auto" crossorigin="anonymous"></video>
 
     <div id="caption-frame" aria-hidden="true">
@@ -381,6 +386,7 @@
                   </select>
                 </label>
                 <label>Autoplay next <input type="checkbox" id="pref-autoplay" /></label>
+                <label>Ambient lighting <input type="checkbox" id="pref-ambilight" /></label>
                 <p>Saved on this device. Audio applies when available.</p>
               </div>
               <div class="settings-sub hidden" data-panel="speed">
