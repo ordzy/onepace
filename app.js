@@ -1322,7 +1322,7 @@ let replay = null;
 // Count media seconds actually played on this replay. Seeking and auto-skip
 // move the playhead without contributing to the five percent threshold.
 function trackReplay() {
-  if (!replay || replay.position === null || !Number.isFinite(video.duration) || seeking || video.seeking || overlay.classList.contains('hidden')) return;
+  if (mediaAttempt?.restore || !replay || replay.position === null || !Number.isFinite(video.duration) || seeking || video.seeking || overlay.classList.contains('hidden')) return;
   const current = video.currentTime;
   replay.seconds += Math.max(0, current - replay.position);
   replay.position = current;
@@ -2404,7 +2404,7 @@ function releaseVideoDownload() {
   if (mediaAttempt?.localUrl) URL.revokeObjectURL(mediaAttempt.localUrl);
   downloadButton.disabled = false;
   $('download-label').textContent = 'Download Video';
-  $('download-progress').textContent = '';
+  setDownloadProgress(null);
 }
 
 function switchVideoSource(localUrl) {
@@ -2415,6 +2415,7 @@ function switchVideoSource(localUrl) {
   };
   if (!localUrl) releaseVideoDownload();
   mediaAttempt = { ...mediaAttempt, url: localUrl || mediaAttempt.streamUrl, localUrl, restore };
+  $('player-error').classList.add('hidden');
   video.src = mediaAttempt.url;
   video.load();
   video.playbackRate = boosting ? 2 : selectedSpeed;
@@ -2422,43 +2423,157 @@ function switchVideoSource(localUrl) {
   updateBuffer();
 }
 
-downloadButton.addEventListener('click', () => {
+// MP4 chunks vary in size. Map the playhead to a video sample, then to
+// its interleaved chunk, using only the movie index (no media decoding).
+function videoChunkOffset(index, time) {
+  const view = new DataView(index);
+  const uint = offset => view.getUint32(offset);
+  function* boxes(parent, name) {
+    const end = parent + uint(parent);
+    for (let i = parent + 8; i + 8 <= end; i += uint(i)) {
+      if (uint(i) < 8 || i + uint(i) > end) throw new Error('Invalid MP4 box');
+      if (String.fromCharCode(...new Uint8Array(index, i + 4, 4)) === name) yield i;
+    }
+  }
+  const child = (parent, name) => boxes(parent, name).next().value;
+  for (const track of boxes(0, 'trak')) {
+    const media = child(track, 'mdia');
+    if (uint(child(media, 'hdlr') + 16) !== 0x76696465) continue; // vide
+    const header = child(media, 'mdhd');
+    const scale = uint(header + (view.getUint8(header + 8) === 1 ? 28 : 20));
+    const table = child(child(media, 'minf'), 'stbl');
+    const times = child(table, 'stts');
+    let ticks = time * scale;
+    let sample = 0;
+    for (let i = times + 16; i < times + uint(times); i += 8) {
+      const count = uint(i), delta = uint(i + 4);
+      if (ticks < count * delta) {
+        sample += Math.floor(ticks / delta);
+        break;
+      }
+      ticks -= count * delta;
+      sample += count;
+    }
+    const chunks = child(table, 'stsc');
+    const small = child(table, 'stco');
+    const offsets = small ?? child(table, 'co64');
+    const total = uint(offsets + 12);
+    // stsc numbers chunks from 1 and groups runs with equal samples per chunk.
+    for (let i = chunks + 16; i < chunks + uint(chunks); i += 12) {
+      const first = uint(i) - 1, perChunk = uint(i + 4);
+      const next = i + 12 < chunks + uint(chunks) ? uint(i + 12) - 1 : total;
+      const chunk = first + Math.floor(sample / perChunk);
+      if (chunk < next) {
+        return small ? uint(offsets + 16 + 4 * chunk)
+          : Number(view.getBigUint64(offsets + 16 + 8 * chunk));
+      }
+      sample -= (next - first) * perChunk;
+    }
+  }
+  throw new Error('Missing video chunk');
+}
+
+async function downloadOffset(url, size, time, duration, signal) {
+  async function read(start, length) {
+    const response = await fetch(url, { signal, headers: { Range: `bytes=${start}-${start + length - 1}` } });
+    if (response.status !== 206) {
+      response.body?.cancel();
+      throw new Error('Ranges unavailable');
+    }
+    return response.arrayBuffer();
+  }
+  try {
+    // Fast-start files put moov first. Others put it right after mdat.
+    const head = new DataView(await read(0, 64));
+    let offset = 0;
+    while (offset + 8 <= head.byteLength) {
+      const length = head.getUint32(offset);
+      if (length < 8) break;
+      if (head.getUint32(offset + 4) === 0x6d6f6f76) break; // moov
+      offset += length;
+    }
+    const length = offset + 8 <= head.byteLength ? head.getUint32(offset) : size - offset;
+    if (length > 8 && length <= 16 * 1024 * 1024 && offset + length <= size) {
+      const start = videoChunkOffset(await read(offset, length), time);
+      if (start > 0 && start < size) return start;
+    }
+  } catch (error) {
+    if (signal.aborted) throw error;
+  }
+  // Unrecognized MP4 layout. The two ranges still cover every byte.
+  return Math.min(size - 1, Math.floor(size * time / duration));
+}
+
+function setDownloadProgress(percent) {
+  const ring = $('download-progress');
+  ring.classList.toggle('hidden', percent == null);
+  ring.setAttribute('aria-valuenow', percent ?? 0);
+  ring.style.setProperty('--download-percent', (percent ?? 0) + '%');
+}
+
+function downloadPart(url, signal, size, start, end, completed) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open('GET', url);
+    request.responseType = 'blob';
+    if (size) request.setRequestHeader('Range', `bytes=${start}-${end}`);
+    const abort = () => request.abort();
+    signal.addEventListener('abort', abort, { once: true });
+    request.onloadend = () => signal.removeEventListener('abort', abort);
+    request.onprogress = event => {
+      if (signal.aborted) return;
+      const total = size || event.total;
+      if (total) setDownloadProgress(Math.min(99, Math.floor(100 * (completed + event.loaded) / total)));
+    };
+    request.onerror = request.ontimeout = request.onabort = () => reject(new Error('Transfer failed'));
+    request.onload = () => {
+      const file = request.response;
+      if (!file?.size || request.status !== (size ? 206 : 200) ||
+          (size && file.size !== end - start + 1)) return reject(new Error('Incomplete video'));
+      resolve(file);
+    };
+    request.send();
+  });
+}
+
+downloadButton.addEventListener('click', async () => {
   if (!mediaAttempt || mediaAttempt.localUrl) return;
   if (downloadRequest) return releaseVideoDownload();
-  const request = downloadRequest = new XMLHttpRequest();
+  const controller = downloadRequest = new AbortController();
+  const { signal } = controller;
+  const url = mediaAttempt.streamUrl;
+  const time = state.startAt ?? video.currentTime;
+  const duration = video.duration;
   $('download-label').textContent = 'Cancel Download';
-  $('download-progress').textContent = '0%';
-  request.onprogress = event => {
-    if (request !== downloadRequest) return;
-    $('download-progress').textContent = event.lengthComputable && event.total
-      ? Math.floor(100 * event.loaded / event.total) + '%'
-      : Math.floor(event.loaded / 1048576) + ' MB';
-  };
-  function failed() {
-    if (request !== downloadRequest) return;
-    releaseVideoDownload();
-    showToast('Download failed. You can keep streaming or try again.');
-  }
-  request.onerror = request.ontimeout = failed;
-  request.onload = () => {
-    if (request !== downloadRequest) return;
-    const file = request.response;
-    if (request.status !== 200 || !file?.size) return failed();
-    let url;
-    try {
-      url = URL.createObjectURL(file.type === 'video/mp4' ? file : file.slice(0, file.size, 'video/mp4'));
-    } catch { return failed(); }
+  setDownloadProgress(0);
+  try {
+    let size = 0, start = 0;
+    if (time > 0 && time < duration && Number.isFinite(duration)) {
+      const head = await fetch(url, { method: 'HEAD', signal });
+      if (head.ok) size = Number(head.headers.get('Content-Length')) || 0;
+      if (size) start = await downloadOffset(url, size, time, duration, signal);
+    }
+    if (signal.aborted) return;
+    const tail = await downloadPart(url, signal, size, start, size - 1, 0);
+    if (signal.aborted) return;
+    const parts = [tail];
+    if (start) {
+      setDownloadProgress(Math.floor(100 * tail.size / size));
+      const beginning = await downloadPart(url, signal, size, 0, start - 1, tail.size);
+      if (signal.aborted) return;
+      parts.unshift(beginning);
+    }
+    const localUrl = URL.createObjectURL(new Blob(parts, { type: 'video/mp4' }));
     downloadRequest = null;
     downloadButton.disabled = true;
     $('download-label').textContent = 'Fully Buffered';
-    $('download-progress').textContent = '100%';
-    switchVideoSource(url);
-  };
-  try {
-    request.open('GET', mediaAttempt.streamUrl);
-    request.responseType = 'blob';
-    request.send();
-  } catch { failed(); }
+    setDownloadProgress(100);
+    switchVideoSource(localUrl);
+  } catch {
+    if (signal.aborted) return;
+    releaseVideoDownload();
+    showToast('Download failed. You can keep streaming or try again.');
+  }
 });
 
 /* Settings menu */
