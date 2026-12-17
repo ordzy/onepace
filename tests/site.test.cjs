@@ -2373,3 +2373,124 @@ test('a silent iOS native failure can be retried with the standard API on a fres
   $('btn-pip').click();
   assert.equal(doc.pictureInPictureElement, video);
 });
+
+test('player header uses available space above the picture and compacts on rotation', async t => {
+  const { w, video, emit, $ } = await site(t, '#/watch/24/1/Dub');
+  const player = $('player-overlay');
+  Object.defineProperties(video, {
+    videoWidth: { value: 1920 }, videoHeight: { value: 1080 },
+    clientWidth: { value: 384, configurable: true }, clientHeight: { value: 844, configurable: true },
+    offsetTop: { value: 8 }
+  });
+  emit('resize');
+  assert.ok(player.classList.contains('roomy-header'));
+  assert.equal(player.style.getPropertyValue('--picture-top'), '322px');
+  Object.defineProperties(video, { clientWidth: { value: 844 }, clientHeight: { value: 384 } });
+  w.dispatchEvent(new w.Event('resize'));
+  assert.ok(!player.classList.contains('roomy-header'));
+});
+
+test('profile history groups watched episodes by local day, newest first, and opens the selected episode', async t => {
+  const db = syncBackend();
+  const beforeMidnight = new Date(2026, 11, 12, 23, 59);
+  const afterMidnight = new Date(2026, 11, 13, 0, 1);
+  for (const [ep, date] of [[1, beforeMidnight], [2, afterMidnight], [3, new Date(2026, 11, 13, 2)], [4, new Date(1)]]) {
+    db.rows.set('shared/24/' + ep + '/Watched', {user_id:'shared', season:24, ep, lang:'Watched',
+      updated_at:date.toISOString(), time:1});
+  }
+  const { w, $, doc, key } = await site(t, '#/', db.connect);
+  $('btn-profile').click();
+  $('open-history').click();
+  assert.ok(hidden($('profile-menu')));
+  assert.ok(!hidden($('history-modal')));
+  assert.equal(doc.activeElement, $('history-close'));
+  const days = [...doc.querySelectorAll('.history-day')];
+  const dates = new w.Intl.DateTimeFormat(undefined, { dateStyle:'long' });
+  assert.deepEqual(days.map(day => day.querySelector('h3').firstChild.textContent),
+    [dates.format(afterMidnight), dates.format(beforeMidnight), 'Date unknown']);
+  assert.deepEqual(days.map(day => day.querySelector('h3 span').textContent), ['2 episodes','1 episode','1 episode']);
+  assert.deepEqual([...days[0].querySelectorAll('small')].map(item => item.textContent),
+    ['Impel Down · Episode 3', 'Impel Down · Episode 2']);
+  assert.match(days[0].textContent, /From One Hell to Another/);
+  key('Escape');
+  assert.ok(hidden($('history-modal')));
+  assert.equal(doc.activeElement, $('btn-profile'));
+  $('open-history').click();
+  $('history-days').querySelector('a').click();
+  await tick(20);
+  assert.equal(w.location.hash, '#/watch/24/3/Dub');
+  assert.ok(!hidden($('player-overlay')));
+  assert.ok(hidden($('history-modal')));
+});
+
+test('history excludes partial plays, queued suggestions and undone manual marks, and clears on account changes', async t => {
+  const { w, $, doc, emit, video } = await site(t, '#/arc/24', syncBackend().connect);
+  w.playEpisode(24, 1, 'Dub');
+  emit('playing');
+  video.currentTime = 100;
+  video.pause();
+  w.closePlayer(false);
+  await tick();
+  $('open-history').click();
+  assert.ok($('history-days').querySelector('.empty'));
+  $('history-backdrop').click();
+  doc.querySelector('[data-ep="1"] .ep-watch').click();
+  await tick();
+  $('open-history').click();
+  assert.equal(doc.querySelectorAll('.history-entry').length, 1);
+  assert.match($('history-days').textContent, /Impel Down · Episode 1/);
+  $('history-close').click();
+  doc.querySelector('[data-ep="1"] .ep-watch').click();
+  await tick();
+  $('open-history').click();
+  assert.ok($('history-days').querySelector('.empty'));
+  $('history-close').click();
+  $('watch-arc').click();
+  await tick();
+  $('open-history').click();
+  assert.equal(doc.querySelector('.history-day h3 span').textContent, '10 episodes');
+  w.changeUser('other');
+  await tick();
+  assert.ok(hidden($('history-modal')));
+  assert.equal($('history-days').textContent, '');
+  $('open-history').click();
+  assert.ok($('history-days').querySelector('.empty'));
+});
+
+test('replay keeps the prior completion through offline sync and counts once per episode per day', async t => {
+  const db = syncBackend();
+  const a = await site(t, '#/', db.connect);
+  const b = await site(t, '#/', db.connect);
+  const { w, emit, video } = a;
+  let now = new Date(2026, 11, 1, 20).getTime();
+  w.Date.now = () => now;
+  async function complete() {
+    w.playEpisode(24, 1, 'Dub');
+    emit('playing');
+    video.currentTime = 90;
+    emit('timeupdate');
+    now += 1000;
+    video.currentTime = 1463;
+    emit('timeupdate');
+    w.closePlayer(false);
+    await tick();
+  }
+  await complete();
+  await complete();
+  a.$('open-history').click();
+  assert.equal(a.doc.querySelectorAll('.history-entry').length, 1);
+  a.$('history-close').click();
+  Object.defineProperty(w.navigator, 'onLine', {value:false, configurable:true});
+  now = new Date(2026, 11, 2, 15).getTime();
+  await complete();
+  a.$('open-history').click();
+  assert.equal(a.doc.querySelectorAll('.history-entry').length, 2);
+  Object.defineProperty(w.navigator, 'onLine', {value:true});
+  await w.syncProgressFromDB();
+  assert.equal(w.hasPending(), false);
+  b.$('open-history').click();
+  await b.w.syncProgressFromDB();
+  assert.deepEqual([...b.doc.querySelectorAll('.history-day h3 span')].map(s => s.textContent), ['1 episode','1 episode']);
+  assert.equal(b.w.watchedEpisodes().size, 1);
+  assert.equal(b.w.continueWatchingItems(b.w.getCW()).length, 0);
+});

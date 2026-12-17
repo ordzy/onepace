@@ -167,7 +167,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
 .profile-menu-item:hover { background: rgba(255,255,255,0.05); color: var(--blue); }
 
 /* ============ Profile settings ============ */
-html:has(#settings-modal:not(.hidden)) { overflow: hidden; }
+html:has(:is(#settings-modal, #history-modal):not(.hidden)) { overflow: hidden; }
 #settings-modal { padding: 16px; }
 .modal-card.preferences-panel {
   --muted: #a1a1aa;
@@ -183,6 +183,20 @@ html:has(#settings-modal:not(.hidden)) { overflow: hidden; }
 }
 .preferences-header h2 { font-size: 20px; font-weight: 650; letter-spacing: -.4px; }
 .preferences-header .modal-close { position: static; width: 36px; height: 36px; }
+#history-days { padding: 0 var(--panel-padding) var(--panel-padding); }
+#history-days .empty { padding-top: var(--panel-padding); text-align: center; }
+.history-day h3 {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font-size: 15px; padding: 20px 0 10px; border-bottom: 1px solid var(--divider);
+}
+.history-day h3 span { color: var(--blue); white-space: nowrap; font-size: 13px; font-weight: 500; }
+.history-entry {
+  display: flex; align-items: center; gap: 12px; margin: 4px -8px 0;
+  padding: 8px; border-radius: 8px; overflow-wrap: anywhere; font-weight: 550;
+}
+.history-entry:is(:hover, :focus-visible) { background: rgba(255,255,255,.06); }
+.history-thumb { width: clamp(72px, 21vw, 108px); aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; flex: none; }
+.history-entry small { display: block; font-size: 12px; font-weight: 450; color: var(--muted); margin-bottom: 2px; }
 .preferences-grid {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px 32px; padding: 24px;
@@ -756,6 +770,25 @@ select.cols-select {
   display: flex; align-items: center; justify-content: center;
 }
 #player-overview .ico { width: 18px; height: 18px; }
+
+/* Keep the buttons reachable and center the title in the remaining letterbox space. */
+.roomy-header .player-topbar {
+  justify-content: space-between;
+  padding-top: max(14px, env(safe-area-inset-top));
+}
+.roomy-header .player-title {
+  position: absolute; inset: 100% var(--player-edge) auto;
+  height: calc(var(--picture-top) - 100%);
+  display: flex; flex-direction: column; justify-content: center; gap: 6px;
+  padding-bottom: min(3dvh, 24px); text-align: center; pointer-events: none;
+  font-size: clamp(15px, 2dvh, 21px);
+}
+.roomy-header #player-arc { font-size: 1.5em; }
+.roomy-header #player-episode {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  white-space: normal; overflow-wrap: anywhere; text-wrap: balance;
+}
+.roomy-header #player-notices { top: var(--picture-top); }
 
 /* Episode picker */
 #player-episodes {

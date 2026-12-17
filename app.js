@@ -228,12 +228,57 @@ function mergeWatchRows(rows) {
     const local = items[id];
     if (!Number.isFinite(at) || local?.at > at) continue;
     if (local?.at === at && (local.pending ? local.done !== done : local.done === done)) continue;
-    if (local?.done !== done) changed = true;
+    if (local?.done !== done || (done && local.at !== at)) changed = true;
     items[id] = { done, at, pending: false };
     dirty = true;
   }
   if (dirty) storeWatchState(items);
   return changed;
+}
+
+// The Watched row holds the latest completion. Keep its date before a
+// replay resets that row, without treating a manual unmark as a rewatch.
+function earlierWatches() {
+  try {
+    const saved = JSON.parse(readSetting(progressStorageKey() + '.history'));
+    return Object.fromEntries(Object.entries(saved || {}).filter(([id, pending]) =>
+      /^\d+:\d+:\d+$/.test(id) && typeof pending === 'boolean'));
+  } catch { return {}; }
+}
+
+function archiveWatch(season, ep) {
+  if (!currentUser) return;
+  const at = watchState()[season + ':' + ep]?.at;
+  if (!(at > 1)) return;
+  const items = earlierWatches();
+  items[season + ':' + ep + ':' + at] ??= true;
+  writeSetting(progressStorageKey() + '.history', JSON.stringify(items));
+}
+
+function mergeEarlierWatches(rows) {
+  const items = earlierWatches();
+  let changed = false;
+  for (const row of rows) {
+    if (!/^History:\d+$/.test(row.lang)) continue;
+    const key = row.season + ':' + row.ep + ':' + row.lang.slice(8);
+    if (items[key] === false) continue;
+    items[key] = false;
+    changed = true;
+  }
+  if (changed) writeSetting(progressStorageKey() + '.history', JSON.stringify(items));
+  return changed;
+}
+
+async function uploadEarlierWatches(userId, pending) {
+  const rows = pending.map(id => {
+    const [season, ep, at] = id.split(':').map(Number);
+    return { user_id: userId, season, ep, lang: 'History:' + at, time: 1, updated_at: new Date(at).toISOString() };
+  });
+  const { error } = await supabaseClient.from('user_progress').upsert(rows, {
+    onConflict: 'user_id,season,ep,lang', ignoreDuplicates: true
+  }).select('user_id');
+  if (error) throw error;
+  if (currentUser?.id === userId) mergeEarlierWatches(rows);
 }
 
 function setWatched(season, ep, watched) {
@@ -1067,7 +1112,7 @@ let syncState = {};
 
 function hasPending(map = getCW()) {
   return Object.values(map).some(it => it.pending) ||
-    Boolean(currentUser && Object.values(watchState()).some(it => it.pending));
+    Boolean(currentUser && (Object.values(watchState()).some(it => it.pending) || Object.values(earlierWatches()).includes(true)));
 }
 
 function renderSyncStatus(map = getCW()) {
@@ -1235,14 +1280,16 @@ async function flushProgress() {
   if (writingProgress || !userId || !supabaseClient || !navigator.onLine) return;
   const pending = Object.entries(getCW()).filter(([, item]) => item.pending);
   const watched = Object.entries(watchState()).filter(([, item]) => item.pending);
-  if (!pending.length && !watched.length) return;
+  const archived = Object.entries(earlierWatches()).filter(([, dirty]) => dirty).map(([id]) => id);
+  if (!pending.length && !watched.length && !archived.length) return;
   writingProgress = userId;
   renderSyncStatus();
   try {
     // A failed resume write must not block completion changes (or vice versa).
     const results = await Promise.allSettled([
       uploadCheckpoints(userId, pending),
-      watched.length ? uploadWatched(userId, watched) : null
+      watched.length ? uploadWatched(userId, watched) : null,
+      archived.length ? uploadEarlierWatches(userId, archived) : null
     ]);
     if (currentUser?.id !== userId) return;
     const failed = results.find(result => result.status === 'rejected');
@@ -1272,6 +1319,7 @@ function trackReplay() {
   replay.seconds += Math.max(0, current - replay.position);
   replay.position = current;
   if (replay.seconds <= video.duration * 0.05 || current >= video.duration * COMPLETION_THRESHOLD) return;
+  archiveWatch(state.currentArc.season, state.playlist[state.index].ep);
   setWatched(state.currentArc.season, state.playlist[state.index].ep, false);
   replay = null;
   saveProgress();
@@ -1301,6 +1349,71 @@ function saveProgress({ starting = false } = {}) {
   
   scheduleProgress();
 }
+
+/* ============ Watch history ============ */
+const historyModal = $('history-modal');
+function renderHistory() {
+  if (!currentUser || !state.data || historyModal.classList.contains('hidden')) return;
+  const catalog = new Map();
+  for (const arc of state.data.arcs) {
+    for (const ep of sortedEps(arc, 'all')) catalog.set(arc.season + ':' + ep.ep, { arc, ep });
+  }
+  const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' });
+  const days = new Map();
+  function add(id, at) {
+    const entry = catalog.get(id);
+    if (!entry) return;
+    // The original undated flags use 1 as their migration timestamp.
+    const date = new Date(at);
+    const day = at > 1 && Number.isFinite(date.getTime()) ? date.setHours(0, 0, 0, 0) : -Infinity;
+    if (!days.has(day)) days.set(day, new Map());
+    const items = days.get(day);
+    if (!items.has(id) || items.get(id).at < at) items.set(id, { ...entry, at });
+  }
+  for (const [id, item] of Object.entries(watchState())) {
+    if (item.done) add(id, item.at);
+  }
+  for (const key of Object.keys(earlierWatches())) {
+    const [season, ep, at] = key.split(':');
+    add(season + ':' + ep, Number(at));
+  }
+
+  $('history-days').innerHTML = [...days].sort(([a], [b]) => b - a).map(([day, items]) => {
+    const label = Number.isFinite(day) ? dates.format(day) : 'Date unknown';
+    const entries = [...items.values()].sort((a, b) => b.at - a.at || a.arc.season - b.arc.season || a.ep.ep - b.ep.ep);
+    return `<section class="history-day">
+      <h3>${esc(label)}<span>${items.size} ${items.size === 1 ? 'episode' : 'episodes'}</span></h3>
+      ${entries.map(({ arc, ep }) => `
+        <a class="history-entry" href="${ep.url ? `#/watch/${arc.season}/${ep.ep}/${ep.lang}` : `#/arc/${arc.season}`}">
+          ${episodeImage(arc, ep, 'history-thumb')}
+          <span><small>${esc(arc.name)} · Episode ${ep.ep}</small>${esc(ep.title)}</span>
+        </a>`).join('')}
+    </section>`;
+  }).join('') || '<p class="empty">Episodes you finish or mark as watched will appear here.</p>';
+}
+
+function openHistory() {
+  $('profile-menu').classList.add('hidden');
+  $('btn-profile').focus({ preventScroll: true });
+  presentDialog(historyModal);
+  renderHistory();
+  historyModal.querySelector('.modal-card').scrollTop = 0;
+  $('history-close').focus({ preventScroll: true });
+  app.inert = document.querySelector('.nav').inert = true;
+  syncProgressFromDB();
+}
+
+function closeHistory() {
+  if (historyModal.classList.contains('hidden')) return;
+  app.inert = document.querySelector('.nav').inert = false;
+  dismissDialog(historyModal);
+  $('history-days').replaceChildren();
+}
+$('history-close').addEventListener('click', closeHistory);
+$('history-backdrop').addEventListener('click', closeHistory);
+$('history-days').addEventListener('click', event => {
+  if (event.target.closest('a') && !event.metaKey && !event.ctrlKey) closeHistory();
+});
 
 /* ============ Settings ============ */
 const settingsModal = $('settings-modal');
@@ -1492,12 +1605,14 @@ function renderNav() {
           <div class="sync-summary">Continue Watching
             <div class="sync-status" id="profile-sync" role="status"></div>
           </div>
+          <button class="profile-menu-item" id="open-history" aria-haspopup="dialog" aria-controls="history-modal">History</button>
           <button class="profile-menu-item" id="open-settings" aria-haspopup="dialog" aria-controls="settings-modal">Settings</button>
           <button class="profile-menu-item" onclick="signOut()">Sign Out</button>
         </div>
       </div>
     `;
     updateProfileAvatar();
+    $('open-history').addEventListener('click', openHistory);
     document.getElementById('btn-profile').addEventListener('click', (e) => {
       e.stopPropagation();
       document.getElementById('profile-menu').classList.toggle('hidden');
@@ -1521,6 +1636,7 @@ document.addEventListener('click', (e) => {
 /* ============ Router ============ */
 function router() {
   if (!state.data || !bootReady) return;
+  closeHistory();
   closeSettings();
   const h = location.hash;
   // Keep old bookmarks usable without leaving a settings route in history.
@@ -1557,6 +1673,20 @@ window.addEventListener('hashchange', router);
 /* ============ Player controls wiring ============ */
 const controls = $('player-controls');
 const topbar = document.querySelector('.player-topbar');
+
+// Measure the space above the contained picture, including ambient mode's inset.
+function layoutPlayerHeader() {
+  const height = video.videoWidth ? video.clientWidth * video.videoHeight / video.videoWidth : 0;
+  const space = height ? video.offsetTop + Math.max(0, (video.clientHeight - height) / 2) : 0;
+  overlay.classList.toggle('roomy-header', space >= 190);
+  overlay.style.setProperty('--picture-top', Math.floor(space) + 'px');
+}
+video.addEventListener('resize', layoutPlayerHeader);
+video.addEventListener('loadedmetadata', layoutPlayerHeader);
+video.addEventListener('emptied', layoutPlayerHeader);
+if (window.ResizeObserver) new ResizeObserver(layoutPlayerHeader).observe(video);
+else window.addEventListener('resize', layoutPlayerHeader);
+
 let idleTimer = null;
 let playerClickTimer = null;
 let seeking = false;
@@ -2804,6 +2934,7 @@ document.addEventListener('keydown', (e) => {
       return;
     }
     if (!$('auth-modal').classList.contains('hidden')) return closeAuthModal();
+    if (!historyModal.classList.contains('hidden')) return closeHistory();
     if (!settingsModal.classList.contains('hidden')) return closeSettings();
     if (!$('sync-modal').classList.contains('hidden')) return closeSyncModal();
     if ($('profile-menu')?.classList.contains('hidden') === false) {
@@ -3318,9 +3449,20 @@ async function syncProgressFromDB() {
   const beforeRead = getCW();
   let rows;
   try {
-    const { data, error } = await supabaseClient.from('user_progress').select('*').eq('user_id', userId);
+    // Long histories can exceed the server's per-request row limit.
+    const query = () => supabaseClient.from('user_progress').select('*', { count: 'exact' }).eq('user_id', userId);
+    const { data, error, count } = await query();
     if (error) throw error;
     rows = data;
+    if (count > rows.length) {
+      rows = [];
+      while (rows.length < count) {
+        const page = await query().order('id').range(rows.length, rows.length + 999);
+        if (page.error || !page.data?.length) throw page.error || new Error('Incomplete progress data');
+        if (userId !== currentUser?.id || read !== progressRead) return;
+        rows.push(...page.data);
+      }
+    }
   } catch (error) {
     if (userId === currentUser?.id && read === progressRead) {
       syncState.readError = true;
@@ -3336,7 +3478,9 @@ async function syncProgressFromDB() {
   syncState.readError = false;
 
   const map = getCW();
+  const historyChanged = mergeEarlierWatches(rows);
   let changed = mergeWatchRows(rows);
+  if (changed || historyChanged) renderHistory();
   const remoteKeys = new Set();
   for (const row of rows) {
     if (row.lang !== 'Dub' && row.lang !== 'Sub') continue;
@@ -3426,6 +3570,7 @@ if (supabaseClient) {
       storeDuration = true;
       progressRead++;
       syncState = {};
+      closeHistory();
       closeModal();
       refreshContinueWatching();
     }
