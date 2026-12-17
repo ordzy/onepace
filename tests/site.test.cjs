@@ -575,7 +575,9 @@ test('watched markers survive completion and manual changes stay local to each p
   assert.match(doc.querySelector('.episode-play .complete').textContent, /Watched/);
   w.closePlayer(false);
   w.renderHome();
-  assert.equal(doc.querySelectorAll('.cw-card').length, 0);
+  assert.equal(doc.querySelectorAll('.cw-card').length, 1);
+  assert.match(doc.querySelector('.cw-number').textContent, /EP 2\//);
+  assert.equal(doc.querySelector('.cw-time').textContent, 'Up next');
   assert.match(doc.querySelector('[href="#/arc/24"] .complete').textContent, /1\/\d+ watched/);
   w.renderArc(24);
   w.openEpisode(1, 'Dub');
@@ -643,6 +645,7 @@ test('countdown follows the final four media seconds and advances only at the en
   remaining(0);
   emit('ended');
   assert.match(video.src, /ID01.mp4$/);
+  assert.equal(w.getCW()['24:2:Dub'], undefined);
   assert.ok(hidden($('autoplay')));
   remaining(10);
   remaining(3);
@@ -657,8 +660,10 @@ test('countdown follows the final four media seconds and advances only at the en
   remaining(1);
   remaining(0);
   assert.match(video.src, /ID01.mp4$/);
+  assert.equal(w.getCW()['24:2:Dub'], undefined);
   emit('ended');
   assert.match(video.src, /ID02.mp4$/);
+  assert.ok(w.isUpNext(w.getCW()['24:2:Dub']));
   assert.ok(hidden($('autoplay')));
   remaining(2);
   $('btn-next').click();
@@ -667,6 +672,7 @@ test('countdown follows the final four media seconds and advances only at the en
   remaining(2);
   emit('ended');
   assert.match(video.src, /ID03.mp4$/);
+  assert.equal(w.getCW()['24:4:Dub'], undefined);
   assert.ok(hidden($('autoplay')));
   $('pref-autoplay').click();
   assert.ok(!hidden($('autoplay')));
@@ -2783,4 +2789,28 @@ test('offline Next Arc survives closing before playback, reload and reconnect', 
   await tick();
   assert.equal(db.rows.get('shared/23/1/Dub').time, 1);
   assert.equal(b.w.hasPending(), false);
+});
+
+test('autoplay syncs the next episode before it loads and preserves its resume position', async t => {
+  const db = syncBackend();
+  db.rows.set('shared/24/2/Dub', {user_id:'shared', season:24, ep:2, lang:'Dub', time:245, updated_at:new Date(1000).toISOString()});
+  db.rows.set('shared/24/4/Dub', {user_id:'shared', season:24, ep:4, lang:'Dub', time:610, updated_at:new Date(2000).toISOString()});
+  const a = await site(t, '#/watch/24/1/Dub', db.connect);
+  const b = await site(t, '#/', db.connect);
+  a.emit('loadedmetadata');
+  a.emit('playing');
+  a.video.currentTime = a.video.duration - 4;
+  a.emit('timeupdate');
+  const selected = () => a.w.continueWatchingItems(a.w.getCW())[0];
+  assert.equal(selected().ep, 4);
+  a.video.currentTime = a.video.duration;
+  a.emit('ended');
+  assert.equal(selected().ep, 2);
+  assert.equal(selected().time, 245);
+  a.w.closePlayer(false);
+  await tick();
+  await b.w.syncProgressFromDB();
+  assert.match(b.doc.querySelector('.cw-number').textContent, /EP 2\//);
+  assert.match(b.doc.querySelector('.cw-time').textContent, /4:05/);
+  assert.ok(!b.w.watchedEpisodes().has('24:2'));
 });

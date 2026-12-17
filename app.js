@@ -305,7 +305,7 @@ function upNextItem(arc, ep, now) {
   };
 }
 
-// An explicit advance takes priority even if the player closes before metadata arrives.
+// Queue the next episode even if the player closes before metadata arrives.
 function queuePlayerAdvance(arc, ep) {
   const watched = watchedEpisodes();
   if (!ep.url || watched.has(`${arc.season}:${ep.ep}`)) return;
@@ -1388,7 +1388,7 @@ function saveProgress({ starting = false } = {}) {
   lastSample = { key, time, duration: video.duration };
   const map = getCW();
   const previous = map[key];
-  // Keep the explicit choice ahead of older episodes during the five-second
+  // Keep the next episode ahead of older episodes during the five-second
   // grace period, including on devices that only receive the Up next row.
   if (time <= 5 && previous?.suggestedAt && isUpNext(previous)) return;
   const now = Math.max(Date.now(), (previous?.lastWatched || 0) + 1);
@@ -3083,9 +3083,9 @@ function canAutoplay() {
     episodeMenu.classList.contains('hidden') && !playerInfo.classList.contains('showing') &&
     state.index + 1 < state.playlist.length;
 }
-function playUpcoming(options) {
+function playUpcoming() {
   if (!canAutoplay()) return;
-  playIndex(state.index + 1, options);
+  playIndex(state.index + 1, { advance: true });
 }
 function updateAutoplay() {
   const remaining = video.duration - video.currentTime;
@@ -3100,7 +3100,7 @@ function updateAutoplay() {
     (point ? ` · Resume at ${fmt(point.time)}` : '');
   autoplay.classList.remove('hidden');
 }
-$('autoplay-play').addEventListener('click', () => playUpcoming({ advance: true }));
+$('autoplay-play').addEventListener('click', playUpcoming);
 $('autoplay-cancel').addEventListener('click', cancelAutoplay);
 
 function upcomingArc() {
