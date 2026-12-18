@@ -126,7 +126,75 @@ async function loadData() {
   if (res.ok === false) throw new Error('Catalog request failed');
   const catalog = await res.json();
   if (!Array.isArray(catalog?.arcs) || !catalog.arcs.length) throw new Error('Missing catalog');
-  state.data = catalog;
+  // Keep the catalog intact. All playback paths use the runtime URLs, including
+  // Continue Watching, direct links, the episode picker and next-arc suggestions.
+  state.data = { ...catalog, arcs: catalog.arcs.map(arc => ({
+    ...arc, availability: 'checking',
+    episodes: arc.episodes.map(ep => ({
+      ...ep, title: ep.title || 'Episode ' + ep.ep, sourceUrl: ep.url, url: null
+    }))
+  })) };
+  checkArcAvailability();
+}
+
+let checkingArcs = null;
+
+async function probeArc(arc) {
+  // Use story episode 1, even when there is a bonus episode 0 or reordered files.
+  const url = arc.episodes.find(ep => ep.ep === 1 && ep.sourceUrl)?.sourceUrl;
+  const key = 'onepace.available.' + url;
+  let status = url ? 'unknown' : 'unavailable';
+  if (url) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    try {
+      const response = await fetch(url, { method: 'HEAD', cache: 'no-store', signal: controller.signal });
+      if (response.ok) status = 'available';
+      // S3 returns 403 for missing objects when anonymous listing is disabled.
+      else if ([403, 404, 410].includes(response.status)) status = 'unavailable';
+    } catch {
+      // A timeout or network failure tells us nothing about the file.
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (status !== 'unknown') writeSetting(key, status);
+    else {
+      const cached = readSetting(key);
+      if (cached === 'available' || cached === 'unavailable') status = cached;
+    }
+  }
+  if (arc.availability === status) return;
+  arc.availability = status;
+  for (const ep of arc.episodes) ep.url = status === 'available' ? ep.sourceUrl : null;
+  if (!bootReady) return;
+
+  const badge = $('availability-' + arc.season);
+  if (badge && overlay.classList.contains('hidden')) {
+    badge.textContent = availabilityLabel(arc);
+    if (Object.values(getCW()).some(item => item.season === arc.season && item.time > 0)) renderHome();
+  } else if (location.hash === '#/arc/' + arc.season) {
+    refreshContinueWatching();
+    if (!modal.classList.contains('hidden')) openEpisode(modalBody.dataset.ep, modalBody.dataset.lang);
+  }
+}
+
+function checkArcAvailability() {
+  if (!state.data || checkingArcs) return;
+  const priority = Number(location.hash.split('/')[2]);
+  const recent = new Set(Object.values(getCW()).map(item => item.season));
+  const rank = arc => arc.season === priority ? 0 : recent.has(arc.season) ? 1 : 2;
+  const queue = [...state.data.arcs].sort((a, b) => rank(a) - rank(b));
+  // Limit concurrent requests and let a watch bookmark wait only for its own arc.
+  const slots = Array(6).fill(Promise.resolve());
+  queue.forEach((arc, index) => {
+    const slot = index % slots.length;
+    arc.probe = slots[slot] = slots[slot].then(() => probeArc(arc));
+  });
+  checkingArcs = Promise.all(slots).then(renderHistory).finally(() => { checkingArcs = null; });
+}
+
+function availabilityLabel(arc) {
+  return { checking: 'Checking…', unavailable: 'Unavailable', unknown: 'Couldn’t check' }[arc.availability] || '';
 }
 
 /* ============ Continue watching persistence ============ */
@@ -446,6 +514,7 @@ function arcCards(arcs, watched, cwMap) {
     return `<a class="arc-card" href="#/arc/${arc.season}">
       <div class="arc-art">
         <img class="arc-poster" src="${esc(arc.poster)}" alt="${esc(arc.name)}" loading="lazy" />
+        <span class="arc-availability" id="availability-${arc.season}">${availabilityLabel(arc)}</span>
       </div>
       <div class="arc-meta">
         <div class="arc-count">${count} ${count === 1 ? 'episode' : 'episodes'}</div>
@@ -601,7 +670,7 @@ function renderArc(season) {
           <div class="arc-banner-info">
             <div class="arc-banner-number">Arc ${arc.number} · Season ${arc.season}</div>
             <h1 class="arc-banner-title">${esc(arc.name)}</h1>
-            <div class="arc-stats-line"><b>${uniqueEps(arc)}</b> Episodes · <b>${dub.length}</b> Dub · <b>${sub.length}</b> Sub · <b>${list.filter(e => e.url).length}</b> playable</div>
+            <div class="arc-stats-line"><b>${uniqueEps(arc)}</b> Episodes · <b>${dub.length}</b> Dub · <b>${sub.length}</b> Sub · ${availabilityLabel(arc) || '<b>' + list.filter(e => e.url).length + '</b> playable'}</div>
             <p class="arc-banner-overview">${esc(arc.overview)}</p>
             <div id="arc-resume">${arcResumeButton(arc, getCW())}</div>
           </div>
@@ -738,7 +807,7 @@ function episodesHTML(list, arc) {
           <span class="episode-status">${watchLabel(arc.season, e, watched, map)}</span>
           ${e.filler ? '<span class="tag tag-filler">Filler</span>' : ''}
           ${e.alt ? '<span class="tag tag-alt">Alt</span>' : ''}
-          ${e.url ? '' : '<span class="tag">Video unavailable</span>'}
+          ${e.url ? '' : '<span class="tag">' + (availabilityLabel(arc) || 'Video unavailable') + '</span>'}
         </div>
       </div>
       ${e.url ? '<div class="ep-play" aria-hidden="true">▶</div>' : ''}
@@ -782,6 +851,8 @@ function openEpisode(ep, lang) {
   if (!e) return;
   const sibling = arc.episodes.find(x => x.ep === Number(ep) && x.lang !== lang);
 
+  modalBody.dataset.ep = e.ep;
+  modalBody.dataset.lang = e.lang;
   const langBtns = sibling ? `
     <button class="btn ${lang === 'Dub' ? 'btn-primary' : 'btn-secondary'}" onclick="openEpisode(${ep},'Dub')">Dub</button>
     <button class="btn ${lang === 'Sub' ? 'btn-primary' : 'btn-secondary'}" onclick="openEpisode(${ep},'Sub')">Sub</button>` :
@@ -826,7 +897,7 @@ function openEpisode(ep, lang) {
 }
 
 function episodeActions(ep, action) {
-  if (!ep.url) return '<button class="btn btn-primary" disabled>Video unavailable</button>';
+  if (!ep.url) return '<button class="btn btn-primary" disabled>' + (availabilityLabel(state.currentArc) || 'Video unavailable') + '</button>';
   const point = resumePoint(getCW(), state.currentArc.season, ep);
   const args = `${ep.ep},'${ep.lang}'`;
   return `<button class="btn btn-primary" onclick="${action}(${args},true)">▶ ${point ? 'Resume at ' + fmt(point.time) : 'Play'}</button>` +
@@ -1042,7 +1113,9 @@ function updatePlayerUI() {
   const ep = state.playlist[state.index];
   state.aniListEpisodeProgress = getAniListEpisodeProgress(arc, ep);
   $('player-arc').textContent = arc.name;
-  $('player-episode').textContent = `Episode ${ep.ep} "${ep.title}"${ep.alt ? ' (Alt)' : ''}${ep.filler ? ' (Filler)' : ''}`;
+  const label = 'Episode ' + ep.ep;
+  $('player-episode').textContent = label + (ep.title === label ? '' : ` "${ep.title}"`) +
+    (ep.alt ? ' (Alt)' : '') + (ep.filler ? ' (Filler)' : '');
   const sibling = state.currentArc.episodes.find(e => e.url && e.ep === ep.ep && e.lang !== ep.lang);
   if (sibling) { $('player-subs').classList.remove('hidden'); $('player-subs').textContent = 'Switch: ' + sibling.lang; }
   else { $('player-subs').classList.add('hidden'); }
@@ -1702,6 +1775,10 @@ function router() {
   if (watch) {
     const [, season, number, lang] = watch;
     const arc = state.data.arcs.find(a => a.season === Number(season));
+    if (arc?.availability === 'checking') {
+      arc.probe.then(() => { if (location.hash === h) router(); });
+      return;
+    }
     if (arc?.episodes.some(ep => ep.ep === Number(number) && ep.lang === lang && ep.url)) {
       const active = state.playlist[state.index];
       if (overlay.classList.contains('hidden') || state.currentArc !== arc ||
@@ -1714,6 +1791,7 @@ function router() {
     }
     showToast('This episode is unavailable.');
     history.replaceState(null, '', arc ? '#/arc/' + arc.season : '#/');
+    return router();
   } else if (h.startsWith('#/watch')) {
     history.replaceState(null, '', '#/');
   }
@@ -3542,8 +3620,10 @@ if ('serviceWorker' in navigator) {
     // Give a direct watch URL a chance to restore this account's latest checkpoint.
     // A disconnected account service must not hold the player on the splash screen.
     const watchRoute = location.hash.startsWith('#/watch/') && supabaseClient;
-    if (watchRoute) {
-      await Promise.race([prepareWatchRoute(), new Promise(resolve => setTimeout(resolve, 2500))]);
+    const session = watchRoute && Promise.race([prepareWatchRoute(), new Promise(resolve => setTimeout(resolve, 2500))]);
+    if (location.hash.startsWith('#/watch/')) {
+      const arc = state.data.arcs.find(a => a.season === Number(location.hash.split('/')[2]));
+      await Promise.all([arc?.probe, session]);
     }
     bootReady = true;
     try {
@@ -3803,6 +3883,7 @@ window.addEventListener('focus', () => {
 });
 window.addEventListener('offline', () => renderSyncStatus());
 window.addEventListener('online', () => {
+  checkArcAvailability();
   aniListRetryAt = 0;
   resumeAniListSync();
   renderSyncStatus();

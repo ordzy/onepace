@@ -27,9 +27,14 @@ async function site(t, hash = '#/', setup = () => {}) {
     w.close();
     assert.deepEqual(errors, []);
   });
-  w.fetch = async url => url === 'data.json'
-    ? { ok: true, json: async () => catalog }
-    : { ok: false, status: 404 };
+  w.fetch = async (url, options) => {
+    if (url === 'data.json') return { ok: true, json: async () => catalog };
+    if (options?.method === 'HEAD' && url.endsWith('.mp4')) {
+      const live = catalog.arcs.some(a => a.season >= 21 && a.season <= 33 && a.episodes.some(e => e.url === url));
+      return { ok: live, status: live ? 200 : 403 };
+    }
+    return { ok: false, status: 404 };
+  };
   w.scrollTo = () => {};
   w.HTMLElement.prototype.scrollIntoView = () => {};
   const video = $('video');
@@ -68,6 +73,98 @@ test('catalog has distinct episode/language rows, valid posters and routes', asy
     assert.ok([...doc.querySelectorAll('.ep-title')].every(el => el.textContent.trim()));
   }
   assert.equal(w.totalEps(), catalog.arcs.reduce((n, a) => n + w.uniqueEps(a), 0));
+});
+
+test('each arc probes only its first story episode, including reordered premieres and episode zero', async t => {
+  const requests = [];
+  const { w, $ } = await site(t, '#/', w => {
+    const original = w.fetch;
+    w.fetch = (url, options) => {
+      if (url.endsWith('.mp4')) requests.push({url, options});
+      return original(url, options);
+    };
+  });
+  assert.equal(requests.length, catalog.arcs.length);
+  assert.ok(requests.every(r => r.options.method === 'HEAD' && r.options.cache === 'no-store'));
+  const urls = requests.map(r => r.url);
+  for (const arc of catalog.arcs) {
+    const linked = arc.episodes.filter(ep => ep.url);
+    assert.equal(new Set(linked.map(ep => ep.ep)).size, w.uniqueEps(arc));
+    assert.ok(urls.includes(linked.find(ep => ep.ep === 1).url));
+  }
+  for (const file of ['RD01', 'LRLL01', 'PW02', 'DR02', 'WC01', 'EH01']) {
+    assert.ok(urls.some(url => url.endsWith('/' + file + '.mp4')));
+  }
+  assert.equal($('availability-1').textContent, 'Unavailable');
+  assert.equal($('availability-33').textContent, '');
+  w.renderArc(1);
+  w.renderHome();
+  assert.equal(requests.length, catalog.arcs.length);
+});
+
+test('a missing premiere disables the entire arc and rejects bookmarks without dropping progress', async t => {
+  const {w, video, doc} = await site(t, '#/watch/1/3/Dub', w => {
+    w.localStorage.setItem('onepace.continueWatching.guest', JSON.stringify({
+      '1:3:Dub': { season:1, ep:3, lang:'Dub', time:120, duration:600 }
+    }));
+  });
+  assert.equal(w.location.hash, '#/arc/1');
+  assert.equal(video.getAttribute('src'), null);
+  assert.equal(doc.querySelector('.ep-play, .cw-resume'), null);
+  assert.equal(w.getCW()['1:3:Dub'].time, 120);
+  w.renderHome();
+  assert.equal(doc.querySelector('.cw-card'), null);
+});
+
+test('a delayed premiere refreshes an open episode and preserves the language filter', async t => {
+  let finish;
+  const {w, doc} = await site(t, '#/arc/8', w => {
+    const original = w.fetch;
+    w.fetch = (url, options) => url.endsWith('/LT01.mp4')
+      ? new Promise(resolve => { finish = resolve; }) : original(url, options);
+  });
+  w.setLangFilter(8, 'Dub');
+  w.openEpisode(2, 'Dub');
+  assert.equal(doc.querySelector('.ep-modal-actions button').disabled, true);
+  finish({ok:true,status:200});
+  await tick();
+  assert.equal(doc.querySelector('.filter-btn.active').dataset.lang, 'Dub');
+  assert.equal(doc.querySelectorAll('.ep-play').length, 3);
+  assert.match(doc.querySelector('.ep-modal-actions button').textContent, /Play/);
+  w.openEpisode(2, 'Sub');
+  assert.equal(doc.querySelector('.ep-modal-actions button').disabled, true);
+});
+
+test('a newly available arc plays from a bookmark without waiting on unrelated probes', async t => {
+  let finish;
+  const {video, w} = await site(t, '#/watch/36/21/Dub', w => {
+    const original = w.fetch;
+    w.fetch = (url, options) => {
+      if (url.endsWith('/RD01.mp4')) return new Promise(resolve => { finish = resolve; });
+      if (url.endsWith('/EH01.mp4')) return Promise.resolve({ok:true,status:200});
+      return original(url, options);
+    };
+  });
+  assert.match(video.src, /Egghead\/EH21\.mp4$/);
+  assert.equal(w.location.hash, '#/watch/36/21/Dub');
+  finish({ok:false,status:404});
+  await tick();
+});
+
+test('network failures preserve last known availability and reconnect discovers new uploads', async t => {
+  const {w, $, video} = await site(t);
+  const original = w.fetch;
+  w.fetch = async () => { throw new Error('offline'); };
+  w.dispatchEvent(new w.Event('online'));
+  await tick();
+  assert.equal($('availability-33').textContent, '');
+  assert.equal($('availability-34').textContent, 'Unavailable');
+  w.fetch = (url, options) => url.endsWith('/RE01.mp4') ? {ok:true,status:200} : original(url, options);
+  w.dispatchEvent(new w.Event('online'));
+  await tick();
+  assert.equal($('availability-34').textContent, '');
+  w.playEpisode(34, 3, 'Dub');
+  assert.match(video.src, /Reverie\/RE03\.mp4$/);
 });
 
 test('blocked storage still allows guest progress and grid changes', async t => {
@@ -442,7 +539,10 @@ test('service worker scopes cache cleanup and bypasses video, range and token re
 });
 
 test('all playable episodes support direct selection, picker order and intro presets', async t => {
-  const { w, video, $, emit } = await site(t);
+  const { w, video, $, emit } = await site(t, '#/', w => {
+    const original = w.fetch;
+    w.fetch = (url, opts) => opts?.method === 'HEAD' ? {ok:true, status:200} : original(url, opts);
+  });
   let count = 0;
   for (const arc of catalog.arcs) {
     const playable = w.sortedEps({episodes:arc.episodes.filter(e => e.url)}, 'all');
@@ -466,7 +566,9 @@ test('all playable episodes support direct selection, picker order and intro pre
       $('player-episodes').click();
       const list = $('episode-list');
       assert.equal(list.children.length, playable.length);
-      assert.ok(list.querySelector('[aria-current]').textContent.includes(playable.at(-1).title));
+      const last = playable.at(-1);
+      assert.ok(list.querySelector('[aria-current]').textContent.includes(last.title || 'Episode ' + last.ep));
+      assert.doesNotMatch($('player-episode').textContent, /"null"/);
       list.querySelector('.episode-details').click();
       assert.ok(!hidden($('episode-preview')));
       list.querySelector('.episode-play').click();
@@ -1512,7 +1614,10 @@ test('Continue Watching shows the first episode still, title and elapsed / total
   const ep = arc.episodes[0];
   assert.equal(ep.anime,'422-423, 454');
   assert.equal(ep.still,'/u0x1gvMzP3ugMoLA7TbKPLS5QQj.jpg');
-  assert.ok(catalog.arcs.flatMap(a => a.episodes).filter(e => e.url).every(e => e.still));
+  assert.ok(catalog.arcs.flatMap(a => a.episodes).filter(e => e.url && e.anime).every(e => e.still));
+  const missing = catalog.arcs.find(a => a.season === 35);
+  const noStill = missing.episodes.find(e => !e.still);
+  assert.ok(w.episodeImage(missing, noStill, 'cw-image').includes('src="' + missing.poster + '"'));
   w.setCW({'24:1:Dub':{season:24,ep:1,lang:'Dub',time:320,duration:1500,pct:21}});
   w.renderHome();
   assert.equal(doc.querySelector('.cw-title').textContent,ep.title);
@@ -1903,19 +2008,18 @@ for (const [season, episode, start, end] of [[24, 1, 63.5, 212], [26, 2, 78.2, 2
 test('an unmatched intro disables skipping even with auto skip enabled', async t => {
   const { w, video, emit, $ } = await site(t, '#/arc/26', w => {
     w.localStorage.setItem('onepace.intro', 'auto');
+    const data = structuredClone(catalog);
+    data.arcs.find(a => a.season === 26).episodes[0].intro = null;
+    const original = w.fetch;
+    w.fetch = (url, options) => url === 'data.json' ? {ok:true, json:async () => data} : original(url, options);
   });
-  const ep = catalog.arcs.find(a => a.season === 26).episodes[0];
-  const original = ep.intro;
-  try {
-    ep.intro = null;
-    w.playEpisode(26, 1, 'Dub');
-    emit('loadedmetadata');
-    assert.equal(video.currentTime, 0);
-    video.currentTime = 10;
-    emit('timeupdate');
-    assert.equal(video.currentTime, 10);
-    assert.ok(hidden($('btn-skip-intro')));
-  } finally { ep.intro = original; }
+  w.playEpisode(26, 1, 'Dub');
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 0);
+  video.currentTime = 10;
+  emit('timeupdate');
+  assert.equal(video.currentTime, 10);
+  assert.ok(hidden($('btn-skip-intro')));
 });
 
 test('subtitle matching distinguishes a delayed song from dialogue and a short repeated chorus', async () => {
