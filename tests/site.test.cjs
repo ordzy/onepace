@@ -1241,7 +1241,7 @@ test('manual completion skips watched cuts, crosses arcs and stops at unavailabl
   doc.querySelector('[data-ep="4"] .ep-watch').click();
   w.renderHome();
   assert.match(doc.querySelector('.cw-card').getAttribute('onclick'), /playEpisode\(24, 1,/);
-  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,27],[27,8,28],[28,3,29],[29,24,30],[30,22,31],[31,48,null]]) {
+  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,27],[27,8,28],[28,3,29],[29,24,30],[30,22,31],[31,48,32],[32,10,null]]) {
     w.renderArc(season);
     doc.querySelector('[data-ep="' + number + '"] .ep-watch').click();
     w.renderHome();
@@ -1802,6 +1802,19 @@ test('Dressrosa follows story order and keeps each video paired with its caption
     assert.equal(new URL(video.querySelector('track').src).pathname, '/subtitles/Dressrosa/' + id + '.en.vtt');
     assert.equal($('btn-next').disabled, ep === 48);
     if (ep < 48) $('btn-next').click();
+  }
+});
+
+test('Next Arc opens Zou from Dressrosa and all ten Zou cuts use the measured opening', async t => {
+  const { $, video, emit } = await site(t, '#/watch/31/48/Dub', w => w.localStorage.setItem('onepace.intro', 'auto'));
+  emit('ended');
+  $('btn-next-arc').click();
+  for (let ep = 1; ep <= 10; ep++) {
+    assert.equal(video.src, 'https://one-pace.s3.us-east-2.amazonaws.com/Zou/ZO' + String(ep).padStart(2, '0') + '.mp4');
+    emit('loadedmetadata');
+    assert.equal(video.currentTime, 149.542);
+    assert.equal($('btn-next').disabled, ep === 10);
+    if (ep < 10) $('btn-next').click();
   }
 });
 

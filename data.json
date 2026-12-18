@@ -4802,7 +4802,9 @@
                                           "anime":  "746-747, 751-753",
                                           "still":  "/qrXVRFRdqm167dFYtfQX9IWA8o9.jpg",
                                           "manga":  "801-803",
-                                          "url":  null
+                                          "duration":  2321.333333,
+                                          "intro": {"start":0,"end":149.542},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Zou/ZO01.mp4"
                                       },
                                       {
                                           "ep":  2,
@@ -4814,7 +4816,9 @@
                                           "anime":  "753-754",
                                           "still":  "/ta3mhv0dOopyFj3zOZjpVVoXsaI.jpg",
                                           "manga":  "804-805",
-                                          "url":  null
+                                          "duration":  1286.083333,
+                                          "intro": {"start":0,"end":149.542},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Zou/ZO02.mp4"
                                       },
                                       {
                                           "ep":  3,
@@ -4826,7 +4830,9 @@
                                           "anime":  "755-757",
                                           "still":  "/uQIe5Bkyy6cfclU28T4rOfWbkKL.jpg",
                                           "manga":  "806-807",
-                                          "url":  null
+                                          "duration":  1651.625,
+                                          "intro": {"start":0,"end":149.542},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Zou/ZO03.mp4"
                                       },
                                       {
                                           "ep":  4,
@@ -4838,7 +4844,9 @@
                                           "anime":  "757-760",
                                           "still":  "/38HTg7lzuIX8CuvhZA113tZRy8i.jpg",
                                           "manga":  "808-809",
-                                          "url":  null
+                                          "duration":  1510.083333,
+                                          "intro": {"start":0,"end":149.542},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Zou/ZO04.mp4"
                                       },
                                       {
                                           "ep":  5,
@@ -4850,7 +4858,9 @@
                                           "anime":  "759-762",
                                           "still":  "/44GF4CdSJAdxPcwALULZ1oNKBsN.jpg",
                                           "manga":  "810-811",
-                                          "url":  null
+                                          "duration":  1484.833333,
+                                          "intro": {"start":0,"end":149.542},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Zou/ZO05.mp4"
                                       },
                                       {
                                           "ep":  6,
@@ -4862,7 +4872,9 @@
                                           "anime":  "762-764",
                                           "still":  "/pBLo93DXoVz5SU0CGPmJ9EWk8wq.jpg",
                                           "manga":  "812-813",
-                                          "url":  null
+                                          "duration":  1833.25,
+                                          "intro": {"start":0,"end":149.542},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Zou/ZO06.mp4"
                                       },
                                       {
                                           "ep":  7,
@@ -4874,7 +4886,9 @@
                                           "anime":  "764-766",
                                           "still":  "/rvenb5nhTP78yYsqzKVfyA2utyK.jpg",
                                           "manga":  "814-815",
-                                          "url":  null
+                                          "duration":  1885.791667,
+                                          "intro": {"start":0,"end":149.542},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Zou/ZO07.mp4"
                                       },
                                       {
                                           "ep":  8,
@@ -4886,7 +4900,9 @@
                                           "anime":  "767-769",
                                           "still":  "/v0ycYDR67dbQQyOD0HLcdnPOYXO.jpg",
                                           "manga":  "816-817",
-                                          "url":  null
+                                          "duration":  1798.5,
+                                          "intro": {"start":0,"end":149.542},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Zou/ZO08.mp4"
                                       },
                                       {
                                           "ep":  9,
@@ -4898,7 +4914,9 @@
                                           "anime":  "769-772",
                                           "still":  "/lVb75PpH6udRSILgX26cIsnh25H.jpg",
                                           "manga":  "818-819",
-                                          "url":  null
+                                          "duration":  1983.666667,
+                                          "intro": {"start":0,"end":149.542},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Zou/ZO09.mp4"
                                       },
                                       {
                                           "ep":  10,
@@ -4910,7 +4928,9 @@
                                           "anime":  "772-774, 776",
                                           "still":  "/flyKcKuFTDP9L9M2QxKayaVgvak.jpg",
                                           "manga":  "820-822",
-                                          "url":  null
+                                          "duration":  2740.458333,
+                                          "intro": {"start":0,"end":149.542},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Zou/ZO10.mp4"
                                       }
                                   ]
                  },
