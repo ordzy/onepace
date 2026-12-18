@@ -306,7 +306,7 @@ function upNextItem(arc, ep, now) {
 }
 
 // Queue the next episode even if the player closes before metadata arrives.
-function queuePlayerAdvance(arc, ep) {
+function queuePlayerAdvance(arc, ep, queuedFrom) {
   const watched = watchedEpisodes();
   if (!ep.url || watched.has(`${arc.season}:${ep.ep}`)) return;
   const map = getCW();
@@ -317,7 +317,8 @@ function queuePlayerAdvance(arc, ep) {
   map[key] = {
     ...(point || upNextItem(arc, ep, now)),
     lastWatched: now, suggestedAt: now, pending: Boolean(currentUser),
-    promoteOnly: !point?.pending
+    queuedFrom: point ? undefined : queuedFrom,
+    promoteOnly: !point?.pending || point.promoteOnly
   };
   setCW(map);
   if (currentUser && writingProgress === currentUser.id) flushAfterAdvance = true;
@@ -3424,6 +3425,11 @@ function checkEpisodeCompletion() {
   if (!replay) {
     saveProgress();
     setWatched(state.currentArc.season, ep.ep, true);
+    if (state.index === state.playlist.length - 1) {
+      const next = upcomingArc();
+      const first = next && sortedEps(next, 'all')[0];
+      if (first?.url) queuePlayerAdvance(next, first, `${state.currentArc.season}:${ep.ep}`);
+    }
   }
   replay = { seconds: 0, position: video.currentTime };
   if (ep.anime) queueAniListProgress(state.aniListEpisodeProgress);

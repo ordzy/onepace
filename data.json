@@ -4951,7 +4951,9 @@
                                           "anime":  "777-779, 783",
                                           "still":  "/f2hb43dltFo3YSsNZ8j9H1UuvHR.jpg",
                                           "manga":  "823-824",
-                                          "url":  null
+                                          "duration":  1910,
+                                          "intro": {"start":0,"end":149.542},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC01.mp4"
                                       },
                                       {
                                           "ep":  2,
@@ -4963,7 +4965,9 @@
                                           "anime":  "783-785",
                                           "still":  "/faetlHeCjXihJ0ABl5jC9sspOE9.jpg",
                                           "manga":  "825-826",
-                                          "url":  null
+                                          "duration":  2029.791667,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC02.mp4"
                                       },
                                       {
                                           "ep":  3,
@@ -4975,7 +4979,9 @@
                                           "anime":  "785-788",
                                           "still":  "/AiY1kg3qin4B7nU10rPbOyqXxMh.jpg",
                                           "manga":  "827-828",
-                                          "url":  null
+                                          "duration":  1958.75,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC03.mp4"
                                       },
                                       {
                                           "ep":  4,
@@ -4987,7 +4993,9 @@
                                           "anime":  "788-790",
                                           "still":  "/s0GianiVx6p1YJSPTenwj1tYovk.jpg",
                                           "manga":  "829-830",
-                                          "url":  null
+                                          "duration":  1920.291667,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC04.mp4"
                                       },
                                       {
                                           "ep":  5,
@@ -4999,7 +5007,9 @@
                                           "anime":  "791-793",
                                           "still":  "/z2gRRiyiEkzGC0pMYZVVjjZG29M.jpg",
                                           "manga":  "831-832",
-                                          "url":  null
+                                          "duration":  1982.083333,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC05.mp4"
                                       },
                                       {
                                           "ep":  6,
@@ -5011,7 +5021,9 @@
                                           "anime":  "793-795",
                                           "still":  "/uhYWDjDG3j721IlwfrBM6TJloM.jpg",
                                           "manga":  "833-834",
-                                          "url":  null
+                                          "duration":  1988.833333,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC06.mp4"
                                       },
                                       {
                                           "ep":  7,
@@ -5023,7 +5035,9 @@
                                           "anime":  "796-798",
                                           "still":  "/3WIdKboHqgqQkm2bKSNVfB0YsyB.jpg",
                                           "manga":  "835-836",
-                                          "url":  null
+                                          "duration":  1861.75,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC07.mp4"
                                       },
                                       {
                                           "ep":  8,
@@ -5035,7 +5049,9 @@
                                           "anime":  "798-800",
                                           "still":  "/8YwgbLZUQaL05AsPN7qWI1ehZZ.jpg",
                                           "manga":  "837-838",
-                                          "url":  null
+                                          "duration":  1626.583333,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC08.mp4"
                                       },
                                       {
                                           "ep":  9,
@@ -5047,7 +5063,9 @@
                                           "anime":  "800-803, 807",
                                           "still":  "/mv7PQ68nR5ACHTkFMZ1DUlSg5ST.jpg",
                                           "manga":  "839-840",
-                                          "url":  null
+                                          "duration":  1968.291667,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC09.mp4"
                                       },
                                       {
                                           "ep":  10,
@@ -5059,7 +5077,9 @@
                                           "anime":  "804-806",
                                           "still":  "/me6w0xNH0JV4qpfpSTmpvCYLEEL.jpg",
                                           "manga":  "841-842",
-                                          "url":  null
+                                          "duration":  2193.833333,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC10.mp4"
                                       },
                                       {
                                           "ep":  11,
@@ -5071,7 +5091,9 @@
                                           "anime":  "806-808",
                                           "still":  "/3Whzr6xfi4UKKQTJqiNryaiIoyj.jpg",
                                           "manga":  "843-844",
-                                          "url":  null
+                                          "duration":  1626.375,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC11.mp4"
                                       },
                                       {
                                           "ep":  12,
@@ -5083,7 +5105,9 @@
                                           "anime":  "809-812",
                                           "still":  "/nlXsUgZT3hAvyyeBl6HHDE56xpg.jpg",
                                           "manga":  "845-846",
-                                          "url":  null
+                                          "duration":  2103.833333,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC12.mp4"
                                       },
                                       {
                                           "ep":  13,
@@ -5095,7 +5119,9 @@
                                           "anime":  "812-815",
                                           "still":  "/qzELmdP9iXvFpJHLyFAJALzYyot.jpg",
                                           "manga":  "847-848",
-                                          "url":  null
+                                          "duration":  1996.791667,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC13.mp4"
                                       },
                                       {
                                           "ep":  14,
@@ -5107,7 +5133,9 @@
                                           "anime":  "814-817",
                                           "still":  "/ubqTIKB4pxFAhhTOWQzHE6r4aSc.jpg",
                                           "manga":  "849-850",
-                                          "url":  null
+                                          "duration":  2137.333333,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC14.mp4"
                                       },
                                       {
                                           "ep":  15,
@@ -5119,7 +5147,9 @@
                                           "anime":  "817-820",
                                           "still":  "/wePCpCWzy2YLEVwVq37QAl67oa1.jpg",
                                           "manga":  "851-852",
-                                          "url":  null
+                                          "duration":  2473.125,
+                                          "intro": {"start":326.125,"end":475.625},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC15.mp4"
                                       },
                                       {
                                           "ep":  16,
@@ -5131,7 +5161,9 @@
                                           "anime":  "820-822",
                                           "still":  "/9e7rTQR3H2Z2a21FvFlQlN21GU6.jpg",
                                           "manga":  "853-854",
-                                          "url":  null
+                                          "duration":  1964.333333,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC16.mp4"
                                       },
                                       {
                                           "ep":  17,
@@ -5143,7 +5175,9 @@
                                           "anime":  "823-825",
                                           "still":  "/iLBgH9PPOSHW9eyHha3WwFZusnk.jpg",
                                           "manga":  "855-856",
-                                          "url":  null
+                                          "duration":  2085.458333,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC17.mp4"
                                       },
                                       {
                                           "ep":  18,
@@ -5155,7 +5189,9 @@
                                           "anime":  "826-828",
                                           "still":  "/oukYjYHwzwHnPvCMx9kAmgLY8l2.jpg",
                                           "manga":  "857-858",
-                                          "url":  null
+                                          "duration":  2230.666667,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC18.mp4"
                                       },
                                       {
                                           "ep":  19,
@@ -5167,7 +5203,9 @@
                                           "anime":  "828-830",
                                           "still":  "/yYOSMJkPEUapwzsuUshn2daum25.jpg",
                                           "manga":  "859-860",
-                                          "url":  null
+                                          "duration":  2060.875,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC19.mp4"
                                       },
                                       {
                                           "ep":  20,
@@ -5179,7 +5217,9 @@
                                           "anime":  "831-832",
                                           "still":  "/5WfsWvQIRbchdQbe9TZrlWhBhqs.jpg",
                                           "manga":  "861-862",
-                                          "url":  null
+                                          "duration":  1821.375,
+                                          "intro": {"start":0,"end":149.5},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC20.mp4"
                                       },
                                       {
                                           "ep":  21,
@@ -5191,7 +5231,9 @@
                                           "anime":  "831, 833-834",
                                           "still":  "/5WfsWvQIRbchdQbe9TZrlWhBhqs.jpg",
                                           "manga":  "863-864",
-                                          "url":  null
+                                          "duration":  2181.791667,
+                                          "intro": {"start":92.875,"end":242.375},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC21.mp4"
                                       },
                                       {
                                           "ep":  22,
@@ -5203,7 +5245,9 @@
                                           "anime":  "835-836",
                                           "still":  "/eHYjNPkZIubACNucyw5hm7sZ4zr.jpg",
                                           "manga":  "865-866",
-                                          "url":  null
+                                          "duration":  1750.583333,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC22.mp4"
                                       },
                                       {
                                           "ep":  23,
@@ -5215,7 +5259,9 @@
                                           "anime":  "837-839",
                                           "still":  "/aMoTI3Wx77tw5qKH9tUTx0qS1m4.jpg",
                                           "manga":  "867-868",
-                                          "url":  null
+                                          "duration":  2091.375,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC23.mp4"
                                       },
                                       {
                                           "ep":  24,
@@ -5227,7 +5273,9 @@
                                           "anime":  "839-841",
                                           "still":  "/zCkdRfPelLynnIkYavHxb01QO6K.jpg",
                                           "manga":  "869-870",
-                                          "url":  null
+                                          "duration":  1775.333333,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC24.mp4"
                                       },
                                       {
                                           "ep":  25,
@@ -5239,7 +5287,9 @@
                                           "anime":  "841-843",
                                           "still":  "/ionWkir8LiqMEw0PNTtFXw6UPUH.jpg",
                                           "manga":  "870-872",
-                                          "url":  null
+                                          "duration":  2198.125,
+                                          "intro": {"start":157.083,"end":307.125},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC25.mp4"
                                       },
                                       {
                                           "ep":  26,
@@ -5251,7 +5301,9 @@
                                           "anime":  "843-846",
                                           "still":  "/aovh1tvbhCMUiBsrUdEgsM9ueR2.jpg",
                                           "manga":  "873-874",
-                                          "url":  null
+                                          "duration":  2109.083333,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC26.mp4"
                                       },
                                       {
                                           "ep":  27,
@@ -5263,7 +5315,9 @@
                                           "anime":  "846-848",
                                           "still":  "/meGbN16zKLmnyU4OwrDqaYTOTN0.jpg",
                                           "manga":  "875-876",
-                                          "url":  null
+                                          "duration":  2047.833333,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC27.mp4"
                                       },
                                       {
                                           "ep":  28,
@@ -5275,7 +5329,9 @@
                                           "anime":  "848-850",
                                           "still":  "/iqhWz79d9M99kALrqwH3v5jBh9c.jpg",
                                           "manga":  "877-878",
-                                          "url":  null
+                                          "duration":  1993.041667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC28.mp4"
                                       },
                                       {
                                           "ep":  29,
@@ -5287,7 +5343,9 @@
                                           "anime":  "851-853",
                                           "still":  "/nggzRLppgTewxYztvPriVHyIZ1q.jpg",
                                           "manga":  "879-880",
-                                          "url":  null
+                                          "duration":  1867,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC29.mp4"
                                       },
                                       {
                                           "ep":  30,
@@ -5299,7 +5357,9 @@
                                           "anime":  "853-855, 858",
                                           "still":  "/hpbOEakpnwcc1uagOV3XV5lJBA8.jpg",
                                           "manga":  "881-883",
-                                          "url":  null
+                                          "duration":  2059.708333,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC30.mp4"
                                       },
                                       {
                                           "ep":  31,
@@ -5311,7 +5371,9 @@
                                           "anime":  "856-858",
                                           "still":  "/tiAfVT1ByG94AJ6XtLTjg9anZwq.jpg",
                                           "manga":  "883-884",
-                                          "url":  null
+                                          "duration":  1921.541667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC31.mp4"
                                       },
                                       {
                                           "ep":  32,
@@ -5323,7 +5385,9 @@
                                           "anime":  "858-860",
                                           "still":  "/63wIY5jV1XzQCegGN44hg9zeUEg.jpg",
                                           "manga":  "885-886",
-                                          "url":  null
+                                          "duration":  1984.291667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC32.mp4"
                                       },
                                       {
                                           "ep":  33,
@@ -5335,7 +5399,9 @@
                                           "anime":  "860-862",
                                           "still":  "/aPa3dJ9ELtFV2CVuNFs0RK4Owzc.jpg",
                                           "manga":  "887-888",
-                                          "url":  null
+                                          "duration":  1903.041667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC33.mp4"
                                       },
                                       {
                                           "ep":  34,
@@ -5347,7 +5413,9 @@
                                           "anime":  "862-865",
                                           "still":  "/t6tndZ7Bc2BuFi3kANTdNaaT0OA.jpg",
                                           "manga":  "889-891",
-                                          "url":  null
+                                          "duration":  2315.666667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC34.mp4"
                                       },
                                       {
                                           "ep":  35,
@@ -5359,7 +5427,9 @@
                                           "anime":  "865-868",
                                           "still":  "/5pxNhP0SDriPCwGCh6o1hP4HzeQ.jpg",
                                           "manga":  "891-893",
-                                          "url":  null
+                                          "duration":  2223.666667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC35.mp4"
                                       },
                                       {
                                           "ep":  36,
@@ -5371,7 +5441,9 @@
                                           "anime":  "865, 867-870",
                                           "still":  "/5pxNhP0SDriPCwGCh6o1hP4HzeQ.jpg",
                                           "manga":  "892-895",
-                                          "url":  null
+                                          "duration":  2075.375,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC36.mp4"
                                       },
                                       {
                                           "ep":  37,
@@ -5383,7 +5455,9 @@
                                           "anime":  "871-872",
                                           "still":  "/6YTw7fHD1rmEsYB9IJPn2c0CibH.jpg",
                                           "manga":  "896-897",
-                                          "url":  null
+                                          "duration":  1783.375,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC37.mp4"
                                       },
                                       {
                                           "ep":  38,
@@ -5395,7 +5469,9 @@
                                           "anime":  "873-875",
                                           "still":  "/j6Ct1nR9xdPjjhLgWcYzNGgezcb.jpg",
                                           "manga":  "898-900",
-                                          "url":  null
+                                          "duration":  2542.25,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC38.mp4"
                                       },
                                       {
                                           "ep":  39,
@@ -5407,7 +5483,9 @@
                                           "anime":  "876-877",
                                           "still":  "/zSIaa7dDI8TrmbGzBbDSTdJUfEL.jpg",
                                           "manga":  "901-902",
-                                          "url":  null
+                                          "duration":  2116.791667,
+                                          "intro": {"start":0,"end":150.042},
+                                          "url":  "https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC39.mp4"
                                       }
                                   ]
                  },

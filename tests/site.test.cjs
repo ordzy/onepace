@@ -1241,7 +1241,7 @@ test('manual completion skips watched cuts, crosses arcs and stops at unavailabl
   doc.querySelector('[data-ep="4"] .ep-watch').click();
   w.renderHome();
   assert.match(doc.querySelector('.cw-card').getAttribute('onclick'), /playEpisode\(24, 1,/);
-  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,27],[27,8,28],[28,3,29],[29,24,30],[30,22,31],[31,48,32],[32,10,null]]) {
+  for (const [season, number, next] of [[24,10,25],[25,1,26],[26,17,27],[27,8,28],[28,3,29],[29,24,30],[30,22,31],[31,48,32],[32,10,33],[33,39,null]]) {
     w.renderArc(season);
     doc.querySelector('[data-ep="' + number + '"] .ep-watch').click();
     w.renderHome();
@@ -1818,6 +1818,20 @@ test('Next Arc opens Zou from Dressrosa and all ten Zou cuts use the measured op
   }
 });
 
+test('Next Arc opens Whole Cake Island from Zou and all 39 cuts use the measured openings', async t => {
+  const { $, video, emit } = await site(t, '#/watch/32/10/Dub', w => w.localStorage.setItem('onepace.intro', 'auto'));
+  emit('ended');
+  $('btn-next-arc').click();
+  for (let ep = 1; ep <= 39; ep++) {
+    assert.equal(video.src, 'https://one-pace.s3.us-east-2.amazonaws.com/WholeCakeIsland/WC' + String(ep).padStart(2, '0') + '.mp4');
+    emit('loadedmetadata');
+    const expected = ep === 1 ? 149.542 : [15, 21, 25].includes(ep) ? 0 : ep >= 22 ? 150.042 : 149.5;
+    assert.equal(video.currentTime, expected);
+    assert.equal($('btn-next').disabled, ep === 39);
+    if (ep < 39) $('btn-next').click();
+  }
+});
+
 for (const [arc, season, episode, time, seconds] of [
   ['TASH', 25, 1, '1:38', 98],
   ['Marineford', 26, 1, '2:25', 145],
@@ -1834,7 +1848,11 @@ for (const [arc, season, episode, time, seconds] of [
   ['Dressrosa', 31, 1, '2:30.125', 150.125],
   ['Dressrosa', 31, 6, '2:29.917', 149.917],
   ['Dressrosa', 31, 17, '2:29.667', 149.667],
-  ['Dressrosa', 31, 48, '2:30.125', 150.125]
+  ['Dressrosa', 31, 48, '2:30.125', 150.125],
+  ['Whole Cake Island', 33, 1, '2:29.542', 149.542],
+  ['Whole Cake Island', 33, 2, '2:29.500', 149.5],
+  ['Whole Cake Island', 33, 22, '2:30.042', 150.042],
+  ['Whole Cake Island', 33, 39, '2:30.042', 150.042]
 ]) {
   test(`${arc} episode ${episode} skips to ${time} manually and automatically`, async t => {
     const { w, $, video, emit } = await site(t, `#/watch/${season}/${episode}/Dub`);
@@ -1850,7 +1868,7 @@ for (const [arc, season, episode, time, seconds] of [
   });
 }
 
-for (const [season, episode, start, end] of [[24, 1, 63.5, 212], [26, 2, 78.2, 222], [27, 5, 265, 415], [28, 1, 156.04, 269.25]]) {
+for (const [season, episode, start, end] of [[24, 1, 63.5, 212], [26, 2, 78.2, 222], [27, 5, 265, 415], [28, 1, 156.04, 269.25], [33, 15, 326.125, 475.625], [33, 21, 92.875, 242.375], [33, 25, 157.083, 307.125]]) {
   test(`manual skip is available only during the intro in ${season}:${episode}`, async t => {
     const { video, emit, $ } = await site(t, `#/watch/${season}/${episode}/Dub`);
     const skip = $('btn-skip-intro');
@@ -2826,4 +2844,49 @@ test('autoplay syncs the next episode before it loads and preserves its resume p
   assert.match(b.doc.querySelector('.cw-number').textContent, /EP 2\//);
   assert.match(b.doc.querySelector('.cw-time').textContent, /4:05/);
   assert.ok(!b.w.watchedEpisodes().has('24:2'));
+});
+
+test('finishing an arc queues the next premiere at 97.5% without clicking Next Arc or starting playback', async t => {
+  const db = syncBackend();
+  const a = await site(t, '#/watch/31/48/Dub', db.connect);
+  a.$('pref-autoplay').click();
+  a.emit('loadedmetadata');
+  a.emit('playing');
+  a.video.currentTime = a.video.duration * 0.975 - 0.1;
+  a.emit('timeupdate');
+  assert.equal(a.w.getCW()['32:1:Dub'], undefined);
+  a.video.currentTime = a.video.duration * 0.975;
+  a.emit('timeupdate');
+  const next = a.w.getCW()['32:1:Dub'];
+  assert.ok(a.w.isUpNext(next));
+  assert.equal(a.w.continueWatchingItems(a.w.getCW())[0].season, 32);
+  a.emit('timeupdate');
+  assert.equal(a.w.getCW()['32:1:Dub'].lastWatched, next.lastWatched);
+  assert.match(a.video.src, /DR048.mp4$/);
+  a.w.closePlayer(false);
+  await tick();
+  const b = await site(t, '#/', db.connect);
+  assert.equal(b.doc.querySelector('.cw-arc').textContent, 'Zou');
+  assert.equal(b.doc.querySelector('.cw-number').textContent, 'EP 1/10');
+  assert.equal(b.doc.querySelector('.cw-time').textContent, 'Up next');
+  assert.ok(!b.w.watchedEpisodes().has('32:1'));
+});
+
+test('arc completion preserves a premiere resume point and skips watched or unavailable premieres', async t => {
+  const {w,video,emit} = await site(t);
+  const finish = (season, ep) => {
+    w.playEpisode(season, ep, 'Dub');
+    emit('loadedmetadata');
+    emit('playing');
+    video.currentTime = video.duration;
+    emit('ended');
+  };
+  w.setCW({'23:1:Dub':{season:23,ep:1,lang:'Dub',time:321,duration:1500,lastWatched:1}});
+  finish(22,11);
+  assert.equal(w.getCW()['23:1:Dub'].time,321);
+  w.setWatched(24,1,true);
+  finish(23,5);
+  assert.equal(w.getCW()['24:1:Dub'],undefined);
+  finish(33,39);
+  assert.equal(w.getCW()['34:1:Dub'],undefined);
 });
