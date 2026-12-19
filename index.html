@@ -245,7 +245,7 @@
     </div>
 
     <div class="ambient-layer" aria-hidden="true">
-      <canvas id="ambilight" width="80" height="45"></canvas>
+      <canvas id="ambilight"></canvas>
     </div>
     <video id="video" playsinline preload="auto" crossorigin="anonymous"></video>
 
@@ -425,12 +425,12 @@
                 <div class="ambient-adjustments" id="player-lighting" hidden>
                   <div class="range-row">
                     <label for="ambilight-blur">Blur</label>
-                    <input id="ambilight-blur" type="range" min="0" max="25" step="1" value="5" />
+                    <input id="ambilight-blur" type="range" min="0" max="100" step="0.1" value="5" />
                     <output for="ambilight-blur">5%</output>
                   </div>
                   <div class="range-row">
                     <label for="ambilight-spread">Spread</label>
-                    <input id="ambilight-spread" type="range" min="100" max="250" step="5" value="175" />
+                    <input id="ambilight-spread" type="range" min="0" max="400" step="0.1" value="175" />
                     <output for="ambilight-spread">175%</output>
                   </div>
                   <button type="button" class="ambient-reset">Reset lighting</button>
@@ -481,6 +481,7 @@
   </div>
 
   <script defer src="version.js"></script>
+  <script defer src="ambilight.js"></script>
   <script defer src="app.js"></script>
 </body>
 </html>

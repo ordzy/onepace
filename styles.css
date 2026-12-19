@@ -905,8 +905,6 @@ select.cols-select {
 .ambient .ambient-layer { display: block; }
 #ambilight {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: var(--ambient-spread); height: var(--ambient-spread);
-  filter: blur(var(--ambient-blur)) saturate(1.5); opacity: .75;
 }
 
 /* Anchor captions to the player edges, including any letterbox space. */
@@ -1210,6 +1208,7 @@ select.cols-select {
   display: grid; gap: 6px; font-size: 13px; padding: 8px 0;
 }
 .ambient-adjustments .range-row { gap: 10px; }
+.ambient-adjustments output { min-width: 4.5em; }
 .ambient-adjustments label { flex: 0 0 3.6em; color: var(--text-dim); }
 .ambient-adjustments .ambient-reset {
   justify-self: end; color: var(--blue); padding: 6px 0;

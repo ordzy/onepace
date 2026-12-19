@@ -54,7 +54,7 @@ async function site(t, hash = '#/', setup = () => {}) {
   const pointer = (type, clientX) => bar.dispatchEvent(new w.MouseEvent(type, { clientX, bubbles: true }));
   const key = name => doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: name, cancelable: true }));
   setup(w);
-  w.eval(read('offline.js') + '\n' + read('version.js') + '\n' + read('app.js'));
+  w.eval(read('offline.js') + '\n' + read('version.js') + '\n' + read('ambilight.js') + '\n' + read('app.js'));
   await tick();
   return { w, doc, $, video, emit, pointer, key };
 }
@@ -1779,7 +1779,7 @@ test('launch refreshes the core files together and retains the previous release 
   }
   assert.equal(await load('./','navigate'),'fresh');
   assert.deepEqual(Array.from(batches[0], r => new URL(r.url).pathname),
-    ['/site/','/site/styles.css','/site/offline.js','/site/version.js','/site/app.js','/site/data.json']);
+    ['/site/','/site/styles.css','/site/offline.js','/site/version.js','/site/ambilight.js','/site/app.js','/site/data.json']);
   assert.ok(batches[0].every(r => r.cache === 'reload'));
   assert.equal(await load('app.js','no-cors'),'fresh');
   assert.equal(batches.length,1);
@@ -2533,17 +2533,40 @@ test('player separates the arc and episode, and picker numbers are unpadded', as
   assert.equal($('player-episode').textContent, 'Episode 10 "Thank You"');
 });
 
+function mockProjection(w, video, gl = null) {
+  Object.defineProperties(video, {
+    readyState: { value: 4 }, videoWidth: { value: 1920 }, videoHeight: { value: 1080 },
+    clientWidth: { value: 800 }, clientHeight: { value: 600, configurable: true }
+  });
+  const frames = [], layers = [], gradients = [], output = { filter: '', drawImage() {} };
+  w.HTMLCanvasElement.prototype.getContext = function(type) {
+    if (type === 'webgl2') return gl;
+    if (this.id === 'ambilight') return output;
+    return {
+      createLinearGradient() {
+        const stops = [];
+        gradients.push(stops);
+        return { addColorStop: (...stop) => stops.push(stop) };
+      },
+      fillRect() {},
+      drawImage(...args) {
+        if (args[0] === video) frames.push(args);
+        else if (this.globalCompositeOperation === 'source-over') layers.push(args);
+      }
+    };
+  };
+  return { frames, layers, gradients, output };
+}
+
 test('ambient lighting starts off, shares settings and stops when hidden, in PiP or closed', async t => {
   const { w, doc, video, $, emit } = await site(t, '#/watch/24/1/Dub');
-  const frames = [];
-  $('ambilight').getContext = () => ({ drawImage: (...args) => frames.push(args) });
+  const { frames } = mockProjection(w, video);
   const active = () => $('player-overlay').classList.contains('ambient');
-  Object.defineProperty(video, 'readyState', { value: 4 });
   emit('playing');
   assert.equal($('pref-ambilight').checked, false);
   assert.equal(frames.length, 0);
   $('pref-ambilight').click();
-  assert.deepEqual(frames[0], [video, 0, 0, 80, 45]);
+  assert.deepEqual(frames[0], [video, 0, 0, 912, 512]);
   assert.ok(active());
   assert.equal(w.localStorage.getItem('onepace.ambilight'), 'on');
   doc.pictureInPictureElement = video;
@@ -2578,8 +2601,7 @@ test('ambient lighting uses the preset on the background without resizing the vi
   style.textContent = read('styles.css');
   doc.head.append(style);
   const canvas = $('ambilight');
-  canvas.getContext = () => ({drawImage() {}});
-  Object.defineProperty(video, 'readyState', {value:4});
+  const { layers, gradients, output } = mockProjection(w, video);
   const geometry = () => {
     const css = w.getComputedStyle(video);
     return [css.width, css.height, css.flex, css.margin, css.transform, css.objectFit];
@@ -2594,17 +2616,60 @@ test('ambient lighting uses the preset on the background without resizing the vi
   assert.ok(!$('player-lighting').hidden);
   assert.equal(w.getComputedStyle(canvas.parentElement).display, 'block');
   assert.equal(w.getComputedStyle(canvas.parentElement).position, 'absolute');
-  assert.equal(canvas.style.getPropertyValue('--ambient-blur'), '5vmin');
-  assert.equal(canvas.style.getPropertyValue('--ambient-spread'), '175%');
+  // Upstream 1080p projector at 5% blur, 175% spread and the default 12% edge.
+  assert.equal(layers.length, 18);
+  assert.deepEqual(gradients.map(g => g.length), [514, 514]);
+  assert.deepEqual(gradients[0][0], [0.324, 'rgba(0,0,0,0)']);
+  assert.deepEqual(gradients[1].at(-1), [1, 'rgba(0,0,0,1)']);
+  assert.equal(output.filter, 'blur(1.59375px)');
+  assert.deepEqual([canvas.width, canvas.height], [647, 547]);
+  assert.ok(Math.abs(parseFloat(canvas.style.width) - 800 * 2.83947368) < .01);
+  assert.ok(Math.abs(parseFloat(canvas.style.height) - 450 * 4.2765625) < .01);
   assert.deepEqual(geometry(), original);
   $('ambilight-spread').value = '225';
   $('ambilight-spread').dispatchEvent(new w.Event('input'));
-  assert.equal(canvas.style.getPropertyValue('--ambient-spread'), '225%');
+  assert.equal(layers.length, 18 + 22);
+  assert.ok(parseFloat(canvas.style.width) > 800 * 3.28);
   assert.equal($('settings-ambilight-spread').value, '225');
   assert.deepEqual(geometry(), original);
   $('pref-ambilight').click();
   assert.equal(w.getComputedStyle(canvas.parentElement).display, 'none');
   assert.deepEqual(geometry(), original);
+});
+
+test('ambient WebGL projection follows video frames and stops when there are no margins', async t => {
+  const { w, $, video, emit } = await site(t, '#/watch/24/1/Dub');
+  const uniforms = {}, uploads = [], callbacks = new Map();
+  let draws = 0, lost = false;
+  const gl = new Proxy({
+    getProgramParameter: () => true, getUniformLocation: (_, name) => name,
+    uniform2f: (name, x, y) => { uniforms[name] = [x, y]; },
+    texImage2D: (...args) => uploads.push(args.at(-1).width),
+    isContextLost: () => lost, drawArrays: () => draws++
+  }, { get: (target, prop) => target[prop] || (() => {}) });
+  const { layers } = mockProjection(w, video, gl);
+  video.requestVideoFrameCallback = cb => { callbacks.set(1, cb); return 1; };
+  video.cancelVideoFrameCallback = id => callbacks.delete(id);
+  await video.play();
+  $('pref-ambilight').click();
+  assert.deepEqual(uniforms.fScale, [2.8, 4.20625]);
+  assert.deepEqual(uniforms.fScaleStep, [.12, .21375]);
+  assert.deepEqual(uploads, [512, 912]);
+  callbacks.get(1)();
+  assert.equal(draws, 2);
+  assert.deepEqual(uploads, [512, 912, 912]);
+  Object.defineProperty(video, 'clientHeight', { value: 450 });
+  emit('resize');
+  assert.equal(callbacks.size, 0);
+  assert.ok(!$('player-overlay').classList.contains('ambient'));
+  Object.defineProperty(video, 'clientHeight', { value: 900 });
+  emit('resize');
+  assert.equal(draws, 3);
+  lost = true;
+  callbacks.get(1)();
+  assert.equal(layers.length, 18);
+  video.pause();
+  assert.equal(callbacks.size, 0);
 });
 
 test('ambient settings sync live, persist, and reset in both menus', async t => {

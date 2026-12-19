@@ -2190,38 +2190,50 @@ $('player-overview').addEventListener('click', () => {
   else showPlayerInfo(ep.ep, ep.lang);
 });
 
-// Sample the playing video at low resolution. Paused frames only need a redraw after seeking.
-const ambilight = $('ambilight');
-let ambientTimer;
-function stopAmbilight() {
+// Keep one projector for the player. Repaint paused video on resize, seek or settings changes.
+const ambientToggle = $('pref-ambilight');
+const ambientRanges = [$('ambilight-blur'), $('ambilight-spread')];
+let ambientProjector, ambientFrame, ambientTimer;
+function cancelAmbientFrame() {
+  if (ambientFrame != null) video.cancelVideoFrameCallback(ambientFrame);
+  ambientFrame = null;
   clearTimeout(ambientTimer);
+}
+
+function stopAmbilight() {
+  cancelAmbientFrame();
   overlay.classList.remove('ambient');
 }
 
 function drawAmbilight() {
-  clearTimeout(ambientTimer);
+  cancelAmbientFrame();
   if (!preferences.ambilight || document.hidden || overlay.classList.contains('hidden') ||
       inPiP() || video.error || video.readyState < 2 || video.webkitDisplayingFullscreen) {
     return stopAmbilight();
   }
   try {
-    ambilight.getContext('2d').drawImage(video, 0, 0, ambilight.width, ambilight.height);
-    overlay.classList.add('ambient');
-  } catch {
-    return stopAmbilight();
+    ambientProjector ??= new AmbientProjector($('ambilight'));
+    const visible = ambientProjector.draw(video, ambientRanges[0].valueAsNumber, ambientRanges[1].valueAsNumber);
+    overlay.classList.toggle('ambient', visible);
+    if (!visible || video.paused || video.ended) return;
+    if (video.requestVideoFrameCallback && video.cancelVideoFrameCallback) {
+      ambientFrame = video.requestVideoFrameCallback(drawAmbilight);
+    } else {
+      ambientTimer = setTimeout(drawAmbilight, 1000 / 30);
+    }
+  } catch (error) {
+    console.warn('Ambient lighting unavailable', error);
+    stopAmbilight();
   }
-  if (!video.paused && !video.ended) ambientTimer = setTimeout(drawAmbilight, 100);
 }
-for (const event of ['loadeddata', 'playing', 'pause', 'seeked', 'webkitbeginfullscreen', 'webkitendfullscreen']) {
+for (const event of ['loadeddata', 'playing', 'pause', 'seeked', 'resize', 'webkitbeginfullscreen', 'webkitendfullscreen']) {
   video.addEventListener(event, drawAmbilight);
 }
 video.addEventListener('emptied', stopAmbilight);
 video.addEventListener('error', stopAmbilight);
 document.addEventListener('visibilitychange', drawAmbilight);
-
-// Both settings menus control the same canvas. The video retains its normal fit.
-const ambientToggle = $('pref-ambilight');
-const ambientRanges = [$('ambilight-blur'), $('ambilight-spread')];
+if (window.ResizeObserver) new ResizeObserver(drawAmbilight).observe(video);
+else window.addEventListener('resize', drawAmbilight);
 
 function syncAmbilight() {
   ambientToggle.checked = preferences.ambilight;
@@ -2237,9 +2249,7 @@ function syncAmbilight() {
       slider.setAttribute('aria-valuetext', slider.value + '%');
     }
   }
-  // CSS blur requires a length. One vmin is 1% of the shorter viewport side.
-  ambilight.style.setProperty('--ambient-blur', $('ambilight-blur').value + 'vmin');
-  ambilight.style.setProperty('--ambient-spread', $('ambilight-spread').value + '%');
+  drawAmbilight();
 }
 
 for (const input of ambientRanges) {
@@ -2266,7 +2276,6 @@ ambientToggle.addEventListener('change', () => {
   preferences.ambilight = ambientToggle.checked;
   writeSetting('onepace.ambilight', preferences.ambilight ? 'on' : 'off');
   syncAmbilight();
-  drawAmbilight();
 });
 syncAmbilight();
 

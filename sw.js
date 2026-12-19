@@ -3,7 +3,7 @@ const PREFIX = 'one-pace-';
 const CACHE = PREFIX + ONE_PACE_VERSION;
 const DOCUMENTS = ['./', './index.html'].map(path => new URL(path, self.location.href).href);
 const OFFLINE = new URL('./offline.html', self.location.href).href;
-const CORE = ['./styles.css', './offline.js', './version.js', './app.js', './data.json'].map(path => new URL(path, self.location.href).href);
+const CORE = ['./styles.css', './offline.js', './version.js', './ambilight.js', './app.js', './data.json'].map(path => new URL(path, self.location.href).href);
 const SHELL = [...DOCUMENTS, OFFLINE, ...CORE, './assets/caption-preview.jpg', './assets/apple-touch-icon.png', './assets/favicon.svg', './assets/fonts/geist-latin.woff2'];
 const shellUrls = new Set(SHELL.map(path => new URL(path, self.location.href).href));
 
