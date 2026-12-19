@@ -134,7 +134,6 @@ async function loadData() {
       ...ep, title: ep.title || 'Episode ' + ep.ep, sourceUrl: ep.url, url: null
     }))
   })) };
-  checkArcAvailability();
 }
 
 let checkingArcs = null;
@@ -144,7 +143,7 @@ async function probeArc(arc) {
   const url = arc.episodes.find(ep => ep.ep === 1 && ep.sourceUrl)?.sourceUrl;
   const key = 'onepace.available.' + url;
   let status = url ? 'unknown' : 'unavailable';
-  if (url) {
+  if (url && navigator.onLine) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 4000);
     try {
@@ -158,10 +157,10 @@ async function probeArc(arc) {
       clearTimeout(timeout);
     }
     if (status !== 'unknown') writeSetting(key, status);
-    else {
-      const cached = readSetting(key);
-      if (cached === 'available' || cached === 'unavailable') status = cached;
-    }
+  }
+  if (status === 'unknown') {
+    const cached = readSetting(key);
+    if (cached === 'available' || cached === 'unavailable') status = cached;
   }
   if (arc.availability === status) return;
   arc.availability = status;
@@ -179,7 +178,7 @@ async function probeArc(arc) {
 }
 
 function checkArcAvailability() {
-  if (!state.data || checkingArcs) return;
+  if (!state.data || checkingArcs || !navigator.onLine) return;
   const priority = Number(location.hash.split('/')[2]);
   const recent = new Set(Object.values(getCW()).map(item => item.season));
   const rank = arc => arc.season === priority ? 0 : recent.has(arc.season) ? 1 : 2;
@@ -1760,6 +1759,11 @@ document.addEventListener('click', (e) => {
 
 /* ============ Router ============ */
 function router() {
+  if (!navigator.onLine) {
+    closePlayer(false);
+    showOfflineScreen();
+    return;
+  }
   if (!state.data || !bootReady) return;
   closeHistory();
   closeSettings();
@@ -3201,6 +3205,7 @@ document.addEventListener('fullscreenchange', updateFullscreen);
 $('modal-close').addEventListener('click', closeModal);
 $('modal-backdrop').addEventListener('click', closeModal);
 document.addEventListener('keydown', (e) => {
+  if ($('offline-screen')) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
   if ($('acknowledgments-dialog').open) return;
   if (pendingShortcut && !['n', 'b'].includes(e.key.toLowerCase())) {
@@ -3571,6 +3576,7 @@ function showToast(msg, target = 'toast-container') {
 
 /* ============ Boot ============ */
 let bootReady = false;
+let starting = false;
 let resolveInitialSession;
 const initialSession = new Promise(resolve => { resolveInitialSession = resolve; });
 async function prepareWatchRoute() {
@@ -3581,9 +3587,13 @@ async function prepareWatchRoute() {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch((err) => console.warn('SW error:', err));
 }
-(async () => {
+async function startApp() {
+  if (!navigator.onLine) return showOfflineScreen();
+  if (starting) return;
+  starting = true;
   try {
-    await loadData();
+    if (!state.data) await loadData();
+    checkArcAvailability();
     // Give a direct watch URL a chance to restore this account's latest checkpoint.
     // A disconnected account service must not hold the player on the splash screen.
     const watchRoute = location.hash.startsWith('#/watch/') && supabaseClient;
@@ -3592,7 +3602,9 @@ if ('serviceWorker' in navigator) {
       const arc = state.data.arcs.find(a => a.season === Number(location.hash.split('/')[2]));
       await Promise.all([arc?.probe, session]);
     }
+    if (!navigator.onLine) return showOfflineScreen();
     bootReady = true;
+    hideOfflineScreen();
     try {
       const savedVol = readSetting(VOL_KEY);
       if (savedVol !== null && Number(savedVol) >= 0 && Number(savedVol) <= 1) {
@@ -3607,6 +3619,8 @@ if ('serviceWorker' in navigator) {
     hideSplash();
     if (currentUser && !watchRoute) syncProgressFromDB();
   } catch (err) {
+    if (!navigator.onLine) return showOfflineScreen();
+    hideOfflineScreen();
     console.error('Catalog startup failed', err);
     const splash = $('splash');
     splash.textContent = 'Could not load the episode catalog.';
@@ -3615,8 +3629,11 @@ if ('serviceWorker' in navigator) {
     retry.textContent = 'Retry';
     retry.onclick = () => location.reload();
     splash.append(retry);
+  } finally {
+    starting = false;
   }
-})();
+}
+startApp();
 
 /* ============ Authentication & Sync ============ */
 let authMode = 'signin';
@@ -3848,18 +3865,33 @@ setInterval(() => {
 window.addEventListener('focus', () => {
   if (!document.hidden && overlay.classList.contains('hidden')) syncProgressFromDB();
 });
-window.addEventListener('offline', () => renderSyncStatus());
-window.addEventListener('online', () => {
-  checkArcAvailability();
+window.addEventListener('offline', () => {
+  renderSyncStatus();
+  // Already-buffered video can keep playing without a connection.
+  if (overlay.classList.contains('hidden')) showOfflineScreen();
+});
+function reconnectApp() {
+  if (!bootReady) return startApp();
+  if (checkingArcs) checkingArcs.then(checkArcAvailability);
+  else checkArcAvailability();
+  if ($('offline-screen')) {
+    hideOfflineScreen();
+    router();
+  }
   aniListRetryAt = 0;
   resumeAniListSync();
   renderSyncStatus();
   syncProgressFromDB();
-});
+}
+window.addEventListener('online', reconnectApp);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     saveProgress();
     flushProgress();
+  } else if (!navigator.onLine && overlay.classList.contains('hidden')) {
+    showOfflineScreen();
+  } else if (navigator.onLine && $('offline-screen')) {
+    reconnectApp();
   } else {
     syncProgressFromDB();
   }

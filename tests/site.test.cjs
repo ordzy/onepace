@@ -54,7 +54,7 @@ async function site(t, hash = '#/', setup = () => {}) {
   const pointer = (type, clientX) => bar.dispatchEvent(new w.MouseEvent(type, { clientX, bubbles: true }));
   const key = name => doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: name, cancelable: true }));
   setup(w);
-  w.eval(read('version.js') + '\n' + read('app.js'));
+  w.eval(read('offline.js') + '\n' + read('version.js') + '\n' + read('app.js'));
   await tick();
   return { w, doc, $, video, emit, pointer, key };
 }
@@ -390,7 +390,6 @@ test('a stale remote read cannot restore a removed episode, zero-time rows are u
 test('offline progress survives a reload of older remote data and is flushed on reconnect', async t => {
   const written = [];
   const { w, emit, video } = await site(t, '#/', w => {
-    Object.defineProperty(w.navigator, 'onLine', { value: false, configurable: true });
     w.supabase = { createClient: () => ({
       auth: { onAuthStateChange: fn => fn('INITIAL_SESSION', { user: { id: 'a' } }) },
       from: () => ({
@@ -402,6 +401,8 @@ test('offline progress survives a reload of older remote data and is flushed on 
     }) };
   });
   w.playEpisode(24, 1, 'Dub');
+  Object.defineProperty(w.navigator, 'onLine', { value: false, configurable: true });
+  w.dispatchEvent(new w.Event('offline'));
   emit('playing');
   video.currentTime = 37;
   video.pause();
@@ -521,6 +522,9 @@ test('service worker scopes cache cleanup and bypasses video, range and token re
     await pending;
   }
   assert.deepEqual(deleted, ['one-pace-old']);
+  for (const asset of ['offline.html', 'offline.js', 'styles.css']) {
+    assert.ok(shell.some(request => request.url.endsWith('/' + asset)));
+  }
   for (const request of shell) {
     const file = new URL(request.url).pathname.slice('/site/'.length) || 'index.html';
     assert.ok(fs.existsSync(path.join(__dirname, '..', file)));
@@ -1640,6 +1644,115 @@ test('Romance Dawn opens with two different stills from anime episode 1', () => 
   assert.equal(episodes[1].still, '/5Fckt5k6Nmfgi9DL6kCd4mGRSie.jpg');
 });
 
+test('offline home, arc and watch launches show placeholders and preserve the requested route', async t => {
+  for (const [hash, view, selector] of [
+    ['#/', 'home', '.sk-poster'], ['#/arc/24', 'arc', '.sk-thumbnail'], ['#/watch/24/3/Dub', 'watch', '.sk-video']
+  ]) {
+    let requests = 0;
+    const { w, $, doc, video } = await site(t, hash, w => {
+      Object.defineProperty(w.navigator, 'onLine', {value:false, configurable:true});
+      const fetch = w.fetch;
+      w.fetch = (...args) => { requests++; return fetch(...args); };
+    });
+    const screen = $('offline-screen');
+    assert.equal(screen.dataset.view, view);
+    assert.ok(screen.querySelector(selector));
+    assert.equal(screen.querySelector('button, a, img, video, input'), null);
+    assert.equal($('app').children.length, 0);
+    assert.equal(requests, 0);
+    assert.equal(w.location.hash, hash);
+    Object.defineProperty(w.navigator, 'onLine', {value:true});
+    w.dispatchEvent(new w.Event('online'));
+    await tick();
+    assert.equal($('offline-screen'), null);
+    assert.equal(w.location.hash, hash);
+    if (view === 'watch') assert.match(video.src, /ID03.mp4$/);
+    else assert.ok(doc.querySelector(view === 'home' ? '.arc-card' : '.ep-card'));
+  }
+});
+
+test('losing the connection in an open library hides content until reconnect, including hash changes', async t => {
+  const { w, doc, $ } = await site(t);
+  const style = doc.createElement('style');
+  style.textContent = read('styles.css');
+  doc.head.append(style);
+  Object.defineProperty(w.navigator, 'onLine', {value:false, configurable:true});
+  w.dispatchEvent(new w.Event('offline'));
+  assert.ok($('offline-screen').querySelector('.sk-poster'));
+  assert.equal(w.getComputedStyle($('app')).display, 'none');
+  assert.equal(w.getComputedStyle(doc.querySelector('.nav')).display, 'none');
+  w.location.hash = '#/arc/33';
+  await tick();
+  assert.ok($('offline-screen').querySelector('.sk-thumbnail'));
+  Object.defineProperty(w.navigator, 'onLine', {value:true});
+  w.dispatchEvent(new w.Event('online'));
+  await tick();
+  assert.equal($('offline-screen'), null);
+  assert.equal(doc.querySelector('.arc-banner-title').textContent, 'Whole Cake Island');
+});
+
+test('offline shell boots independently and only attempts recovery once the origin responds', async t => {
+  const dom = new JSDOM(read('offline.html'), {
+    url:'https://test.invalid/site/#/watch/24/5/Dub', runScripts:'outside-only', pretendToBeVisual:true
+  });
+  t.after(() => dom.window.close());
+  const w = dom.window;
+  assert.equal(w.document.querySelector('[src^="https:"], [href^="https:"]'), null);
+  Object.defineProperty(w.navigator, 'onLine', {value:false, configurable:true});
+  let checks = 0, reloads = 0, retry;
+  w.fetch = async (url, opts) => {
+    assert.equal(url, 'version.js?reconnect');
+    assert.equal(opts.cache, 'no-store');
+    if (++checks === 1) throw new TypeError('offline');
+    return {ok:true, text:async () => checks === 2 ? '<html>Sign in</html>' : read('version.js')};
+  };
+  w.setInterval = callback => { retry = callback; };
+  w.Function('location', read('offline.js'))({hash:w.location.hash, reload:() => reloads++});
+  assert.ok(w.document.querySelector('#offline-screen .sk-video'));
+  await retry();
+  assert.equal(checks, 0);
+  Object.defineProperty(w.navigator, 'onLine', {value:true});
+  w.dispatchEvent(new w.Event('online'));
+  await tick();
+  await retry();
+  assert.equal(reloads, 0);
+  await retry();
+  assert.equal(reloads, 1);
+});
+
+test('service worker serves a cached skeleton document even for offline launches with query strings', async () => {
+  let handler, refreshes = 0, reachable = false;
+  const self = {
+    navigator: {onLine:false}, location:new URL('https://test.invalid/site/sw.js'),
+    addEventListener(name, fn) { if (name === 'fetch') handler = fn; }
+  };
+  const cache = {
+    match:async key => typeof key === 'string' && key.endsWith('/offline.html') ? 'skeleton' : 'normal',
+    addAll:async () => { refreshes++; throw new TypeError('network disconnected'); }
+  };
+  require('node:vm').runInNewContext(read('version.js') + '\n' + read('sw.js'), {
+    importScripts() {}, self, caches:{open:async () => cache}, URL, Request, AbortController, setTimeout, clearTimeout,
+    fetch: async () => {
+      if (!reachable) throw new TypeError('network disconnected');
+      return new Response('online');
+    }
+  });
+  const navigate = file => {
+    let task;
+    handler({request:{url:new URL(file,self.location).href, mode:'navigate', headers:new Headers(), method:'GET'},
+      respondWith(result) { task = result; }});
+    return task;
+  };
+  for (const path of ['./', 'index.html', './?code=example']) assert.equal(await navigate(path), 'skeleton');
+  assert.equal(refreshes, 0);
+  self.navigator.onLine = true;
+  assert.equal(await navigate('./'), 'skeleton');
+  assert.equal(refreshes, 1);
+  reachable = true;
+  assert.equal(await navigate('./'), 'normal');
+  assert.equal(navigate('./not-a-route'), undefined);
+});
+
 test('launch refreshes the core files together and retains the previous release offline', async () => {
   let handler, offline = false, version = 'old';
   const batches = [];
@@ -1666,7 +1779,7 @@ test('launch refreshes the core files together and retains the previous release 
   }
   assert.equal(await load('./','navigate'),'fresh');
   assert.deepEqual(Array.from(batches[0], r => new URL(r.url).pathname),
-    ['/site/','/site/styles.css','/site/version.js','/site/app.js','/site/data.json']);
+    ['/site/','/site/styles.css','/site/offline.js','/site/version.js','/site/app.js','/site/data.json']);
   assert.ok(batches[0].every(r => r.cache === 'reload'));
   assert.equal(await load('app.js','no-cors'),'fresh');
   assert.equal(batches.length,1);
@@ -2885,7 +2998,10 @@ test('offline Next Arc survives closing before playback, reload and reconnect', 
     Object.defineProperty(w.navigator, 'onLine', {value:false, configurable:true});
     db.connect(w);
   };
-  const a = await site(t, '#/watch/22/11/Dub', offline);
+  const a = await site(t, '#/watch/22/11/Dub', db.connect);
+  Object.defineProperty(a.w.navigator, 'onLine', {value:false, configurable:true});
+  a.w.dispatchEvent(new a.w.Event('offline'));
+  assert.equal(a.$('offline-screen'), null);
   a.emit('playing');
   a.video.currentTime = a.video.duration;
   a.emit('ended');
@@ -2897,11 +3013,15 @@ test('offline Next Arc survives closing before playback, reload and reconnect', 
     for (const key of Object.keys(a.w.localStorage)) w.localStorage.setItem(key, a.w.localStorage.getItem(key));
     offline(w);
   });
-  assert.match(b.doc.querySelector('.cw-arc').textContent, /Amazon Lily/);
-  assert.equal(b.doc.querySelector('.cw-time').textContent, 'Up next');
+  assert.ok(b.$('offline-screen'));
+  assert.equal(b.doc.querySelector('.cw-card'), null);
+  assert.ok(b.w.getCW()['23:1:Dub'].pending);
   Object.defineProperty(b.w.navigator, 'onLine', {value:true});
   b.w.dispatchEvent(new b.w.Event('online'));
   await tick();
+  assert.equal(b.$('offline-screen'), null);
+  assert.match(b.doc.querySelector('.cw-arc').textContent, /Amazon Lily/);
+  assert.equal(b.doc.querySelector('.cw-time').textContent, 'Up next');
   assert.equal(db.rows.get('shared/23/1/Dub').time, 1);
   assert.equal(b.w.hasPending(), false);
 });
