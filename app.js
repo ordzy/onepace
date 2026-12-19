@@ -1808,7 +1808,7 @@ window.addEventListener('hashchange', router);
 const controls = $('player-controls');
 const topbar = document.querySelector('.player-topbar');
 
-// Measure the space above the contained picture, including ambient mode's inset.
+// Measure the space above the contained picture.
 function layoutPlayerHeader() {
   const height = video.videoWidth ? video.clientWidth * video.videoHeight / video.videoWidth : 0;
   const space = height ? video.offsetTop + Math.max(0, (video.clientHeight - height) / 2) : 0;
@@ -2218,12 +2218,57 @@ for (const event of ['loadeddata', 'playing', 'pause', 'seeked', 'webkitbeginful
 video.addEventListener('emptied', stopAmbilight);
 video.addEventListener('error', stopAmbilight);
 document.addEventListener('visibilitychange', drawAmbilight);
-$('pref-ambilight').checked = preferences.ambilight;
-$('pref-ambilight').addEventListener('change', e => {
-  preferences.ambilight = e.target.checked;
+
+// Both settings menus control the same canvas. The video retains its normal fit.
+const ambientToggle = $('pref-ambilight');
+const ambientRanges = [$('ambilight-blur'), $('ambilight-spread')];
+
+function syncAmbilight() {
+  ambientToggle.checked = preferences.ambilight;
+  settingsModal.querySelector('[data-control="pref-ambilight"]').checked = preferences.ambilight;
+  for (const group of document.querySelectorAll('.ambient-adjustments')) {
+    group.hidden = !preferences.ambilight;
+  }
+  for (const input of ambientRanges) {
+    const mirror = settingsModal.querySelector(`[data-control="${input.id}"]`);
+    mirror.value = input.value;
+    for (const slider of [input, mirror]) {
+      slider.nextElementSibling.textContent = slider.value + '%';
+      slider.setAttribute('aria-valuetext', slider.value + '%');
+    }
+  }
+  // CSS blur requires a length. One vmin is 1% of the shorter viewport side.
+  ambilight.style.setProperty('--ambient-blur', $('ambilight-blur').value + 'vmin');
+  ambilight.style.setProperty('--ambient-spread', $('ambilight-spread').value + '%');
+}
+
+for (const input of ambientRanges) {
+  const key = 'onepace.' + input.id;
+  const saved = readSetting(key);
+  if (saved && Number(saved) >= Number(input.min) && Number(saved) <= Number(input.max)) {
+    input.value = saved;
+  }
+  input.addEventListener('input', () => {
+    writeSetting(key, input.value);
+    syncAmbilight();
+  });
+}
+for (const reset of document.querySelectorAll('.ambient-reset')) {
+  reset.addEventListener('click', () => {
+    for (const input of ambientRanges) {
+      input.value = input.defaultValue;
+      writeSetting('onepace.' + input.id, null);
+    }
+    syncAmbilight();
+  });
+}
+ambientToggle.addEventListener('change', () => {
+  preferences.ambilight = ambientToggle.checked;
   writeSetting('onepace.ambilight', preferences.ambilight ? 'on' : 'off');
+  syncAmbilight();
   drawAmbilight();
 });
+syncAmbilight();
 
 /* Picture in Picture */
 $('btn-pip').addEventListener('click', togglePiP);

@@ -67,7 +67,20 @@
           <section>
             <h2>Playback</h2>
             <label class="switch-row"><input type="checkbox" role="switch" data-control="pref-autoplay" />Autoplay next episode</label>
-            <label class="switch-row"><input type="checkbox" role="switch" data-control="pref-ambilight" />Ambient lighting</label>
+            <label class="switch-row"><input type="checkbox" role="switch" aria-controls="settings-lighting" data-control="pref-ambilight" /> Ambient lighting</label>
+            <div class="ambient-adjustments" id="settings-lighting" hidden>
+              <div class="range-row">
+                <label for="settings-ambilight-blur">Blur</label>
+                <input id="settings-ambilight-blur" type="range" data-control="ambilight-blur" />
+                <output for="settings-ambilight-blur">5%</output>
+              </div>
+              <div class="range-row">
+                <label for="settings-ambilight-spread">Spread</label>
+                <input id="settings-ambilight-spread" type="range" data-control="ambilight-spread" />
+                <output for="settings-ambilight-spread">175%</output>
+              </div>
+              <button type="button" class="ambient-reset">Reset lighting</button>
+            </div>
             <label class="select-row">Preferred audio <select data-control="pref-audio"></select></label>
             <label class="select-row">Intros <select data-control="pref-intro"></select></label>
           </section>
@@ -231,7 +244,9 @@
       </div>
     </div>
 
-    <canvas id="ambilight" width="80" height="45" aria-hidden="true"></canvas>
+    <div class="ambient-layer" aria-hidden="true">
+      <canvas id="ambilight" width="80" height="45"></canvas>
+    </div>
     <video id="video" playsinline preload="auto" crossorigin="anonymous"></video>
 
     <div id="caption-frame" aria-hidden="true">
@@ -405,8 +420,21 @@
                     <option value="off">Never skip</option>
                   </select>
                 </label>
-                <label>Autoplay next <input type="checkbox" id="pref-autoplay" /></label>
-                <label>Ambient lighting <input type="checkbox" id="pref-ambilight" /></label>
+                <label class="switch-row">Autoplay next <input type="checkbox" role="switch" id="pref-autoplay" /></label>
+                <label class="switch-row">Ambient lighting <input type="checkbox" role="switch" aria-controls="player-lighting" id="pref-ambilight" /></label>
+                <div class="ambient-adjustments" id="player-lighting" hidden>
+                  <div class="range-row">
+                    <label for="ambilight-blur">Blur</label>
+                    <input id="ambilight-blur" type="range" min="0" max="25" step="1" value="5" />
+                    <output for="ambilight-blur">5%</output>
+                  </div>
+                  <div class="range-row">
+                    <label for="ambilight-spread">Spread</label>
+                    <input id="ambilight-spread" type="range" min="100" max="250" step="5" value="175" />
+                    <output for="ambilight-spread">175%</output>
+                  </div>
+                  <button type="button" class="ambient-reset">Reset lighting</button>
+                </div>
                 <p>Saved on this device. Audio applies when available.</p>
               </div>
               <div class="settings-sub hidden" data-panel="speed">

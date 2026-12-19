@@ -2572,6 +2572,69 @@ test('ambient lighting starts off, shares settings and stops when hidden, in PiP
   assert.equal(next.w.localStorage.getItem('onepace.ambilight'), 'off');
 });
 
+test('ambient lighting uses the preset on the background without resizing the video', async t => {
+  const { w, doc, video, $ } = await site(t, '#/watch/24/1/Dub');
+  const style = doc.createElement('style');
+  style.textContent = read('styles.css');
+  doc.head.append(style);
+  const canvas = $('ambilight');
+  canvas.getContext = () => ({drawImage() {}});
+  Object.defineProperty(video, 'readyState', {value:4});
+  const geometry = () => {
+    const css = w.getComputedStyle(video);
+    return [css.width, css.height, css.flex, css.margin, css.transform, css.objectFit];
+  };
+  const original = geometry();
+  assert.equal(original[0], '100%');
+  assert.equal(original[5], 'contain');
+  $('btn-settings').click();
+  doc.querySelector('[data-sub="preferences"]').click();
+  assert.ok($('player-lighting').hidden);
+  $('pref-ambilight').click();
+  assert.ok(!$('player-lighting').hidden);
+  assert.equal(w.getComputedStyle(canvas.parentElement).display, 'block');
+  assert.equal(w.getComputedStyle(canvas.parentElement).position, 'absolute');
+  assert.equal(canvas.style.getPropertyValue('--ambient-blur'), '5vmin');
+  assert.equal(canvas.style.getPropertyValue('--ambient-spread'), '175%');
+  assert.deepEqual(geometry(), original);
+  $('ambilight-spread').value = '225';
+  $('ambilight-spread').dispatchEvent(new w.Event('input'));
+  assert.equal(canvas.style.getPropertyValue('--ambient-spread'), '225%');
+  assert.equal($('settings-ambilight-spread').value, '225');
+  assert.deepEqual(geometry(), original);
+  $('pref-ambilight').click();
+  assert.equal(w.getComputedStyle(canvas.parentElement).display, 'none');
+  assert.deepEqual(geometry(), original);
+});
+
+test('ambient settings sync live, persist, and reset in both menus', async t => {
+  const { w, doc, $ } = await site(t, '#/settings');
+  assert.ok($('settings-lighting').hidden);
+  doc.querySelector('[data-control="pref-ambilight"]').click();
+  assert.ok(!$('settings-lighting').hidden);
+  for (const [name, value] of [['blur', '0'], ['spread', '210']]) {
+    const input = $('settings-ambilight-' + name);
+    input.value = value;
+    input.dispatchEvent(new w.Event('input'));
+    assert.equal(input.nextElementSibling.textContent, value + '%');
+    assert.equal($('ambilight-' + name).value, value);
+    assert.equal(w.localStorage.getItem('onepace.ambilight-' + name), value);
+  }
+  const next = await site(t, '#/settings', win => {
+    for (const key of Object.keys(w.localStorage)) win.localStorage.setItem(key, w.localStorage.getItem(key));
+  });
+  assert.ok(!next.$('settings-lighting').hidden);
+  assert.equal(next.$('ambilight-blur').value, '0');
+  assert.equal(next.$('settings-ambilight-spread').value, '210');
+  next.doc.querySelector('#settings-lighting .ambient-reset').click();
+  for (const prefix of ['', 'settings-']) {
+    assert.equal(next.$(prefix + 'ambilight-blur').getAttribute('aria-valuetext'), '5%');
+    assert.equal(next.$(prefix + 'ambilight-spread').getAttribute('aria-valuetext'), '175%');
+  }
+  assert.equal(next.w.localStorage.getItem('onepace.ambilight-spread'), null);
+  assert.ok(next.$('pref-ambilight').checked);
+});
+
 test('touch iPad enters native PiP on the tap with both APIs and resumes paused playback', async t => {
   const { video, $, emit } = await site(t, '#/watch/24/1/Dub', w => {
     Object.defineProperties(w.navigator, { platform: { value: 'MacIntel' }, maxTouchPoints: { value: 5 } });
