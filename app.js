@@ -1012,7 +1012,12 @@ function openPlayer(startAt, retry = false) {
   else video.crossOrigin = 'anonymous';
   clearVideoBuffer();
   mediaAttempt = { episode: ep, url: url.href, retry };
-  video.src = url.href;
+  loadPlayerSource();
+}
+
+function loadPlayerSource() {
+  syncBufferRouting();
+  video.src = mediaAttempt.url;
   loadCaptions();
   video.defaultPlaybackRate = selectedSpeed;
   video.load();
@@ -1037,13 +1042,39 @@ async function startPlayback() {
 }
 
 function retryPosition() {
-  return savedPlaybackStart ? (video.currentTime || lastSample?.time) : (state.startAt ?? video.currentTime);
+  if (!savedPlaybackStart) return state.startAt ?? video.currentTime;
+  return video.currentTime || state.startAt || lastSample?.time || 0;
+}
+
+// A canceled HTTP channel is terminal in Firefox. Reopen the same episode
+// once without resetting replay progress or dropping an explicit video buffer.
+function recoverInterruptedPlayback() {
+  const url = new URL(mediaAttempt.url);
+  url.searchParams.set('op_retry', Date.now());
+  state.startAt = retryPosition();
+  previousIntroTime = state.startAt;
+  if (replay) replay.position = null;
+  mediaAttempt = { ...mediaAttempt, url: url.href, recovered: true };
+  if (videoBuffer) videoBuffer.url = url.href;
+  clearCaptions();
+  showLoading();
+  loadPlayerSource();
 }
 
 function showPlaybackError(err) {
-  cancelAutoplay();
-  if (overlay.classList.contains('hidden') || !video.hasAttribute('src')) return;
+  if (overlay.classList.contains('hidden') || !mediaAttempt || !video.hasAttribute('src')) return;
   const code = video.error?.code;
+  if (code === 1) {
+    if (!playingEpisode(state.playlist[state.index])) return;
+    const recover = !mediaAttempt.recovered && savedPlaybackStart && !video.paused &&
+      !video.ended && navigator.onLine !== false;
+    console.warn('Video request canceled', {
+      episode: mediaAttempt.episode.ep, season: state.currentArc.season,
+      position: retryPosition(), message: video.error.message, retrying: recover
+    });
+    if (recover) return recoverInterruptedPlayback();
+  }
+  cancelAutoplay();
   if (installedApp && !mediaAttempt.retry && navigator.onLine !== false &&
       (code === 2 || code === 4 || err?.name === 'NotSupportedError')) {
     openPlayer(retryPosition(), true);
@@ -2577,9 +2608,20 @@ captionToggle.addEventListener('change', () => {
 const bufferButton = $('buffer-video');
 let videoBuffer = null;
 
+// Ordinary playback should use the browser's native HTTP range handling.
+function syncBufferRouting() {
+  navigator.serviceWorker?.controller?.postMessage({
+    type: 'video-buffering', enabled: Boolean(videoBuffer)
+  });
+}
+navigator.serviceWorker?.addEventListener('controllerchange', syncBufferRouting);
+
 function clearVideoBuffer() {
-  videoBuffer?.controller.abort();
-  videoBuffer = null;
+  if (videoBuffer) {
+    videoBuffer.controller.abort();
+    videoBuffer = null;
+    syncBufferRouting();
+  }
   bufferButton.disabled = false;
   $('buffer-label').textContent = 'Buffer Video';
   setBufferProgress(null);
@@ -2590,6 +2632,8 @@ navigator.serviceWorker?.addEventListener('message', event => {
   const { type, url, start, end } = event.data || {};
   if (type !== 'video-range' || !event.ports[0]) return;
   const buffer = videoBuffer;
+  // A restarted worker will ask again on its first range request.
+  if (!buffer) syncBufferRouting();
   let reply = null;
   if (buffer?.url === url && buffer.next > buffer.start && start < buffer.next) {
     const stop = Math.min(end == null ? buffer.size : end + 1, buffer.next);
@@ -2718,6 +2762,7 @@ bufferButton.addEventListener('click', async () => {
   const controller = new AbortController();
   const { signal } = controller;
   const buffer = videoBuffer = { controller, url, parts: [] };
+  syncBufferRouting();
   $('buffer-label').textContent = 'Cancel Buffering';
   setBufferProgress(0);
   try {
@@ -3108,7 +3153,9 @@ video.addEventListener('error', () => {
 });
 video.addEventListener('loadedmetadata', () => {
   if (overlay.classList.contains('hidden')) return;
-  if (state.startAt > 0 && state.startAt < video.duration - 5) video.currentTime = state.startAt;
+  // Even the last few seconds are valid when recovering an active stream.
+  const resumeBefore = mediaAttempt.recovered ? video.duration : video.duration - 5;
+  if (state.startAt > 0 && state.startAt < resumeBefore) video.currentTime = state.startAt;
   state.startAt = null;
   video.playbackRate = boosting ? 2 : selectedSpeed;
   clearScrubPreviews();

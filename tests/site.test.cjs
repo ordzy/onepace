@@ -269,6 +269,61 @@ test('media errors offer retry and preserve playback position', async t => {
   assert.equal(video.currentTime, 220);
 });
 
+test('an interrupted stream retries once at the playhead with captions, speed and CORS intact', async t => {
+  const { video, emit, $, w } = await site(t, '#/watch/24/1/Dub');
+  const original = new URL(video.src);
+  const warnings = [];
+  w.console.warn = (...args) => warnings.push(args);
+  emit('loadedmetadata');
+  emit('playing');
+  $('english-captions').click();
+  $('playback-speed').value = '1.5';
+  $('playback-speed').dispatchEvent(new w.Event('input'));
+  video.currentTime = 372.625;
+  emit('seeked');
+  emit('abort');
+  assert.equal(video.src, original.href);
+  Object.defineProperty(video, 'error', { value: { code: 1, message: 'test cancellation' }, configurable: true });
+  emit('error');
+  delete video.error;
+  const retry = new URL(video.src);
+  assert.equal(retry.pathname, original.pathname);
+  assert.ok(retry.searchParams.has('op_retry'));
+  assert.ok(hidden($('player-error')));
+  assert.equal(warnings[0][1].message, 'test cancellation');
+  assert.equal(video.crossOrigin, 'anonymous');
+  assert.match(video.querySelector('track').src, /ID01.en.vtt$/);
+  emit('loadedmetadata');
+  emit('playing');
+  assert.equal(video.currentTime, 372.625);
+  assert.equal(video.playbackRate, 1.5);
+  assert.equal(w.getCW()['24:1:Dub'].time, 372.625);
+  assert.ok(!video.paused);
+  Object.defineProperty(video, 'error', { value: { code: 1 } });
+  emit('error');
+  assert.equal(video.src, retry.href);
+  assert.ok(!hidden($('player-error')));
+  assert.match($('player-error').textContent, /Playback was interrupted/);
+});
+
+test('interruption recovery respects pause, offline mode and closed players', async t => {
+  for (const mode of ['pause', 'offline', 'closed']) {
+    const { video, emit, $, w } = await site(t, '#/watch/24/1/Dub');
+    emit('loadedmetadata');
+    emit('playing');
+    if (mode === 'pause') video.pause();
+    if (mode === 'offline') Object.defineProperty(w.navigator, 'onLine', { value: false });
+    if (mode === 'closed') w.closePlayer(false);
+    const src = video.src;
+    Object.defineProperty(video, 'error', { value: { code: 1 } });
+    emit('error');
+    assert.equal(video.src, src);
+    assert.equal(hidden($('player-error')), mode === 'closed');
+    if (mode === 'pause') assert.ok(video.paused);
+    if (mode === 'offline') assert.match($('player-error').textContent, /offline/);
+  }
+});
+
 test('lookup handles fragments, shared bounds, annotations and invalid input', async t => {
   const { w, $ } = await site(t);
   const lookup = (num, auto = true) => {
@@ -2879,11 +2934,12 @@ test('replay keeps the prior completion through offline sync and counts once per
 });
 
 async function bufferPlayer(t) {
-  let handleRange, onMessage;
+  let handleRange, onMessage, route;
+  const messages = [];
   const player = await site(t, '#/watch/24/1/Dub', w => {
     w.Blob = Blob;
     Object.defineProperty(w.navigator, 'serviceWorker', { value: {
-      controller: {}, register: async () => {},
+      controller: { postMessage(data) { messages.push(data); route?.({source:{id:'tab'},data}); } }, register: async () => {},
       addEventListener(name, fn) { if (name === 'message') onMessage = fn; }
     } });
   });
@@ -2894,16 +2950,20 @@ async function bufferPlayer(t) {
   const self = {
     location: new URL('https://test.invalid/sw.js'),
     clients: {get: async () => ({postMessage(data, ports) { onMessage({data, ports}); }})},
-    addEventListener(name, fn) { if (name === 'fetch') handleRange = fn; }
+    addEventListener(name, fn) {
+      if (name === 'fetch') handleRange = fn;
+      if (name === 'message') route = fn;
+    }
   };
   require('node:vm').runInNewContext(read('version.js') + '\n' + read('sw.js'), {
     self, importScripts() {}, URL, MessageChannel, Response, Headers, clearTimeout, setTimeout,
     fetch: async (request, opts) => ({network: true, range: (opts || request).headers.get('Range')})
   });
-  function range(bytes, url = video.src, destination = 'video') {
+  for (const data of messages) route({source:{id:'tab'}, data});
+  function range(bytes, url = video.src, destination = 'video', clientId = 'tab') {
     let result;
     const request = {method:'GET', mode:'cors', destination, url, headers: new Headers({Range: 'bytes=' + bytes})};
-    handleRange({request, clientId:'tab', respondWith(value) { result = value; }});
+    handleRange({request, clientId, respondWith(value) { result = value; }});
     return result;
   }
   const requests = [];
@@ -2917,6 +2977,25 @@ async function bufferPlayer(t) {
   };
   return {...player, requests, range, setSize(value) { size = value; }, button:$('buffer-video')};
 }
+
+test('ordinary playback bypasses the service worker and explicit buffers survive recovery', async t => {
+  const { video, emit, button, requests, range } = await bufferPlayer(t);
+  assert.equal(range('0-'), undefined);
+  // Another tab may have its own buffer, even for the same URL.
+  assert.ok((await range('0-', video.src, 'video', 'other')).network);
+  button.click();
+  await tick();
+  requests[0].finish(new Uint8Array(1000));
+  await tick();
+  video.currentTime = 1497;
+  Object.defineProperty(video, 'error', { value: { code: 1 }, configurable: true });
+  emit('error');
+  delete video.error;
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 1497);
+  assert.ok(new URL(video.src).searchParams.has('op_retry'));
+  assert.equal((await range('200-')).status, 206);
+});
 
 test('Buffer Video fills only the unbuffered tail and serves native seeks without changing sources', async t => {
   const { video, emit, $, button, requests, w, range } = await bufferPlayer(t);
@@ -2973,7 +3052,7 @@ test('Buffer Video fills only the unbuffered tail and serves native seeks withou
   $('english-captions').click();
   assert.match(video.querySelector('track').src, /\/subtitles\/ImpelDown\/ID01.en.vtt$/);
   w.playIndex(1);
-  assert.ok((await range('300-', src)).network);
+  assert.equal(range('300-', src), undefined);
   assert.ok(!button.disabled && hidden($('buffer-progress')));
   assert.equal($('buffer-ahead').style.width, '0%');
 });
@@ -2997,7 +3076,7 @@ test('buffer ring tracks usable ranges as they arrive, and cancel discards them 
   requests[1].finish(new Uint8Array(size));
   await tick();
   assert.ok(hidden($('buffer-progress')) && video.paused);
-  assert.ok((await range('10-20')).network);
+  assert.equal(range('10-20'), undefined);
 });
 
 test('leaving or advancing aborts pending buffers and ignores late responses', async t => {

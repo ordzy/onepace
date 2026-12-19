@@ -25,6 +25,18 @@ self.addEventListener('activate', event => {
   })());
 });
 
+// Skip respondWith entirely for ordinary streams. Unknown tabs (including
+// after a worker restart) still get a chance to serve their in-memory buffer.
+const directVideoClients = new Set();
+self.addEventListener('message', event => {
+  const id = event.source?.id;
+  if (!id || event.data?.type !== 'video-buffering') return;
+  directVideoClients.delete(id);
+  if (!event.data.enabled) directVideoClients.add(id);
+  // Closed tabs need not keep entries alive for the worker's lifetime.
+  if (directVideoClients.size > 100) directVideoClients.delete(directVideoClients.values().next().value);
+});
+
 // Ask only the tab playing this URL. The bytes live with the player, so
 // worker restarts are harmless and no videos are written to Cache Storage.
 async function videoRange(event, start, end) {
@@ -66,7 +78,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (request.headers.has('Range')) {
     // Exclude ordinary fetch() requests, including the player's own prefetch.
-    if (event.clientId && request.destination === 'video' &&
+    if (event.clientId && !directVideoClients.has(event.clientId) && request.destination === 'video' &&
         url.origin === 'https://one-pace.s3.us-east-2.amazonaws.com' && url.pathname.endsWith('.mp4')) {
       const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get('Range'));
       if (range) {
