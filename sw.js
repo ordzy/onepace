@@ -24,10 +24,58 @@ self.addEventListener('activate', event => {
   })());
 });
 
+// Ask only the tab playing this URL. The bytes live with the player, so
+// worker restarts are harmless and no videos are written to Cache Storage.
+async function videoRange(event, start, end) {
+  const client = await self.clients.get(event.clientId);
+  if (!client) return null;
+  const channel = new MessageChannel();
+  let timeout;
+  try {
+    const reply = await new Promise(resolve => {
+      timeout = setTimeout(() => resolve(null), 500);
+      channel.port1.onmessage = e => resolve(e.data);
+      client.postMessage({ type: 'video-range', url: event.request.url, start, end }, [channel.port2]);
+    });
+    if (reply?.networkEnd >= start && event.request.mode === 'cors') {
+      const headers = new Headers(event.request.headers);
+      headers.set('Range', `bytes=${start}-${reply.networkEnd}`);
+      return fetch(event.request, { headers });
+    }
+    if (!reply?.data?.size) return null;
+    const { data, size } = reply;
+    return new Response(data, {
+      status: 206,
+      headers: {
+        'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes',
+        'Content-Length': String(data.size),
+        'Content-Range': `bytes ${start}-${start + data.size - 1}/${size}`,
+        'Cache-Control': 'no-store'
+      }
+    });
+  } finally {
+    clearTimeout(timeout);
+    channel.port1.close();
+  }
+}
+
 self.addEventListener('fetch', event => {
   const request = event.request;
-  if (request.method !== 'GET' || request.headers.has('Range')) return;
+  if (request.method !== 'GET') return;
   const url = new URL(request.url);
+  if (request.headers.has('Range')) {
+    // Exclude ordinary fetch() requests, including the player's own prefetch.
+    if (event.clientId && request.destination === 'video' &&
+        url.origin === 'https://one-pace.s3.us-east-2.amazonaws.com' && url.pathname.endsWith('.mp4')) {
+      const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get('Range'));
+      if (range) {
+        const start = Number(range[1]), end = range[2] ? Number(range[2]) : null;
+        event.respondWith(videoRange(event, start, end).catch(() => null)
+          .then(response => response || fetch(request)));
+      }
+    }
+    return;
+  }
   if (url.origin !== self.location.origin || url.search) return;
   const posters = new URL('./assets/posters/', self.location.href);
   if (!shellUrls.has(url.href) && !url.href.startsWith(posters.href)) return;

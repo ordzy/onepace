@@ -278,6 +278,7 @@
     <div class="player-controls" id="player-controls">
       <div class="player-progress" id="player-progress" role="slider" aria-label="Playback position" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
         <div class="progress-buffer" id="progress-buffer"></div>
+        <div class="progress-buffer" id="buffer-ahead"></div>
         <div class="progress-played" id="progress-played"></div>
         <div class="progress-handle" id="progress-handle"></div>
         <div class="progress-tooltip" id="progress-tooltip" aria-hidden="true">
@@ -341,12 +342,12 @@
                   </label>
                   <button class="settings-item" data-sub="captions">Subtitle style <span aria-hidden="true">›</span></button>
                 </div>
-                <button type="button" class="settings-item" id="download-video" title="Buffer this episode until you leave the player">
+                <button type="button" class="settings-item" id="buffer-video" title="Buffer from here to the end of this episode">
                   <svg class="ico ico-label" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path fill="none" d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+                    <path fill="none" d="M3 5h18v14H3z M7 10v4m5-4v4m5-4v4"/>
                   </svg>
-                  <span><span id="download-label">Download Video</span><small>For this session only</small></span>
-                  <span id="download-progress" class="hidden" role="progressbar" aria-label="Video download" aria-valuenow="0"></span>
+                  <span><span id="buffer-label">Buffer Video</span><small>From here to the end</small></span>
+                  <span id="buffer-progress" class="hidden" role="progressbar" aria-label="Remaining video buffered" aria-valuenow="0"></span>
                 </button>
                 <button class="settings-item" data-sub="preferences">
                   <svg class="ico ico-label" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">

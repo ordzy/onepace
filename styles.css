@@ -1123,19 +1123,19 @@ select.cols-select {
   transition: background .15s;
 }
 .settings-item .ico-label { width: 18px; height: 18px; fill: currentColor; }
-#download-progress {
+#buffer-progress {
   margin-left: auto; flex: 0 0 20px; height: 20px; border-radius: 50%;
-  background: conic-gradient(var(--blue) var(--download-percent), #ffffff30 0);
+  background: conic-gradient(var(--blue) var(--buffer-percent), #ffffff30 0);
   -webkit-mask: radial-gradient(closest-side, transparent 65%, black 75%);
   mask: radial-gradient(closest-side, transparent 65%, black 75%);
 }
-#download-video:disabled { color: var(--blue); cursor: default; }
+#buffer-video:disabled { color: var(--blue); cursor: default; }
 .caption-setting {
   display: flex; align-items: center; gap: 10px; cursor: pointer;
   font-size: 13px; min-height: 44px; padding: 6px 12px; border-radius: 8px;
 }
 .caption-setting input { width: 18px; height: 18px; accent-color: var(--blue); }
-.caption-setting small, #download-video small { display: block; margin-top: 2px; color: var(--text-dim); }
+.caption-setting small, #buffer-video small { display: block; margin-top: 2px; color: var(--text-dim); }
 #video::cue { font-family: Geist, sans-serif; }
 #caption-options .settings-item { padding-left: 40px; justify-content: space-between; }
 #caption-options .settings-item span, .settings-back span { font-size: 18px; line-height: 1; }

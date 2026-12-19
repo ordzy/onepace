@@ -2637,118 +2637,49 @@ test('replay keeps the prior completion through offline sync and counts once per
   assert.equal(b.w.continueWatchingItems(b.w.getCW()).length, 0);
 });
 
-async function downloadPlayer(t) {
-  const requests = [], revoked = [];
+async function bufferPlayer(t) {
+  let handleRange, onMessage;
   const player = await site(t, '#/watch/24/1/Dub', w => {
-    w.URL.createObjectURL = file => 'blob:' + file.type;
-    w.URL.revokeObjectURL = url => revoked.push(url);
-    w.XMLHttpRequest = class {
-      open(method, url) { this.method = method; this.url = url; }
-      setRequestHeader(name, value) { this[name] = value; }
-      send() { requests.push(this); }
-      abort() { this.aborted = true; }
-      finish(status = 200, data = 'video') {
-        this.status = status;
-        this.response = new w.Blob([data], {type:'application/octet-stream'});
-        this.onload();
-      }
-    };
+    w.Blob = Blob;
+    Object.defineProperty(w.navigator, 'serviceWorker', { value: {
+      controller: {}, register: async () => {},
+      addEventListener(name, fn) { if (name === 'message') onMessage = fn; }
+    } });
   });
-  player.emit('loadedmetadata');
-  player.emit('playing');
-  player.$('btn-settings').click();
-  assert.equal(requests.length, 0);
-  return { ...player, requests, revoked, button:player.$('download-video') };
+  const {w, video, emit, $} = player;
+  emit('loadedmetadata');
+  emit('playing');
+  $('btn-settings').click();
+  const self = {
+    location: new URL('https://test.invalid/sw.js'),
+    clients: {get: async () => ({postMessage(data, ports) { onMessage({data, ports}); }})},
+    addEventListener(name, fn) { if (name === 'fetch') handleRange = fn; }
+  };
+  require('node:vm').runInNewContext(read('version.js') + '\n' + read('sw.js'), {
+    self, importScripts() {}, URL, MessageChannel, Response, Headers, clearTimeout, setTimeout,
+    fetch: async (request, opts) => ({network: true, range: (opts || request).headers.get('Range')})
+  });
+  function range(bytes, url = video.src, destination = 'video') {
+    let result;
+    const request = {method:'GET', mode:'cors', destination, url, headers: new Headers({Range: 'bytes=' + bytes})};
+    handleRange({request, clientId:'tab', respondWith(value) { result = value; }});
+    return result;
+  }
+  const requests = [];
+  let size = 1000;
+  w.fetch = async (url, options) => {
+    if (options.method === 'HEAD') return {ok:true, headers:new Headers({'Content-Length':size})};
+    return new Promise(resolve => requests.push({
+      range:options.headers.Range, signal:options.signal,
+      finish(data, status = 206) { resolve(new Response(data, {status})); }
+    }));
+  };
+  return {...player, requests, range, setSize(value) { size = value; }, button:$('buffer-video')};
 }
 
-test('Download Video buffers the whole episode and keeps position, speed, captions and progress', async t => {
-  const { w, video, emit, $, button, requests, revoked } = await downloadPlayer(t);
+test('Buffer Video fills only the unbuffered tail and serves native seeks without changing sources', async t => {
+  const { video, emit, $, button, requests, w, range } = await bufferPlayer(t);
   const src = video.src;
-  $('playback-speed').value = '1.5';
-  $('playback-speed').dispatchEvent(new w.Event('input'));
-  button.click();
-  const [request] = requests;
-  assert.equal(request.method, 'GET');
-  assert.equal(request.url, src);
-  assert.equal(request.responseType, 'blob');
-  request.onprogress({lengthComputable:true, loaded:10, total:40});
-  assert.equal($('download-progress').style.getPropertyValue('--download-percent'), '25%');
-  assert.equal(video.src, src);
-  assert.ok(!video.paused);
-  video.currentTime = 321.5;
-  emit('seeked');
-  request.finish();
-  await tick();
-  emit('timeupdate');
-  assert.equal(w.getCW()['24:1:Dub'].time, 321.5);
-  emit('loadedmetadata');
-  emit('progress');
-  assert.equal(video.src, 'blob:video/mp4');
-  assert.equal(video.currentTime, 321.5);
-  assert.equal(video.playbackRate, 1.5);
-  assert.ok(!video.paused && button.disabled);
-  assert.equal($('progress-buffer').style.width, '100%');
-  $('english-captions').click();
-  assert.match(video.querySelector('track').src, /\/subtitles\/ImpelDown\/ID01.en.vtt$/);
-  video.currentTime = 1463;
-  emit('timeupdate');
-  assert.ok(w.watchedEpisodes().has('24:1'));
-  w.playIndex(1);
-  assert.deepEqual(revoked, ['blob:video/mp4']);
-  assert.ok(!button.disabled);
-  assert.equal($('progress-buffer').style.width, '0%');
-});
-
-test('cancelling or leaving the episode aborts the transfer and ignores late results', async t => {
-  const { w, video, $, button, requests } = await downloadPlayer(t);
-  button.click();
-  button.click();
-  assert.ok(requests[0].aborted);
-  button.click();
-  requests[0].finish();
-  assert.match(video.src, /ID01.mp4$/);
-  w.playIndex(1);
-  assert.ok(requests[1].aborted);
-  requests[1].finish();
-  assert.match(video.src, /ID02.mp4$/);
-  assert.ok(hidden($('download-progress')));
-  button.click();
-  w.closePlayer(false);
-  assert.ok(requests[2].aborted);
-  requests[2].finish();
-  assert.ok(!video.hasAttribute('src'));
-});
-
-test('failed and partial downloads keep streaming, and a rejected local file restores a paused position', async t => {
-  const { video, emit, $, button, requests, revoked } = await downloadPlayer(t);
-  const src = video.src;
-  video.pause();
-  button.click();
-  requests[0].onerror();
-  await tick();
-  assert.equal(video.src, src);
-  button.click();
-  requests[1].finish(206);
-  await tick();
-  assert.equal(video.src, src);
-  button.click();
-  video.currentTime = 1497;
-  requests[2].finish();
-  await tick();
-  emit('loadedmetadata');
-  assert.ok(video.paused);
-  assert.equal(video.currentTime, 1497);
-  emit('error');
-  emit('loadedmetadata');
-  assert.deepEqual(revoked, ['blob:video/mp4']);
-  assert.equal(video.src, src);
-  assert.equal(video.currentTime, 1497);
-  assert.ok(video.paused && !button.disabled && hidden($('player-error')));
-});
-
-test('download starts at the indexed video chunk, wraps once, and combines both ranges in file order', async t => {
-  const { video, emit, $, button, requests, w } = await downloadPlayer(t);
-  const ring = $('download-progress');
   const uint = value => {
     const bytes = Buffer.alloc(4);
     bytes.writeUInt32BE(value);
@@ -2758,69 +2689,118 @@ test('download starts at the indexed video chunk, wraps once, and combines both 
     const payload = Buffer.concat(fields.map(f => typeof f === 'number' ? uint(f) : f));
     return Buffer.concat([uint(payload.length + 8), Buffer.from(name), payload]);
   }
-  // Halfway through this variable-bitrate file, the next chunk starts at 30%.
   const movie = box('moov', box('trak', box('mdia',
     box('hdlr', 0, 0, Buffer.from('vide')), box('mdhd', 0, 0, 0, 1),
     box('minf', box('stbl', box('stts', 0, 1, 1500, 1),
       box('stsc', 0, 1, 1, 750, 1), box('stco', 0, 2, 64, 300))))));
   const original = Buffer.concat([box('mdat', Buffer.alloc(992 - movie.length, 5)), movie]);
-  w.fetch = async (url, options) => {
-    if (options.method === 'HEAD') return { ok:true, headers:new Headers({'Content-Length':1000}) };
-    const [,start,end] = options.headers.Range.match(/bytes=(\d+)-(\d+)/);
-    return {status:206, arrayBuffer:async () => Uint8Array.from(original.subarray(+start, +end+1)).buffer};
-  };
-  let file;
-  w.URL.createObjectURL = blob => { file = blob; return 'blob:video/mp4'; };
-  video.currentTime = 750;
+  // At 700s, native playback already covers the lead up to the chunk at 750s.
+  Object.defineProperty(video, 'buffered', {value:{length:1, start:()=>650, end:()=>750}});
+  video.currentTime = 700;
+  $('playback-speed').value = '1.5';
+  $('playback-speed').dispatchEvent(new w.Event('input'));
+  assert.equal($('buffer-label').textContent, 'Buffer Video');
   button.click();
-  video.currentTime = 810;
   await tick();
-  assert.equal(requests[0].Range, 'bytes=300-999');
-  assert.ok(!hidden(ring));
-  requests[0].onprogress({loaded:350, total:700});
-  assert.equal(ring.getAttribute('aria-valuenow'), '35');
-  requests[0].finish(206, original.subarray(300));
-  await tick();
-  assert.equal(requests[1].Range, 'bytes=0-299');
-  assert.equal(ring.getAttribute('aria-valuenow'), '70');
-  requests[1].onprogress({loaded:100, total:300});
-  assert.equal(ring.getAttribute('aria-valuenow'), '80');
-  assert.match(video.src, /ID01.mp4$/);
-  requests[1].finish(206, original.subarray(0, 300));
-  await tick();
-  emit('loadedmetadata');
-  assert.equal(video.currentTime, 810);
-  assert.equal(ring.getAttribute('aria-valuenow'), '100');
-  const bytes = await new Promise(resolve => {
-    const reader = new w.FileReader();
-    reader.onload = () => resolve(Buffer.from(reader.result));
-    reader.readAsArrayBuffer(file);
-  });
-  assert.deepEqual(bytes, original);
+  const index = 1000 - movie.length;
+  for (const [start, end] of [[0, 63], [index, 999], [300, index - 1]]) {
+    assert.equal(requests.at(-1).range, 'bytes=' + start + '-' + end);
+    requests.at(-1).finish(original.subarray(start, end + 1));
+    await tick();
+  }
+  assert.equal(requests.length, 3);
+  assert.equal($('buffer-progress').getAttribute('aria-valuenow'), '100');
+  assert.equal($('buffer-ahead').style.left, '50%');
+  assert.equal($('buffer-ahead').style.width, '50%');
+  assert.ok(!video.paused && button.disabled);
+  assert.equal(video.currentTime, 700);
+  assert.equal(video.playbackRate, 1.5);
+  assert.equal(video.src, src);
+  const tail = await range('300-');
+  assert.equal(tail.status, 206);
+  assert.equal(tail.headers.get('Content-Range'), 'bytes 300-999/1000');
+  assert.deepEqual(Buffer.from(await tail.arrayBuffer()), original.subarray(300));
+  const seek = await range('401-451');
+  assert.deepEqual(Buffer.from(await seek.arrayBuffer()), original.subarray(401, 452));
+  assert.equal((await range('90-120')).range, 'bytes=90-120');
+  assert.equal((await range('90-')).range, 'bytes=90-299');
+  assert.equal(range('300-', src, ''), undefined);
+  assert.ok((await range('300-', src.replace('ID01', 'ID02'))).network);
+  video.currentTime = 815;
+  emit('seeked');
+  assert.equal(w.getCW()['24:1:Dub'].time, 815);
+  $('english-captions').click();
+  assert.match(video.querySelector('track').src, /\/subtitles\/ImpelDown\/ID01.en.vtt$/);
+  w.playIndex(1);
+  assert.ok((await range('300-', src)).network);
+  assert.ok(!button.disabled && hidden($('buffer-progress')));
+  assert.equal($('buffer-ahead').style.width, '0%');
 });
 
-test('download can be cancelled between ranges and rejects a truncated prefix', async t => {
-  const { video, $, button, requests, w } = await downloadPlayer(t);
-  w.fetch = async (url, options) => options.method === 'HEAD'
-    ? {ok:true, headers:new Headers({'Content-Length':1000})} : {status:404};
+test('buffer ring tracks usable ranges as they arrive, and cancel discards them without resuming playback', async t => {
+  const { video, $, button, requests, range, setSize } = await bufferPlayer(t);
+  const size = 4 * 1024 * 1024;
+  video.pause();
+  setSize(2 * size);
+  button.click();
+  await tick();
+  assert.equal(requests[0].range, 'bytes=0-' + (size - 1));
+  requests[0].finish(new Uint8Array(size));
+  await tick(20);
+  assert.equal($('buffer-progress').getAttribute('aria-valuenow'), '50');
+  assert.equal(requests[1].range, 'bytes=' + size + '-' + (2 * size - 1));
+  assert.equal((await range('10-20')).status, 206);
+  assert.ok((await range(size + '-')).network);
+  button.click();
+  assert.ok(requests[1].signal.aborted);
+  requests[1].finish(new Uint8Array(size));
+  await tick();
+  assert.ok(hidden($('buffer-progress')) && video.paused);
+  assert.ok((await range('10-20')).network);
+});
+
+test('leaving or advancing aborts pending buffers and ignores late responses', async t => {
+  const { w, video, $, button, requests } = await bufferPlayer(t);
+  button.click();
+  await tick();
+  w.playIndex(1);
+  assert.ok(requests[0].signal.aborted);
+  requests[0].finish(new Uint8Array(1000));
+  await tick();
+  assert.match(video.src, /ID02.mp4$/);
+  assert.ok(hidden($('buffer-progress')));
+  button.click();
+  await tick();
+  w.closePlayer(false);
+  assert.ok(requests[1].signal.aborted);
+  requests[1].finish(new Uint8Array(1000));
+  await tick();
+  assert.ok(!video.hasAttribute('src') && !button.disabled);
+});
+
+test('invalid ranges and missing indexes never trigger a full-file fallback', async t => {
+  const { video, $, button, requests } = await bufferPlayer(t);
   video.currentTime = 750;
-  for (const cancel of [true, false]) {
+  for (const [status, length] of [[200,1000], [206,12], [206,64]]) {
     button.click();
     await tick();
-    assert.equal(requests.at(-1).Range, 'bytes=500-999');
-    requests.at(-1).finish(206, new Uint8Array(500));
+    assert.equal(requests.at(-1).range, 'bytes=0-63');
+    requests.at(-1).finish(new Uint8Array(length), status);
     await tick();
-    const prefix = requests.at(-1);
-    assert.equal(prefix.Range, 'bytes=0-499');
-    if (cancel) {
-      button.click();
-      assert.ok(prefix.aborted);
-    }
-    prefix.finish(206, new Uint8Array(499));
-    await tick();
-    assert.ok(hidden($('download-progress')));
+    assert.ok(hidden($('buffer-progress')) && !button.disabled);
     assert.match(video.src, /ID01.mp4$/);
   }
+  assert.equal(requests.length, 3);
+  assert.equal(video.currentTime, 750);
+});
+
+test('a fully buffered episode needs no extra request', async t => {
+  const {video, button, requests, $} = await bufferPlayer(t);
+  Object.defineProperty(video, 'buffered', {value:{length:1,start:()=>0,end:()=>video.duration}});
+  button.click();
+  await tick();
+  assert.equal(requests.length, 0);
+  assert.ok(hidden($('buffer-progress')));
 });
 
 test('Next puts the selected episode first before metadata and keeps it ahead of the outgoing checkpoint', async t => {
