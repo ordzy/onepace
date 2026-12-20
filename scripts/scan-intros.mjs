@@ -60,8 +60,8 @@ async function scan() {
   const catalog = JSON.parse(raw.replace(/^\uFEFF/, ''));
   const tracks = new Map();
   const id = ep => new URL(ep.url).pathname.split('/').pop().replace(/\.mp4$/i, '');
-  // Preserve chapter and frame timings measured directly from the RS, FI, PH, DR, ZO and WC videos.
-  const measured = ep => ep.intro && /^(?:RS|FI|PH|ZO|WC)\d{2}$|^DR0\d{1,2}$/.test(id(ep));
+  // Preserve chapter and frame timings measured directly from the RS, FI, PH, DR, ZO, WC and RE videos.
+  const measured = ep => ep.intro && /^(?:RS|FI|PH|ZO|WC|RE)\d{2}$|^DR0\d{1,2}$/.test(id(ep));
   const episodes = catalog.arcs.flatMap(a => a.episodes).filter(e => e.url && !measured(e));
   for (let i = 0; i < episodes.length; i += 6) {
     await Promise.all(episodes.slice(i, i + 6).map(async ep => {

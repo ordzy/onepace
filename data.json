@@ -5506,6 +5506,7 @@
                                           "anime":  "878-880",
                                           "still":  "/5rHdtwDnQJtwQnXTH6wc0iU7BwL.jpg",
                                           "manga":  "903-904",
+                                          "intro": {"start":0,"end":50.45},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Reverie/RE01.mp4"
                                       },
                                       {
@@ -5518,6 +5519,7 @@
                                           "anime":  "881-885",
                                           "still":  "/nfDB2SswJWW0q5u5y0Wi0IR1MrL.jpg",
                                           "manga":  "905-906",
+                                          "intro": {"start":0,"end":50.45},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Reverie/RE02.mp4"
                                       },
                                       {
@@ -5530,6 +5532,7 @@
                                           "anime":  "886-889",
                                           "still":  "/bRiYLmo4WPHFQ6mxlOfnx96YpFV.jpg",
                                           "manga":  "907-908",
+                                          "intro": {"start":0,"end":50.45},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Reverie/RE03.mp4"
                                       }
                                   ]
