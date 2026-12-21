@@ -855,6 +855,26 @@ app.addEventListener('keydown', event => {
 });
 
 /* ============ Episode overview modal ============ */
+function episodeDetails(arc, e) {
+  return `
+    <div class="ep-modal-hero">
+      ${episodeImage(arc, e, e.still ? 'ep-modal-poster episode-still' : 'ep-modal-poster')}
+      <div class="ep-modal-meta">
+        <div class="ep-modal-arc">${esc(arc.name)} · Episode ${String(e.ep).padStart(2, '0')}</div>
+        <h2 class="ep-modal-title">${esc(e.title || 'Episode ' + e.ep)}</h2>
+        <div class="ep-modal-lang">${e.lang} audio${e.filler ? ' · Filler' : ''}${e.alt ? ' · Alt' : ''}</div>
+      </div>
+    </div>
+    <div class="ep-modal-desc-label">Overview</div>
+    <div class="ep-modal-desc">${esc(e.description) || '<i>No synopsis available for this episode.</i>'}</div>
+    ${(e.anime || e.manga) ? `
+      <div class="ep-modal-desc-label">Adapts</div>
+      <div class="ep-modal-adapts">
+        ${e.anime ? `<div class="adapt-row"><span class="adapt-icon">🎬</span> Anime Episodes: <b>${esc(e.anime)}</b></div>` : ''}
+        ${e.manga ? `<div class="adapt-row"><span class="adapt-icon">📖</span> Manga Chapters: <b>${esc(e.manga)}</b></div>` : ''}
+      </div>` : ''}`;
+}
+
 function openEpisode(ep, lang) {
   const arc = state.currentArc;
   const e = arc.episodes.find(x => x.ep === Number(ep) && x.lang === lang);
@@ -869,23 +889,7 @@ function openEpisode(ep, lang) {
     `<span class="tag tag-${e.lang === 'Dub' ? 'dub' : 'sub'}">${e.lang}</span>`;
 
   let watched = watchedEpisodes().has(`${arc.season}:${e.ep}`);
-  modalBody.innerHTML = `
-    <div class="ep-modal-hero">
-      ${episodeImage(arc, e, e.still ? 'ep-modal-poster episode-still' : 'ep-modal-poster')}
-      <div class="ep-modal-meta">
-        <div class="ep-modal-arc">${esc(arc.name)} · Episode ${String(ep).padStart(2, '0')}</div>
-        <h2 class="ep-modal-title">${esc(e.title || 'Episode ' + e.ep)}</h2>
-        <div class="ep-modal-lang">${lang} audio${e.filler ? ' · Filler' : ''}${e.alt ? ' · Alt' : ''}</div>
-      </div>
-    </div>
-    <div class="ep-modal-desc-label">Overview</div>
-    <div class="ep-modal-desc">${esc(e.description) || '<i>No synopsis available for this episode.</i>'}</div>
-    ${(e.anime || e.manga) ? `
-      <div class="ep-modal-desc-label">Adapts</div>
-      <div class="ep-modal-adapts">
-        ${e.anime ? `<div class="adapt-row"><span class="adapt-icon">🎬</span> Anime Episodes: <b>${esc(e.anime)}</b></div>` : ''}
-        ${e.manga ? `<div class="adapt-row"><span class="adapt-icon">📖</span> Manga Chapters: <b>${esc(e.manga)}</b></div>` : ''}
-      </div>` : ''}
+  modalBody.innerHTML = `${episodeDetails(arc, e)}
     <div class="ep-modal-actions">
       ${episodeActions(e, 'playFromModal')}
       ${langBtns}
@@ -1003,6 +1007,7 @@ function openPlayer(startAt, retry = false) {
   overlay.classList.remove('hidden');
   overlay.classList.remove('controls-hidden');
   $('player-notices').appendChild($('sync-notices'));
+  hideOverview();
   setPlayerInfoVisible(false);
   const want = `#/watch/${state.currentArc.season}/${ep.ep}/${ep.lang}`;
   if (!location.hash.startsWith('#/watch/')) {
@@ -1138,6 +1143,7 @@ function updatePlayerUI() {
   $('player-error').classList.add('hidden');
   settingsMenu.classList.add('hidden');
   bufferEl.style.width = '0%';
+  updateProgressSections(0);
   setProgressUI(0);
   timeEl.textContent = '0:00 / 0:00';
   showLoading();
@@ -1183,6 +1189,7 @@ function closePlayer(navigate = true) {
   hideLoading();
   clearScrubPreviews();
   closeEpisodePicker();
+  hideOverview();
   saveProgress();
   flushProgress();
   clearTimeout(idleTimer);
@@ -1913,7 +1920,7 @@ function resetIdleTimer() {
   clearTimeout(idleTimer);
   if (video.paused || video.ended || !$('player-error').classList.contains('hidden') ||
       tooltipEl.classList.contains('visible') ||
-      !episodeMenu.classList.contains('hidden') || !settingsMenu.classList.contains('hidden')) return;
+      !overviewPanel.classList.contains('hidden') || !episodeMenu.classList.contains('hidden') || !settingsMenu.classList.contains('hidden')) return;
   idleTimer = setTimeout(() => {
     if (!video.paused && !video.ended) overlay.classList.add('controls-hidden');
   }, CONTROLS_IDLE_MS);
@@ -2115,6 +2122,7 @@ function closeEpisodePicker() {
 }
 
 episodeToggle.addEventListener('click', event => {
+  hideOverview();
   cancelAutoplay();
   if (!episodeMenu.classList.contains('hidden')) return closeEpisodePicker();
   clearTouchGesture();
@@ -2184,42 +2192,36 @@ function showPlayerInfo(ep, lang) {
   if (!playerInfo.classList.contains('showing')) piWasPlaying = !video.paused;
   settingsMenu.classList.add('hidden');
   video.pause();
-  const sibling = arc.episodes.find(x => x.ep === Number(ep) && x.lang !== lang);
+  renderPlayerInfo($('pi-body'), e);
+  setPlayerInfoVisible(true);
+}
+function renderPlayerInfo(body, e) {
+  const arc = state.currentArc;
+  const { ep, lang } = e;
+  const sibling = arc.episodes.find(x => x.ep === ep && x.lang !== lang);
   const langBtns = sibling ? `
     <button class="btn ${lang === 'Dub' ? 'btn-primary' : 'btn-secondary'}" onclick="switchPlayerInfo(${ep},'Dub')">Dub</button>
     <button class="btn ${lang === 'Sub' ? 'btn-primary' : 'btn-secondary'}" onclick="switchPlayerInfo(${ep},'Sub')">Sub</button>` :
     `<span class="tag tag-${e.lang === 'Dub' ? 'dub' : 'sub'}">${e.lang}</span>`;
-  $('pi-body').innerHTML = `
-    <div class="ep-modal-hero">
-      ${episodeImage(arc, e, e.still ? 'ep-modal-poster episode-still' : 'ep-modal-poster')}
-      <div class="ep-modal-meta">
-        <div class="ep-modal-arc">${esc(arc.name)} · Episode ${String(ep).padStart(2, '0')}</div>
-        <h2 class="ep-modal-title">${esc(e.title || 'Episode ' + e.ep)}</h2>
-        <div class="ep-modal-lang">${lang} audio${e.filler ? ' · Filler' : ''}${e.alt ? ' · Alt' : ''}</div>
-      </div>
-    </div>
-    <div class="ep-modal-desc-label">Overview</div>
-    <div class="ep-modal-desc">${esc(e.description) || '<i>No synopsis available for this episode.</i>'}</div>
-    ${(e.anime || e.manga) ? `
-      <div class="ep-modal-desc-label">Adapts</div>
-      <div class="ep-modal-adapts">
-        ${e.anime ? `<div class="adapt-row"><span class="adapt-icon">🎬</span> Anime Episodes: <b>${esc(e.anime)}</b></div>` : ''}
-        ${e.manga ? `<div class="adapt-row"><span class="adapt-icon">📖</span> Manga Chapters: <b>${esc(e.manga)}</b></div>` : ''}
-      </div>` : ''}
+  body.innerHTML = `${episodeDetails(arc, e)}
     <div class="ep-modal-actions">
       ${episodeActions(e, 'piPlay')}
       ${langBtns}
     </div>
   `;
-  setPlayerInfoVisible(true);
+  body.scrollTop = 0;
 }
-window.switchPlayerInfo = function (ep, lang) { showPlayerInfo(ep, lang); };
+window.switchPlayerInfo = function (ep, lang) {
+  const episode = state.currentArc.episodes.find(e => e.ep === ep && e.lang === lang);
+  if (episode) renderPlayerInfo(overviewPanel.classList.contains('hidden') ? $('pi-body') : $('overview-body'), episode);
+};
 function hidePlayerInfo() {
   setPlayerInfoVisible(false);
   $('player-overview').focus();
   if (piWasPlaying && !video.ended) startPlayback();
 }
 window.piPlay = function (ep, lang, resume = true) {
+  hideOverview();
   const active = state.playlist[state.index];
   if (resume && ep === active.ep && lang === active.lang) {
     setPlayerInfoVisible(false);
@@ -2234,12 +2236,45 @@ window.piPlay = function (ep, lang, resume = true) {
 };
 $('pi-close').addEventListener('click', hidePlayerInfo);
 playerInfo.addEventListener('click', (e) => { if (e.target === playerInfo) hidePlayerInfo(); });
-$('player-overview').addEventListener('click', () => {
-  const ep = state.playlist[state.index];
-  if (!ep) return;
-  if (playerInfo.classList.contains('showing')) hidePlayerInfo();
-  else showPlayerInfo(ep.ep, ep.lang);
+// Preview the current episode without interrupting playback or autoplay.
+const overviewWrap = $('overview-wrap');
+const overviewButton = $('player-overview');
+const overviewPanel = $('overview-panel');
+function showOverview() {
+  const episode = state.playlist[state.index];
+  if (!episode || !overviewPanel.classList.contains('hidden') ||
+      !episodeMenu.classList.contains('hidden') || playerInfo.classList.contains('showing')) return;
+  renderPlayerInfo($('overview-body'), episode);
+  overviewPanel.classList.remove('hidden');
+  overviewButton.setAttribute('aria-expanded', 'true');
+  showControls();
+}
+function hideOverview() {
+  if (overviewPanel.classList.contains('hidden')) return;
+  overviewPanel.classList.add('hidden');
+  overviewButton.setAttribute('aria-expanded', 'false');
+  resetIdleTimer();
+}
+function toggleOverview() {
+  if (overviewPanel.classList.contains('hidden')) showOverview();
+  else hideOverview();
+}
+overviewButton.addEventListener('pointerenter', event => {
+  if (event.pointerType === 'mouse') showOverview();
 });
+overviewWrap.addEventListener('pointerleave', event => {
+  if (event.pointerType === 'mouse') hideOverview();
+});
+overviewButton.addEventListener('click', event => {
+  // Mouse hover owns the panel. Touch and keyboard users toggle it instead.
+  if (event.pointerType !== 'mouse' && (event.detail === 0 || event.pointerType === 'touch' ||
+      event.pointerType === 'pen' || !window.matchMedia?.('(hover: hover)').matches)) toggleOverview();
+});
+for (const type of ['pointerdown', 'focusin']) {
+  document.addEventListener(type, event => {
+    if (!overviewWrap.contains(event.target)) hideOverview();
+  });
+}
 
 // Keep one projector for the player. Repaint paused video on resize, seek or settings changes.
 const ambientToggle = $('pref-ambilight');
@@ -3159,6 +3194,21 @@ const thumbnailEl = $('progress-thumbnail');
 const tooltipTime = $('progress-time');
 const timeEl = $('time');
 
+function updateProgressSections(duration) {
+  const episode = state.playlist[state.index];
+  function mark(element, start, end) {
+    const valid = Number.isFinite(duration) && Number.isFinite(start) && Number.isFinite(end) &&
+      start >= 0 && start < end && end <= duration;
+    element.classList.toggle('hidden', !valid);
+    if (!valid) return;
+    element.style.left = (start / duration * 100) + '%';
+    element.style.width = ((end - start) / duration * 100) + '%';
+  }
+  mark($('progress-intro'), episode?.intro?.start, episode?.intro?.end);
+  mark($('progress-outro'), episode?.outroStart, duration);
+}
+video.addEventListener('durationchange', () => updateProgressSections(video.duration));
+
 let scrubPreviews;
 
 // The generator mirrors each video key under previews/ and publishes the manifest last.
@@ -3346,6 +3396,7 @@ video.addEventListener('error', () => {
 });
 video.addEventListener('loadedmetadata', () => {
   if (overlay.classList.contains('hidden')) return;
+  updateProgressSections(video.duration);
   // Even the last few seconds are valid when recovering an active stream.
   const resumeBefore = mediaAttempt.recovered ? video.duration : video.duration - 5;
   if (state.startAt > 0 && state.startAt < resumeBefore) video.currentTime = state.startAt;
@@ -3540,6 +3591,12 @@ document.addEventListener('keydown', (e) => {
   }
   if (dialog?.classList.contains('modal') && e.key !== 'Escape') return;
   if (e.key === 'Escape') {
+    if (!overviewPanel.classList.contains('hidden')) {
+      e.preventDefault();
+      if (overviewPanel.contains(document.activeElement)) overviewButton.focus({ preventScroll: true });
+      hideOverview();
+      return;
+    }
     if ($('watch-more')?.getAttribute('aria-expanded') === 'true') {
       setWatchMenu(false);
       $('watch-more').focus();
@@ -3613,7 +3670,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'p') { e.preventDefault(); togglePiP(); return; }
   if (e.key === 'c' || e.key === 'C') {
     e.preventDefault();
-    $('player-overview').click();
+    if (playerInfo.classList.contains('showing')) hidePlayerInfo();
+    else if (!e.repeat) toggleOverview();
     return;
   }
   if (e.target === progress && ['Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key)) {

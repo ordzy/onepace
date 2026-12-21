@@ -237,9 +237,14 @@
             <div id="episode-preview" class="episode-preview hidden" aria-live="polite"></div>
           </div>
         </div>
-        <button id="player-overview" class="badge-btn" title="Episode overview (C)">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M11 17h2v-6h-2v6zm1-15C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm0 18c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8zm-1-11h2V7h-2v2z"/></svg>
-        </button>
+        <div id="overview-wrap">
+          <button id="player-overview" class="badge-btn" aria-label="Episode overview" aria-keyshortcuts="C" aria-controls="overview-panel" aria-expanded="false">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M11 17h2v-6h-2v6zm1-15C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm0 18c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8zm-1-11h2V7h-2v2z"/></svg>
+          </button>
+          <div id="overview-panel" class="hidden">
+            <section id="overview-body" aria-label="Episode overview"></section>
+          </div>
+        </div>
         <button id="player-subs" class="badge-btn hidden" title="Switch language"></button>
       </div>
     </div>
@@ -296,6 +301,8 @@
         <div class="progress-buffer" id="progress-buffer"></div>
         <div class="progress-buffer" id="buffer-ahead"></div>
         <div class="progress-played" id="progress-played"></div>
+        <div class="progress-section hidden" id="progress-intro" aria-hidden="true"></div>
+        <div class="progress-section hidden" id="progress-outro" aria-hidden="true"></div>
         <div class="progress-handle" id="progress-handle"></div>
         <div class="progress-tooltip" id="progress-tooltip" aria-hidden="true">
           <canvas id="progress-thumbnail" class="hidden" width="180" height="102"></canvas>

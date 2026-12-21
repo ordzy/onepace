@@ -854,7 +854,8 @@ select.cols-select {
 #player-episodes .ico { width: 16px; height: 16px; }
 #player-episodes[aria-expanded="true"] { background: rgba(255,255,255,.16); }
 #player-episodes[aria-expanded="true"] .episode-chevron { transform: rotate(180deg); }
-.player-topbar:has(#player-episodes[aria-expanded="true"]) { z-index: 8; }
+.player-topbar:has(#player-episodes[aria-expanded="true"]),
+.player-topbar:has(#player-overview[aria-expanded="true"]) { z-index: 8; }
 /* Dismiss the picker without passing taps through to the video. */
 .player-topbar:has(#player-episodes[aria-expanded="true"])::before {
   content: ''; position: fixed; inset: 0; z-index: -1; cursor: default;
@@ -984,7 +985,30 @@ select.cols-select {
 }
 .speed-badge-icon { width: 16px; height: 16px; fill: currentColor; }
 
-/* In-player episode overview */
+/* The padding bridges the pointer path between the icon and its scrollable panel. */
+#overview-panel {
+  position: absolute; top: 100%; right: 0; padding-top: 10px;
+  width: min(410px, 100vw - 2 * var(--player-edge));
+}
+#overview-body {
+  max-height: calc(100dvh - 96px - env(safe-area-inset-top));
+  overflow: auto; overscroll-behavior: contain; padding: 16px;
+  background: rgba(12,13,18,.97); border: 1px solid var(--border-hover);
+  border-radius: 14px; box-shadow: var(--shadow-lg);
+}
+#overview-body .ep-modal-hero {
+  flex-direction: row; align-items: center; gap: 12px; padding: 0; margin: 0;
+}
+#overview-body .ep-modal-poster { width: 18%; }
+#overview-body .episode-still { width: 34%; }
+#overview-body .ep-modal-title { font-size: 16px; }
+#overview-body .ep-modal-desc-label { margin: 14px 0 6px; }
+#overview-body .ep-modal-desc { line-height: 1.5; }
+#overview-body .adapt-row { padding: 6px 8px; }
+#overview-body .ep-modal-actions { gap: 6px; margin-top: 14px; }
+#overview-body .btn { padding: 8px 12px; }
+
+/* Resume prompt for another episode */
 .player-info {
   position: absolute; inset: 0; z-index: 8;
   display: flex; align-items: center; justify-content: center;
@@ -1048,7 +1072,11 @@ select.cols-select {
   background: linear-gradient(90deg, var(--blue), #d42127);
   width: 0%; transition: height .15s;
 }
-.player-progress:hover .progress-played { height: 5px; }
+.progress-section {
+  position: absolute; height: 3px; border-radius: 2px; background: #ffd43b;
+  pointer-events: none; transition: height .15s;
+}
+.player-progress:hover :is(.progress-played, .progress-section) { height: 5px; }
 .progress-handle {
   position: absolute;
   width: 14px; height: 14px; border-radius: 50%;
@@ -1147,12 +1175,12 @@ select.cols-select {
 .volume-wrap:hover .vol-pct { opacity: 1; }
 
 /* Settings menu */
-/* Keep the picture clear behind the open settings panel. */
-.player-overlay:has(#settings-menu:not(.hidden)) :is(.player-topbar, .player-controls) {
+/* Keep the picture clear while reading player panels. */
+.player-overlay:has(#settings-menu:not(.hidden), #player-overview[aria-expanded="true"]) :is(.player-topbar, .player-controls) {
   background: none;
   text-shadow: 0 1px 4px #000;
 }
-.player-overlay:has(#settings-menu:not(.hidden)) .ctrl-btn svg { filter: drop-shadow(0 1px 2px #000); }
+.player-overlay:has(#settings-menu:not(.hidden), #player-overview[aria-expanded="true"]) .ctrl-btn svg { filter: drop-shadow(0 1px 2px #000); }
 .player-controls:has(#settings-menu:not(.hidden)) { z-index: 8; }
 .settings-wrap { -webkit-tap-highlight-color: transparent; }
 .settings-menu {

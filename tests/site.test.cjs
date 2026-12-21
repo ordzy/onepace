@@ -209,7 +209,7 @@ test('bad routes recover and browser Back stops playback after multiple episodes
   assert.ok($('arc-grid'));
 });
 
-test('deep link resumes once, overview resumes in place, settings stay consistent', async t => {
+test('deep link resumes once, overview leaves playback running, settings stay consistent', async t => {
   const { w, video, emit, $, doc, key } = await site(t, '#/watch/24/1/Dub', w => {
     w.localStorage.setItem('onepace.continueWatching.guest', JSON.stringify({
       '24:1:Dub': { season: 24, ep: 1, lang: 'Dub', time: 123, duration: 1500 }
@@ -217,10 +217,12 @@ test('deep link resumes once, overview resumes in place, settings stay consisten
   });
   emit('loadedmetadata');
   assert.equal(video.currentTime, 123);
-  $('player-overview').click();
-  assert.equal($('player-info').inert, false);
-  assert.ok(video.paused);
-  w.piPlay(1, 'Dub');
+  key('c');
+  assert.ok(!hidden($('overview-panel')));
+  assert.match($('overview-body').textContent, /Resume at 2:03/);
+  assert.ok(!video.paused);
+  key('Escape');
+  assert.ok(hidden($('overview-panel')) && !hidden($('player-overlay')));
   assert.equal(video.currentTime, 123);
   assert.ok(!video.paused);
   $('btn-settings').click();
@@ -235,6 +237,79 @@ test('deep link resumes once, overview resumes in place, settings stay consisten
   assert.equal(video.currentTime, 7.5);
   $('btn-skip-intro').click();
   assert.equal(video.currentTime, 150);
+});
+
+test('hovering the info button shows full details without the modal, dimming, or interrupting autoplay', async t => {
+  const { w, doc, $, video, emit } = await site(t, '#/watch/24/1/Dub');
+  const style = doc.createElement('style');
+  style.textContent = read('styles.css');
+  doc.head.append(style);
+  const button = $('player-overview'), panel = $('overview-panel');
+  const pointer = (target, type, pointerType = 'mouse') =>
+    target.dispatchEvent(Object.assign(new w.Event(type, { bubbles: type === 'pointerdown' || type === 'click' }), { pointerType }));
+  emit('loadedmetadata');
+  pointer(button, 'pointerenter');
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  assert.ok(!hidden(panel) && $('player-info').inert && !video.paused);
+  const ep = catalog.arcs.find(arc => arc.season === 24).episodes[0];
+  for (const detail of [ep.title, ep.description, 'Dub audio', ep.anime, ep.manga]) {
+    assert.ok(panel.textContent.includes(detail), detail);
+  }
+  assert.ok(panel.querySelector('img'));
+  for (const selector of ['.player-topbar', '.player-controls']) {
+    assert.ok(!w.getComputedStyle(doc.querySelector(selector)).backgroundImage.includes('gradient'));
+  }
+  pointer(button, 'click');
+  pointer(button, 'pointerleave');
+  assert.ok(!hidden(panel));
+  video.currentTime = 1496;
+  emit('timeupdate');
+  assert.ok(!hidden($('autoplay')));
+  pointer($('overview-wrap'), 'pointerleave');
+  assert.ok(hidden(panel));
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  pointer(button, 'click');
+  assert.ok(hidden(panel));
+  video.pause();
+  pointer(button, 'click', 'touch');
+  assert.ok(!hidden(panel) && video.paused);
+  pointer(video, 'pointerdown', 'touch');
+  assert.ok(hidden(panel) && video.paused);
+  pointer(button, 'pointerenter');
+  w.playIndex(1);
+  assert.ok(hidden(panel));
+});
+
+test('yellow scrubber sections track intro and outro timing across duration and episode changes', async t => {
+  const { w, $, video, emit, pointer } = await site(t, '#/watch/29/1/Dub', w => {
+    w.localStorage.setItem('onepace.intro', 'off');
+  });
+  const intro = $('progress-intro'), outro = $('progress-outro');
+  function range(node, start, end) {
+    assert.ok(!hidden(node));
+    assert.ok(Math.abs(parseFloat(node.style.left) * video.duration / 100 - start) < 0.001);
+    assert.ok(Math.abs(parseFloat(node.style.width) * video.duration / 100 - (end - start)) < 0.001);
+  }
+  assert.ok(hidden(intro) && hidden(outro));
+  Object.defineProperty(video, 'duration', { value: 1865.13 });
+  emit('loadedmetadata');
+  range(intro, 0, 113.213);
+  range(outro, 1775.7, video.duration);
+  Object.defineProperty(video, 'duration', { value: 1500 });
+  emit('durationchange');
+  range(intro, 0, 113.213);
+  assert.ok(hidden(outro));
+  w.playEpisode(24, 1, 'Dub');
+  assert.ok(hidden(intro) && hidden(outro));
+  emit('loadedmetadata');
+  pointer('pointerdown', 100);
+  pointer('pointerup', 100);
+  range(intro, 63.5, 212);
+  assert.ok(hidden(outro));
+  assert.equal(video.currentTime, 100);
+  Object.defineProperty(video, 'duration', { value: NaN });
+  emit('durationchange');
+  assert.ok(hidden(intro) && hidden(outro));
 });
 
 test('scrubbing commits once and never saves a canceled position', async t => {
