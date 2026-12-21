@@ -285,6 +285,12 @@ test('yellow scrubber sections track intro and outro timing across duration and 
     w.localStorage.setItem('onepace.intro', 'off');
   });
   const intro = $('progress-intro'), outro = $('progress-outro');
+  // The track layers paint in DOM order, so played progress covers both markers.
+  const layers = [...$('player-progress').children];
+  for (const marker of [intro, outro]) {
+    assert.ok(layers.indexOf($('buffer-ahead')) < layers.indexOf(marker));
+    assert.ok(layers.indexOf(marker) < layers.indexOf($('progress-played')));
+  }
   function range(node, start, end) {
     assert.ok(!hidden(node));
     assert.ok(Math.abs(parseFloat(node.style.left) * video.duration / 100 - start) < 0.001);
