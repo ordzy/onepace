@@ -363,6 +363,9 @@ test('AniList only sends credited progress after 97.5% and ignores drag previews
   pointer('pointercancel', 1499);
   await tick();
   assert.deepEqual(writes, []);
+  const player = $('player-overlay');
+  player.classList.add('controls-hidden');
+  Object.defineProperty(w.document, 'fullscreenElement', { configurable: true, value: player });
   video.currentTime = 1462.5;
   emit('timeupdate');
   await tick();
@@ -371,6 +374,9 @@ test('AniList only sends credited progress after 97.5% and ignores drag previews
   assert.deepEqual(writes, [423]);
   assert.match($('sync-notices').lastChild.innerText, /Synced episode 423/);
   assert.equal($('sync-notices').parentNode, $('autoplay').parentNode);
+  assert.ok(player.classList.contains('controls-hidden'));
+  assert.equal($('toast-container').parentNode, w.document.body);
+  delete w.document.fullscreenElement;
   w.closePlayer(false);
   assert.equal($('sync-notices').parentNode, w.document.body);
 });

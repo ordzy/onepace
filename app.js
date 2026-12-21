@@ -3874,9 +3874,9 @@ async function drainAniListQueue(queue) {
 function showToast(msg, target = 'toast-container') {
   const container = $(target);
   if (!container) return;
-  moveToastContainer();
+  if (target === 'toast-container') moveToastContainer();
   const t = document.createElement('div');
-  t.style.cssText = 'background: var(--blue); color: var(--bg); padding: 12px 20px; border-radius: 8px; font-weight: 600; font-size: 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.5); backdrop-filter: blur(8px); transition: opacity 0.3s ease;';
+  t.className = 'toast';
   t.innerText = msg;
   container.appendChild(t);
   setTimeout(() => {

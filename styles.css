@@ -59,6 +59,14 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
   display: flex; flex-direction: column; gap: 12px; pointer-events: none;
   max-width: min(440px, 100% - 2 * var(--gutter)); overflow-wrap: anywhere;
 }
+/* Keep notifications opaque so they never need to filter the playing video. */
+.toast {
+  background: var(--blue); color: var(--bg);
+  padding: 12px 20px; border-radius: 8px;
+  font-weight: 600; font-size: 14px;
+  box-shadow: 0 4px 12px rgba(0,0,0,.5);
+  transition: opacity .3s ease;
+}
 
 .hidden { display: none !important; }
 
