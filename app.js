@@ -197,6 +197,15 @@ function availabilityLabel(arc) {
 }
 
 /* ============ Continue watching persistence ============ */
+// Wano 5–30 used to be labeled Sub. Keep the original Supabase row key
+// so old and new clients share a checkpoint, and use Dub in the player.
+function wasMislabeledWano(season, ep) {
+  return Number(season) === 35 && ep >= 5 && ep <= 30;
+}
+function catalogAudio(season, ep, lang) {
+  return lang === 'Sub' && wasMislabeledWano(season, ep) ? 'Dub' : lang;
+}
+
 function progressStorageKey() {
   return currentUser ? CW_KEY + '.' + currentUser.id : CW_KEY + '.guest';
 }
@@ -221,7 +230,9 @@ function getCW() {
         item.legacy = true;
         item.pending = false;
       }
-      map[id] = item;
+      item.lang = catalogAudio(item.season, item.ep, item.lang);
+      const canonicalId = cwKey(item.season, item.ep, item.lang);
+      if (!map[canonicalId] || item.lastWatched >= map[canonicalId].lastWatched) map[canonicalId] = item;
     }
     if (!saved) {
       setCW(map);
@@ -1292,7 +1303,8 @@ function scheduleProgress() {
 }
 
 async function writeCheckpoint(userId, item) {
-  const key = { user_id: userId, season: item.season, ep: item.ep, lang: item.lang };
+  const lang = wasMislabeledWano(item.season, item.ep) ? 'Sub' : item.lang;
+  const key = { user_id: userId, season: item.season, ep: item.ep, lang };
   const updatedAt = new Date(item.lastWatched).toISOString();
   const table = supabaseClient.from('user_progress');
   async function confirmChange(query) {
@@ -1803,7 +1815,8 @@ function router() {
   if (h === '#/settings') history.replaceState(null, '', '#/');
   const watch = /^#\/watch\/(\d+)\/(\d+)\/(Dub|Sub)$/.exec(h);
   if (watch) {
-    const [, season, number, lang] = watch;
+    const [, season, number, requestedLang] = watch;
+    const lang = catalogAudio(season, number, requestedLang);
     const arc = state.data.arcs.find(a => a.season === Number(season));
     if (arc?.availability === 'checking') {
       arc.probe.then(() => { if (location.hash === h) router(); });
@@ -3909,7 +3922,8 @@ async function syncProgressFromDB() {
   const remoteKeys = new Set();
   for (const row of rows) {
     if (row.lang !== 'Dub' && row.lang !== 'Sub') continue;
-    const key = cwKey(row.season, row.ep, row.lang);
+    const lang = catalogAudio(row.season, row.ep, row.lang);
+    const key = cwKey(row.season, row.ep, lang);
     remoteKeys.add(key);
     const local = map[key];
     const lastWatched = Date.parse(row.updated_at) || 0;
@@ -3918,7 +3932,7 @@ async function syncProgressFromDB() {
     if (local && (local.lastWatched > lastWatched ||
         (local.pending && local.lastWatched === lastWatched))) continue;
     const arc = state.data.arcs.find(a => a.season === Number(row.season));
-    const ep = arc?.episodes.find(e => e.ep === Number(row.ep) && e.lang === row.lang);
+    const ep = arc?.episodes.find(e => e.ep === Number(row.ep) && e.lang === lang);
     if (!ep || row.time == null || !Number.isFinite(Number(row.time)) || row.time < 0) continue;
     const duration = Number(row.duration) || local?.duration ||
       (Number(row.time) > 1 ? ep.duration : null) || null;

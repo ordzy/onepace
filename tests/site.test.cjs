@@ -1318,6 +1318,58 @@ test('English dub subtitles load on demand, follow the source, and ignore stale 
   assert.equal(video.querySelector('track'), null);
 });
 
+function enableWano(w) {
+  const original = w.fetch;
+  w.fetch = (url, opts) => opts?.method === 'HEAD' && url.endsWith('/Wano/WA01.mp4')
+    ? {ok:true, status:200} : original(url, opts);
+}
+
+test('Wano exposes English captions across the whole playlist and resumes old Sub bookmarks', async t => {
+  const { w, $, video, emit } = await site(t, '#/watch/35/5/Sub', w => {
+    enableWano(w);
+    w.localStorage.setItem('onepace.continueWatching.guest', JSON.stringify({
+      '35:5:Sub': {season:35,ep:5,lang:'Sub',time:345,duration:1500}
+    }));
+  });
+  assert.equal(w.location.hash, '#/watch/35/5/Dub');
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 345);
+  $('btn-settings').click();
+  assert.ok(!hidden($('settings-menu')) && !hidden($('caption-options')));
+  $('english-captions').click();
+  const arc = catalog.arcs.find(a => a.name === 'Wano');
+  for (const [index, episode] of arc.episodes.entries()) {
+    assert.equal(episode.lang, 'Dub');
+    w.playIndex(index);
+    assert.ok(!hidden($('caption-options')));
+    assert.equal(video.querySelector('track').src,
+      'https://one-pace.s3.us-east-2.amazonaws.com/subtitles/Wano/WA' +
+      String(episode.ep).padStart(2, '0') + '.en.vtt');
+  }
+});
+
+test('Wano progress shares the original Supabase checkpoint across language label corrections', async t => {
+  const db = syncBackend();
+  const key = 'shared/35/30/Sub';
+  db.rows.set(key, {user_id:'shared',season:35,ep:30,lang:'Sub',time:222,updated_at:new Date(1000).toISOString()});
+  const { w, video, emit } = await site(t, '#/arc/35', w => { enableWano(w); db.connect(w); });
+  await w.syncProgressFromDB();
+  assert.equal(w.getCW()['35:30:Dub'].time, 222);
+  w.playEpisode(35, 30, 'Dub', true);
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 222);
+  emit('playing');
+  await tick();
+  video.currentTime = 456;
+  emit('seeked');
+  await w.flushProgress();
+  assert.equal(db.rows.get(key).time, 456);
+  assert.ok(!db.rows.has('shared/35/30/Dub'));
+  w.removeCW(35, 30, 'Dub');
+  await tick();
+  assert.ok(!db.rows.has(key));
+});
+
 test('subtitle appearance updates live, persists and resets without restarting playback', async t => {
   const { w, doc, $, video } = await site(t, '#/watch/24/1/Dub');
   $('english-captions').click();
