@@ -239,7 +239,7 @@ test('deep link resumes once, overview leaves playback running, settings stay co
   assert.equal(video.currentTime, 150);
 });
 
-test('hovering the info button shows full details without the modal, dimming, or interrupting autoplay', async t => {
+test('hovering the info button shows full details while preserving the vignette and autoplay', async t => {
   const { w, doc, $, video, emit } = await site(t, '#/watch/24/1/Dub');
   const style = doc.createElement('style');
   style.textContent = read('styles.css');
@@ -257,7 +257,7 @@ test('hovering the info button shows full details without the modal, dimming, or
   }
   assert.ok(panel.querySelector('img'));
   for (const selector of ['.player-topbar', '.player-controls']) {
-    assert.ok(!w.getComputedStyle(doc.querySelector(selector)).backgroundImage.includes('gradient'));
+    assert.ok(w.getComputedStyle(doc.querySelector(selector)).backgroundImage.includes('gradient'));
   }
   pointer(button, 'click');
   pointer(button, 'pointerleave');

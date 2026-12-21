@@ -1175,12 +1175,12 @@ select.cols-select {
 .volume-wrap:hover .vol-pct { opacity: 1; }
 
 /* Settings menu */
-/* Keep the picture clear while reading player panels. */
-.player-overlay:has(#settings-menu:not(.hidden), #player-overview[aria-expanded="true"]) :is(.player-topbar, .player-controls) {
+/* Keep the picture clear behind the open settings panel. */
+.player-overlay:has(#settings-menu:not(.hidden)) :is(.player-topbar, .player-controls) {
   background: none;
   text-shadow: 0 1px 4px #000;
 }
-.player-overlay:has(#settings-menu:not(.hidden), #player-overview[aria-expanded="true"]) .ctrl-btn svg { filter: drop-shadow(0 1px 2px #000); }
+.player-overlay:has(#settings-menu:not(.hidden)) .ctrl-btn svg { filter: drop-shadow(0 1px 2px #000); }
 .player-controls:has(#settings-menu:not(.hidden)) { z-index: 8; }
 .settings-wrap { -webkit-tap-highlight-color: transparent; }
 .settings-menu {
