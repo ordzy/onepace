@@ -1,1 +1,1 @@
-const ONE_PACE_VERSION = 'v95';
+const ONE_PACE_VERSION = 'v96';

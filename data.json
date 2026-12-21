@@ -5565,6 +5565,7 @@
                                           "anime":  "892-894",
                                           "still":  "/yAWoSTptZ4tzJyJ61RWmiwMj0di.jpg",
                                           "manga":  "909-911",
+                                          "intro": {"start":0,"end":101.55},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA02.mp4"
                                       },
                                       {
@@ -5577,6 +5578,7 @@
                                           "anime":  "894, 897",
                                           "still":  "/uyYBiKj27f3daAOwQaisJFJMLmG.jpg",
                                           "manga":  "911-912",
+                                          "intro": {"start":0,"end":101.55},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA03.mp4"
                                       },
                                       {
@@ -5589,6 +5591,7 @@
                                           "anime":  "898-899",
                                           "still":  "/xhtajD1WlsoRSdie4L7zAsGVNMH.jpg",
                                           "manga":  "913",
+                                          "intro": {"start":0,"end":101.55},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA04.mp4"
                                       },
                                       {
@@ -5601,6 +5604,7 @@
                                           "anime":  "900-902",
                                           "still":  "/gYPT2TFYdCI7yHj4G9MX0m9Sv3D.jpg",
                                           "manga":  "914-915",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA05.mp4"
                                       },
                                       {
@@ -5613,6 +5617,7 @@
                                           "anime":  "902-903",
                                           "still":  "/fByoZmOPG7HMxnkLX3s3gLeV0J2.jpg",
                                           "manga":  "915-916",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA06.mp4"
                                       },
                                       {
@@ -5625,6 +5630,7 @@
                                           "anime":  "904-905",
                                           "still":  "/tnPn9gFjKe9NI77031sRUrTjBQC.jpg",
                                           "manga":  "916-917",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA07.mp4"
                                       },
                                       {
@@ -5637,6 +5643,7 @@
                                           "anime":  "906, 908-909",
                                           "still":  "/dlFKE79ciDz7cIVPqF3Ob80hgVb.jpg",
                                           "manga":  "918-919",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA08.mp4"
                                       },
                                       {
@@ -5649,6 +5656,7 @@
                                           "anime":  "909-911",
                                           "still":  "/AkjynR0Ir9nSrXebKBGCExP9w30.jpg",
                                           "manga":  "919-920",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA09.mp4"
                                       },
                                       {
@@ -5661,6 +5669,7 @@
                                           "anime":  "911-913",
                                           "still":  "/c6CeZlVwaZYhpPQQdiRsGLS62f4.jpg",
                                           "manga":  "921-922",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA10.mp4"
                                       },
                                       {
@@ -5673,6 +5682,7 @@
                                           "anime":  "914-915",
                                           "still":  "/7dsa47bLwGj3ZZtTxVa9WFvyGpW.jpg",
                                           "manga":  "922-923",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA11.mp4"
                                       },
                                       {
@@ -5685,6 +5695,7 @@
                                           "anime":  "916",
                                           "still":  "/2Kh2oUZgyDEVV0JMY74R5hjjFBR.jpg",
                                           "manga":  "924",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA12.mp4"
                                       },
                                       {
@@ -5697,6 +5708,7 @@
                                           "anime":  "917-919, 924",
                                           "still":  "/aP5MQoS8kZ6mnZeGa1xozn2dqa5.jpg",
                                           "manga":  "925-926",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA13.mp4"
                                       },
                                       {
@@ -5709,6 +5721,7 @@
                                           "anime":  "919-922",
                                           "still":  "/MXkYg2Mpj7rWe7SQzZwFZo7TBL.jpg",
                                           "manga":  "926-927",
+                                          "intro": {"start":224.21,"end":344.16},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA14.mp4"
                                       },
                                       {
@@ -5721,6 +5734,7 @@
                                           "anime":  "921-923",
                                           "still":  "/klsimcrDXVKayoLTmDYN1Fz80k8.jpg",
                                           "manga":  "928-930",
+                                          "intro": {"start":127.62,"end":247.57},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA15.mp4"
                                       },
                                       {
@@ -5733,6 +5747,7 @@
                                           "anime":  "923-926",
                                           "still":  "/qNFNVy3tLJMZHVsV3tkwVMvC4ub.jpg",
                                           "manga":  "930-931",
+                                          "intro": {"start":100.83,"end":220.78},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA16.mp4"
                                       },
                                       {
@@ -5745,6 +5760,7 @@
                                           "anime":  "926-928",
                                           "still":  "/1woqEmiQvpjFzw7xfQLKrqL7zlN.jpg",
                                           "manga":  "932-933",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA17.mp4"
                                       },
                                       {
@@ -5757,6 +5773,7 @@
                                           "anime":  "929-931",
                                           "still":  "/ykw62kzzjNxPcE0MZzaB9xVI7GC.jpg",
                                           "manga":  "934-935",
+                                          "intro": {"start":28.92,"end":148.87},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA18.mp4"
                                       },
                                       {
@@ -5769,6 +5786,7 @@
                                           "anime":  "931-934",
                                           "still":  "/5e0bJPpOwn6Ns2l4EHHePlWKEFX.jpg",
                                           "manga":  "936-938",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA19.mp4"
                                       },
                                       {
@@ -5781,6 +5799,7 @@
                                           "anime":  "934-937",
                                           "still":  "/fzG7wdbE8QpxaK04NPnhKQndIff.jpg",
                                           "manga":  "938-939",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA20.mp4"
                                       },
                                       {
@@ -5793,6 +5812,7 @@
                                           "anime":  "936-938",
                                           "still":  "/4LHAkUa4FGsh0RnioGOzmH9PBZD.jpg",
                                           "manga":  "940-941",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA21.mp4"
                                       },
                                       {
@@ -5805,6 +5825,7 @@
                                           "anime":  "939-940",
                                           "still":  "/pIiiywIpxND6AoMJf72WsOgJsJJ.jpg",
                                           "manga":  "941-943",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA22.mp4"
                                       },
                                       {
@@ -5817,6 +5838,7 @@
                                           "anime":  "941-943",
                                           "still":  "/hOicB2ouzf92EPBLrQL6OV3LEUX.jpg",
                                           "manga":  "943-944",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA23.mp4"
                                       },
                                       {
@@ -5829,6 +5851,7 @@
                                           "anime":  "942-944",
                                           "still":  "/fXE5J6mguFlBEtu0Kgsi0wo9Laj.jpg",
                                           "manga":  "945",
+                                          "intro": {"start":0,"end":119.95},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA24.mp4"
                                       },
                                       {
@@ -5841,6 +5864,7 @@
                                           "anime":  "945-947",
                                           "still":  "/iXjUs3PW15kcSTYqtcnnyacRHp2.jpg",
                                           "manga":  "946-947",
+                                          "intro": {"start":0,"end":120.8},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA25.mp4"
                                       },
                                       {
@@ -5853,6 +5877,7 @@
                                           "anime":  "947-949",
                                           "still":  "/8r6XwRXgUYKXxhT7INHVdL8vlny.jpg",
                                           "manga":  "948-949",
+                                          "intro": {"start":0,"end":120.8},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA26.mp4"
                                       },
                                       {
@@ -5865,6 +5890,7 @@
                                           "anime":  "950-951",
                                           "still":  "/iRmDz8gEc2uWHkgsG2NNtx1tvmu.jpg",
                                           "manga":  "950-951",
+                                          "intro": {"start":112.88,"end":233.68},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA27.mp4"
                                       },
                                       {
@@ -5877,6 +5903,7 @@
                                           "anime":  "952-953",
                                           "still":  "/zHfNNlSYNi4pFrkNjG5cwKOe1Rb.jpg",
                                           "manga":  "952-953",
+                                          "intro": {"start":0,"end":120.8},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA28.mp4"
                                       },
                                       {
@@ -5889,6 +5916,7 @@
                                           "anime":  "954-955",
                                           "still":  "/7kJZW6OAb9n7Kj3kFNcQUJFzzf4.jpg",
                                           "manga":  "953-954",
+                                          "intro": {"start":0,"end":120.8},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA29.mp4"
                                       },
                                       {
@@ -5901,6 +5929,7 @@
                                           "anime":  "955-956",
                                           "still":  "/n12oS3G4Dycdb7NPjw9lY5IMmCC.jpg",
                                           "manga":  "954-955",
+                                          "intro": {"start":56.75,"end":177.55},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA30.mp4"
                                       },
                                       {
@@ -6021,6 +6050,7 @@
                                           "anime":  "971-975",
                                           "still":  "/fsfjNuJ9nqy70MabMPbTrr3ymaA.jpg",
                                           "manga":  "970-972",
+                                          "intro": {"start":0,"end":91.883},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA40.mp4"
                                       },
                                       {
@@ -6033,6 +6063,7 @@
                                           "anime":  "975-977",
                                           "still":  "/fCp3zxg6bylVYJm3VwVQVXoI84J.jpg",
                                           "manga":  "972-974",
+                                          "intro": {"start":119.31,"end":211.36},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA41.mp4"
                                       },
                                       {
@@ -6045,6 +6076,7 @@
                                           "anime":  "978-980",
                                           "still":  "/tiMjDxVKMzO3uyjrljfaroMExlk.jpg",
                                           "manga":  "975-976",
+                                          "intro": {"start":0,"end":91.86},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA42.mp4"
                                       },
                                       {
@@ -6057,6 +6089,7 @@
                                           "anime":  "981-982",
                                           "still":  "/8IuJfc8xU2p8DcuKCSLizFkhhnM.jpg",
                                           "manga":  "977-978",
+                                          "intro": {"start":0,"end":91.88},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA43.mp4"
                                       },
                                       {
@@ -6069,6 +6102,7 @@
                                           "anime":  "983-985",
                                           "still":  "/hjTXR0pClFcotuy48O0SDcuPG5I.jpg",
                                           "manga":  "978-979",
+                                          "intro": {"start":142.87,"end":234.55},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA44.mp4"
                                       },
                                       {
@@ -6081,6 +6115,7 @@
                                           "anime":  "985-988",
                                           "still":  "/heiqX65tRujxBrSdRvIVklzChQD.jpg",
                                           "manga":  "980-981",
+                                          "intro": {"start":33.85,"end":125.73},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA45.mp4"
                                       },
                                       {
@@ -6093,6 +6128,7 @@
                                           "anime":  "988-991",
                                           "still":  "/h44212Z9YHDMSY8zqTnGLG0BssC.jpg",
                                           "manga":  "982-983",
+                                          "intro": {"start":0,"end":91.86},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA46.mp4"
                                       },
                                       {
@@ -6105,6 +6141,7 @@
                                           "anime":  "991-994",
                                           "still":  "/ivvOEIiioeuHcEkiIjzhCu7KUas.jpg",
                                           "manga":  "984-985",
+                                          "intro": {"start":0,"end":91.88},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA47.mp4"
                                       },
                                       {
@@ -6117,6 +6154,7 @@
                                           "anime":  "994-997",
                                           "still":  "/acxuYCOxSUi2z4sDqLCJb9EyTP9.jpg",
                                           "manga":  "986-987",
+                                          "intro": {"start":0,"end":91.88},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA48.mp4"
                                       },
                                       {
@@ -6129,6 +6167,7 @@
                                           "anime":  "997-1000",
                                           "still":  "/d9Ir8DI2cI70EWKS77G80Xgm6K1.jpg",
                                           "manga":  "988-989",
+                                          "intro": {"start":0,"end":91.88},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA49.mp4"
                                       },
                                       {
@@ -6141,6 +6180,7 @@
                                           "anime":  "1001-1003",
                                           "still":  "/tvHkSTela9Says3Chicy1gENx4n.jpg",
                                           "manga":  "990-991",
+                                          "intro": {"start":0,"end":91.88},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA50.mp4"
                                       },
                                       {
@@ -6153,6 +6193,7 @@
                                           "anime":  "1003-1006",
                                           "still":  "/yPtwoaatlVZKIbNRK4w0uk2TQMJ.jpg",
                                           "manga":  "992-993",
+                                          "intro": {"start":0,"end":91.88},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA51.mp4"
                                       },
                                       {
@@ -6165,6 +6206,7 @@
                                           "anime":  "1006-1009",
                                           "still":  "/e6bvs5l1aYvAisK6hi2uZMXNZiA.jpg",
                                           "manga":  "994-995",
+                                          "intro": {"start":0,"end":91.88},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA52.mp4"
                                       },
                                       {
@@ -6177,6 +6219,7 @@
                                           "anime":  "1009-1011",
                                           "still":  "/noc7Intem87bZUsL0fJF2pX1mae.jpg",
                                           "manga":  "996-997",
+                                          "intro": {"start":108.86,"end":200.74},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA53.mp4"
                                       },
                                       {
@@ -6189,6 +6232,7 @@
                                           "anime":  "1012-1014",
                                           "still":  "/bqjV7KyQT7p6XXB5iiNLJrZ8LKJ.jpg",
                                           "manga":  "998-999",
+                                          "intro": {"start":0,"end":91.88},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA54.mp4"
                                       },
                                       {
@@ -6201,6 +6245,7 @@
                                           "anime":  "1015",
                                           "still":  "/5asWZThddO4DVEdBh3yXAxeOt5T.jpg",
                                           "manga":  "1000",
+                                          "intro": {"start":0,"end":111.03},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA55.mp4"
                                       },
                                       {
@@ -6213,6 +6258,7 @@
                                           "anime":  "1016-1017",
                                           "still":  "/fGEu37iLG8nwDHApNb5vR4oMWDS.jpg",
                                           "manga":  "1001-1002",
+                                          "intro": {"start":0,"end":90.05},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA56.mp4"
                                       },
                                       {
@@ -6225,6 +6271,7 @@
                                           "anime":  "1018-1020",
                                           "still":  "/1QhgioH1JxlNtsxyRHBsA0OFoVL.jpg",
                                           "manga":  "1003-1004",
+                                          "intro": {"start":0,"end":90.05},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA57.mp4"
                                       },
                                       {
@@ -6237,6 +6284,7 @@
                                           "anime":  "1020-1022",
                                           "still":  "/ml5KKeWOB3RZPsI7p42oCM5fTi1.jpg",
                                           "manga":  "1005-1006",
+                                          "intro": {"start":0,"end":90.05},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA58.mp4"
                                       },
                                       {
@@ -6249,6 +6297,7 @@
                                           "anime":  "1023-1025",
                                           "still":  "/4mXADCRqgdDXT9yMc8sYTFsT09v.jpg",
                                           "manga":  "1007-1008",
+                                          "intro": {"start":0,"end":90.05},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA59.mp4"
                                       },
                                       {
@@ -6261,6 +6310,7 @@
                                           "anime":  "1025-1028",
                                           "still":  "/6pxn5ma0ypztHFeshznKF4C28Zs.jpg",
                                           "manga":  "1009-1010",
+                                          "intro": {"start":217.03,"end":307.08},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA60.mp4"
                                       },
                                       {
@@ -6273,6 +6323,7 @@
                                           "anime":  "1028, 1031-1032",
                                           "still":  "/zUBxC2iewH7DWjzbbOjVzJsqp8n.jpg",
                                           "manga":  "1011-1012",
+                                          "intro": {"start":89.53,"end":179.58},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA61.mp4"
                                       },
                                       {
@@ -6306,6 +6357,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA72.mp4"
                                       },
                                       {
@@ -6317,6 +6369,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA73.mp4"
                                       },
                                       {
@@ -6328,6 +6381,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA74.mp4"
                                       },
                                       {
@@ -6339,6 +6393,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA75.mp4"
                                       },
                                       {
@@ -6350,6 +6405,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA76.mp4"
                                       },
                                       {
@@ -6361,6 +6417,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA77.mp4"
                                       },
                                       {
@@ -6372,6 +6429,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA78.mp4"
                                       },
                                       {
@@ -6383,6 +6441,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA79.mp4"
                                       },
                                       {
@@ -6394,6 +6453,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA80.mp4"
                                       },
                                       {
@@ -6405,6 +6465,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA81.mp4"
                                       },
                                       {
@@ -6416,6 +6477,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA82.mp4"
                                       },
                                       {
@@ -6427,6 +6489,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA83.mp4"
                                       },
                                       {
@@ -6438,6 +6501,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA84.mp4"
                                       },
                                       {
@@ -6449,6 +6513,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA85.mp4"
                                       },
                                       {
@@ -6460,6 +6525,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":123.15},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA86.mp4"
                                       },
                                       {
@@ -6482,6 +6548,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":91.65},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA88.mp4"
                                       },
                                       {
@@ -6493,6 +6560,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":91.65},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA89.mp4"
                                       },
                                       {
@@ -6504,6 +6572,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":91.65},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA90.mp4"
                                       },
                                       {
@@ -6515,6 +6584,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":91.65},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA91.mp4"
                                       },
                                       {
@@ -6526,6 +6596,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":91.65},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA92.mp4"
                                       },
                                       {
@@ -6537,6 +6608,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":91.65},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA93.mp4"
                                       },
                                       {
@@ -6548,6 +6620,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":91.65},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA94.mp4"
                                       },
                                       {
@@ -6559,6 +6632,7 @@
                                           "description":  "",
                                           "anime":  null,
                                           "manga":  null,
+                                          "intro": {"start":0,"end":91.65},
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA95.mp4"
                                       }
                                   ]
