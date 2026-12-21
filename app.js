@@ -2621,6 +2621,47 @@ captionToggle.addEventListener('change', () => {
 const bufferButton = $('buffer-video');
 let videoBuffer = null;
 
+// Share startup registration with an early Buffer Video click. A failed
+// registration can be retried on demand without reloading the player.
+let workerRegistration;
+function registerPlayerWorker() {
+  if (!workerRegistration) {
+    workerRegistration = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .catch(error => {
+        console.warn('Service worker registration failed', error);
+        return null;
+      })
+      .finally(() => { workerRegistration = null; });
+  }
+  return workerRegistration;
+}
+
+// An active registration alone cannot serve this tab's video requests.
+// Wait for control, bounded in case installation is blocked or never finishes.
+function connectBufferWorker(signal) {
+  const workers = navigator.serviceWorker;
+  return new Promise(resolve => {
+    function finish() {
+      clearTimeout(timeout);
+      workers.removeEventListener('controllerchange', onControl);
+      signal.removeEventListener('abort', finish);
+      resolve(Boolean(workers.controller));
+    }
+    function onControl() {
+      if (workers.controller) finish();
+    }
+    const timeout = setTimeout(finish, 10000);
+    workers.addEventListener('controllerchange', onControl);
+    signal.addEventListener('abort', finish);
+    registerPlayerWorker().then(registration => {
+      if (!registration || workers.controller || signal.aborted) return finish();
+      // Activation claims new pages. An already-active worker can also
+      // have an uncontrolled tab, for example after a forced refresh.
+      registration.active?.postMessage({ type: 'claim-player' });
+    }).catch(finish);
+  });
+}
+
 // Ordinary playback should use the browser's native HTTP range handling.
 function syncBufferRouting() {
   navigator.serviceWorker?.controller?.postMessage({
@@ -2763,18 +2804,30 @@ function nativeBufferEnd(time) {
 bufferButton.addEventListener('click', async () => {
   if (videoBuffer) return clearVideoBuffer();
   if (!mediaAttempt) return;
-  if (!navigator.serviceWorker?.controller) {
-    showToast('Buffering isn’t ready. Reload the page and try again.');
+  if (!navigator.serviceWorker) {
+    showToast('Buffer Video needs service workers. Try a regular browser window with site data enabled.');
     return;
   }
   const duration = video.duration;
   if (!Number.isFinite(duration) || duration <= 0) return showToast('Wait for the episode to load.');
-  const time = nativeBufferEnd(state.startAt ?? video.currentTime);
-  if (time >= duration) return showToast('The rest of this episode is already buffered.');
-  const { url } = mediaAttempt;
   const controller = new AbortController();
   const { signal } = controller;
-  const buffer = videoBuffer = { controller, url, parts: [] };
+  const buffer = videoBuffer = { controller, url: mediaAttempt.url, parts: [] };
+  if (!navigator.serviceWorker.controller) {
+    $('buffer-label').textContent = 'Connecting… (Cancel)';
+    const connected = await connectBufferWorker(signal);
+    if (signal.aborted) return;
+    if (!connected) {
+      clearVideoBuffer();
+      return showToast('Buffer Video couldn’t connect. Check site permissions and try again. Streaming is still available.');
+    }
+  }
+  const time = nativeBufferEnd(state.startAt ?? video.currentTime);
+  if (time >= duration) {
+    clearVideoBuffer();
+    return showToast('The rest of this episode is already buffered.');
+  }
+  const { url } = buffer;
   syncBufferRouting();
   $('buffer-label').textContent = 'Cancel Buffering';
   setBufferProgress(0);
@@ -3705,9 +3758,7 @@ async function prepareWatchRoute() {
   if (currentUser) await syncProgressFromDB();
 }
 
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch((err) => console.warn('SW error:', err));
-}
+if (navigator.serviceWorker) registerPlayerWorker();
 async function startApp() {
   if (!navigator.onLine) return showOfflineScreen();
   if (starting) return;

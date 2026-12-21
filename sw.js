@@ -30,7 +30,12 @@ self.addEventListener('activate', event => {
 const directVideoClients = new Set();
 self.addEventListener('message', event => {
   const id = event.source?.id;
-  if (!id || event.data?.type !== 'video-buffering') return;
+  if (!id) return;
+  if (event.data?.type === 'claim-player') {
+    event.waitUntil(self.clients.claim());
+    return;
+  }
+  if (event.data?.type !== 'video-buffering') return;
   directVideoClients.delete(id);
   if (!event.data.enabled) directVideoClients.add(id);
   // Closed tabs need not keep entries alive for the worker's lifetime.

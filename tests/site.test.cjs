@@ -3019,15 +3019,19 @@ test('replay keeps the prior completion through offline sync and counts once per
   assert.equal(b.w.continueWatchingItems(b.w.getCW()).length, 0);
 });
 
-async function bufferPlayer(t) {
-  let handleRange, onMessage, route;
+async function bufferPlayer(t, register) {
+  let handleRange, route, workers;
   const messages = [];
+  const controller = { postMessage(data) {
+    messages.push(data);
+    route?.({source:{id:'tab'}, data, waitUntil() {}});
+  } };
   const player = await site(t, '#/watch/24/1/Dub', w => {
     w.Blob = Blob;
-    Object.defineProperty(w.navigator, 'serviceWorker', { value: {
-      controller: { postMessage(data) { messages.push(data); route?.({source:{id:'tab'},data}); } }, register: async () => {},
-      addEventListener(name, fn) { if (name === 'message') onMessage = fn; }
-    } });
+    workers = new w.EventTarget();
+    workers.controller = register ? null : controller;
+    workers.register = register ? () => register(controller) : async () => ({active:controller});
+    Object.defineProperty(w.navigator, 'serviceWorker', {value:workers});
   });
   const {w, video, emit, $} = player;
   emit('loadedmetadata');
@@ -3035,7 +3039,15 @@ async function bufferPlayer(t) {
   $('btn-settings').click();
   const self = {
     location: new URL('https://test.invalid/sw.js'),
-    clients: {get: async () => ({postMessage(data, ports) { onMessage({data, ports}); }})},
+    clients: {
+      get: async () => ({postMessage(data, ports) {
+        workers.dispatchEvent(new w.MessageEvent('message', {data, ports}));
+      }}),
+      claim: async () => {
+        workers.controller = controller;
+        workers.dispatchEvent(new w.Event('controllerchange'));
+      }
+    },
     addEventListener(name, fn) {
       if (name === 'fetch') handleRange = fn;
       if (name === 'message') route = fn;
@@ -3061,8 +3073,77 @@ async function bufferPlayer(t) {
       finish(data, status = 206) { resolve(new Response(data, {status})); }
     }));
   };
-  return {...player, requests, range, setSize(value) { size = value; }, button:$('buffer-video')};
+  return {...player, requests, range, claim:self.clients.claim, setSize(value) { size = value; }, button:$('buffer-video')};
 }
+
+test('Buffer Video waits for first control and continues without reloading the player', async t => {
+  let finish, attempts = 0;
+  const { video, $, button, requests, claim } = await bufferPlayer(t, () => {
+    attempts++;
+    return new Promise(resolve => { finish = resolve; });
+  });
+  const src = video.src;
+  button.click();
+  assert.match($('buffer-label').textContent, /Connecting/);
+  assert.equal(attempts, 1);
+  finish({active:null});
+  await tick();
+  assert.equal(requests.length, 0);
+  video.currentTime = 12;
+  await claim();
+  await tick();
+  assert.equal(requests[0].range, 'bytes=0-63');
+  assert.equal(video.currentTime, 12);
+  assert.equal(video.src, src);
+  assert.ok(!video.paused);
+});
+
+test('a failed registration can recover by asking an active worker to claim the tab', async t => {
+  let calls = 0;
+  const { $, button, requests, range } = await bufferPlayer(t, async active => {
+    if (++calls === 1) throw Error('Startup unavailable');
+    return {active};
+  });
+  button.click();
+  await tick();
+  assert.equal(calls, 2);
+  assert.equal(requests.length, 1);
+  requests[0].finish(new Uint8Array(1000));
+  await tick();
+  assert.equal($('buffer-label').textContent, 'Buffered to End');
+  assert.equal((await range('123-456')).status, 206);
+});
+
+test('cancel or episode change during worker setup cannot start a late download', async t => {
+  for (const action of ['cancel', 'next']) {
+    const { $, w, button, requests, claim } = await bufferPlayer(t, async () => ({active:null}));
+    button.click();
+    if (action === 'cancel') button.click();
+    else w.playIndex(1);
+    await claim();
+    await tick();
+    assert.equal(requests.length, 0);
+    assert.equal($('buffer-label').textContent, 'Buffer Video');
+  }
+});
+
+test('unavailable and unresponsive workers leave streaming usable without a reload prompt', async t => {
+  const unavailable = await site(t, '#/watch/24/1/Dub');
+  unavailable.$('buffer-video').click();
+  assert.match(unavailable.$('toast-container').lastChild.innerText, /service workers/);
+  assert.ok(!unavailable.video.paused);
+  const { w, $, button, requests, video } = await bufferPlayer(t, async () => ({active:null}));
+  let expire;
+  const schedule = w.setTimeout;
+  w.setTimeout = (fn, ms) => ms === 10000 ? (expire = fn, 999) : schedule(fn, ms);
+  button.click();
+  expire();
+  await tick();
+  assert.equal(requests.length, 0);
+  assert.equal($('buffer-label').textContent, 'Buffer Video');
+  assert.match($('toast-container').lastChild.innerText, /couldn’t connect/);
+  assert.ok(!video.paused);
+});
 
 test('ordinary playback bypasses the service worker and explicit buffers survive recovery', async t => {
   const { video, emit, button, requests, range } = await bufferPlayer(t);
