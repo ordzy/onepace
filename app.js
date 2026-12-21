@@ -3232,18 +3232,20 @@ video.addEventListener('pause', () => {
   $('btn-play').classList.remove('is-paused');
 });
 const autoplay = $('autoplay');
-let autoplayDismissed = false;
+const AUTOPLAY_SECONDS = 5;
+let dismissedWindow = 0;
 function resetAutoplay() {
-  autoplayDismissed = false;
+  dismissedWindow = 0;
   autoplay.classList.add('hidden');
 }
 function cancelAutoplay() {
   if (autoplay.classList.contains('hidden')) return;
-  autoplayDismissed = true;
+  // Releasing a 2× hold must not undo Cancel as the countdown window shrinks.
+  dismissedWindow = AUTOPLAY_SECONDS * video.playbackRate;
   autoplay.classList.add('hidden');
 }
 function canAutoplay() {
-  return preferences.autoplay && !autoplayDismissed && !overlay.classList.contains('hidden') &&
+  return preferences.autoplay && !dismissedWindow && !overlay.classList.contains('hidden') &&
     episodeMenu.classList.contains('hidden') && !playerInfo.classList.contains('showing') &&
     state.index + 1 < state.playlist.length;
 }
@@ -3253,9 +3255,13 @@ function playUpcoming() {
 }
 function updateAutoplay() {
   const remaining = video.duration - video.currentTime;
-  if (!Number.isFinite(remaining) || remaining > 4) return resetAutoplay();
-  if (remaining <= 0 || seeking || !canAutoplay()) return;
-  $('autoplay-seconds').textContent = Math.ceil(remaining);
+  if (dismissedWindow && remaining <= dismissedWindow) return;
+  // Convert media time to real playback seconds, rounded to milliseconds
+  // so fractional speeds don't move an exact boundary to the next second.
+  const seconds = Math.round(remaining / video.playbackRate * 1000) / 1000;
+  if (!Number.isFinite(seconds) || seconds > AUTOPLAY_SECONDS) return resetAutoplay();
+  if (seconds <= 0 || seeking || !canAutoplay()) return;
+  $('autoplay-seconds').textContent = Math.ceil(seconds);
   if (!autoplay.classList.contains('hidden')) return;
   settingsMenu.classList.add('hidden');
   const next = state.playlist[state.index + 1];
@@ -3264,6 +3270,7 @@ function updateAutoplay() {
     (point ? ` · Resume at ${fmt(point.time)}` : '');
   autoplay.classList.remove('hidden');
 }
+video.addEventListener('ratechange', updateAutoplay);
 $('autoplay-play').addEventListener('click', playUpcoming);
 $('autoplay-cancel').addEventListener('click', cancelAutoplay);
 

@@ -785,17 +785,17 @@ test('resume and start over override auto-skip in the details and picker', async
   assert.equal(w.getCW()['24:2:Dub'].time, 1);
 });
 
-test('countdown follows the final four media seconds and advances only at the end', async t => {
+test('countdown follows the final five real seconds and advances only at the end', async t => {
   const { w, $, key, emit, video } = await site(t, '#/watch/24/1/Dub');
   const remaining = seconds => {
     video.currentTime = video.duration - seconds;
     emit('timeupdate');
   };
-  remaining(4.1);
+  remaining(5.1);
   assert.ok(hidden($('autoplay')));
-  remaining(4);
+  remaining(5);
   assert.ok(!hidden($('autoplay')));
-  assert.equal($('autoplay-seconds').textContent, '4');
+  assert.equal($('autoplay-seconds').textContent, '5');
   emit('pause');
   emit('play');
   remaining(2.2);
@@ -839,6 +839,40 @@ test('countdown follows the final four media seconds and advances only at the en
   assert.ok(!hidden($('autoplay')));
   w.closePlayer(false);
   assert.ok(hidden($('autoplay')));
+});
+
+test('autoplay ticks once per real second at slow, fractional and fast playback rates', async t => {
+  const { $, emit, video } = await site(t, '#/watch/24/1/Dub');
+  for (const rate of [0.5, 1, 1.37, 1.5, 2]) {
+    video.playbackRate = rate;
+    video.currentTime = video.duration - 5 * rate - 0.1;
+    emit('timeupdate');
+    assert.ok(hidden($('autoplay')));
+    for (let seconds = 5; seconds >= 1; seconds--) {
+      video.currentTime = video.duration - seconds * rate;
+      emit('timeupdate');
+      assert.ok(!hidden($('autoplay')));
+      assert.equal($('autoplay-seconds').textContent, String(seconds));
+    }
+  }
+});
+
+test('autoplay follows a temporary speed boost and respects Cancel after release', async t => {
+  const { $, emit, video } = await site(t, '#/watch/24/1/Dub');
+  const changeRate = rate => { video.playbackRate = rate; emit('ratechange'); };
+  video.currentTime = video.duration - 8;
+  changeRate(2);
+  assert.equal($('autoplay-seconds').textContent, '4');
+  changeRate(1);
+  assert.ok(hidden($('autoplay')));
+  changeRate(2);
+  $('autoplay-cancel').click();
+  changeRate(1);
+  video.currentTime = video.duration - 4;
+  emit('timeupdate');
+  assert.ok(hidden($('autoplay')));
+  emit('ended');
+  assert.match(video.src, /ID01.mp4$/);
 });
 
 test('player settings persist across loads, respect playable audio and keep manual seeks', async t => {
