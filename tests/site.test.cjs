@@ -1760,7 +1760,7 @@ test('Continue Watching shows the first episode still, title and elapsed / total
   assert.equal(ep.anime,'422-423, 454');
   assert.equal(ep.still,'/u0x1gvMzP3ugMoLA7TbKPLS5QQj.jpg');
   assert.ok(catalog.arcs.flatMap(a => a.episodes).filter(e => e.url && e.anime).every(e => e.still));
-  const missing = catalog.arcs.find(a => a.season === 35);
+  const missing = catalog.arcs.find(a => a.episodes.some(e => !e.still));
   const noStill = missing.episodes.find(e => !e.still);
   assert.ok(w.episodeImage(missing, noStill, 'cw-image').includes('src="' + missing.poster + '"'));
   w.setCW({'24:1:Dub':{season:24,ep:1,lang:'Dub',time:320,duration:1500,pct:21}});
@@ -3019,7 +3019,7 @@ test('replay keeps the prior completion through offline sync and counts once per
   assert.equal(b.w.continueWatchingItems(b.w.getCW()).length, 0);
 });
 
-async function bufferPlayer(t, register) {
+async function bufferPlayer(t, register, replyDelay = 0) {
   let handleRange, route, workers;
   const messages = [];
   const controller = { postMessage(data) {
@@ -3041,7 +3041,9 @@ async function bufferPlayer(t, register) {
     location: new URL('https://test.invalid/sw.js'),
     clients: {
       get: async () => ({postMessage(data, ports) {
-        workers.dispatchEvent(new w.MessageEvent('message', {data, ports}));
+        const send = () => workers.dispatchEvent(new w.MessageEvent('message', {data, ports}));
+        if (replyDelay) setTimeout(send, replyDelay);
+        else send();
       }}),
       claim: async () => {
         workers.controller = controller;
@@ -3060,7 +3062,7 @@ async function bufferPlayer(t, register) {
   for (const data of messages) route({source:{id:'tab'}, data});
   function range(bytes, url = video.src, destination = 'video', clientId = 'tab') {
     let result;
-    const request = {method:'GET', mode:'cors', destination, url, headers: new Headers({Range: 'bytes=' + bytes})};
+    const request = {method:'GET', mode:'cors', destination, url, headers: new Headers(bytes == null ? {} : {Range: 'bytes=' + bytes})};
     handleRange({request, clientId, respondWith(value) { result = value; }});
     return result;
   }
@@ -3068,8 +3070,8 @@ async function bufferPlayer(t, register) {
   let size = 1000;
   w.fetch = async (url, options) => {
     if (options.method === 'HEAD') return {ok:true, headers:new Headers({'Content-Length':size})};
-    return new Promise(resolve => requests.push({
-      range:options.headers.Range, signal:options.signal,
+    return new Promise((resolve, reject) => requests.push({
+      range:options.headers.Range, signal:options.signal, fail:reject,
       finish(data, status = 206) { resolve(new Response(data, {status})); }
     }));
   };
@@ -3164,23 +3166,53 @@ test('ordinary playback bypasses the service worker and explicit buffers survive
   assert.equal((await range('200-')).status, 206);
 });
 
-test('Buffer Video fills only the unbuffered tail and serves native seeks without changing sources', async t => {
-  const { video, emit, $, button, requests, w, range } = await bufferPlayer(t);
-  const src = video.src;
+function box(name, ...fields) {
   const uint = value => {
     const bytes = Buffer.alloc(4);
     bytes.writeUInt32BE(value);
     return bytes;
   };
-  function box(name, ...fields) {
-    const payload = Buffer.concat(fields.map(f => typeof f === 'number' ? uint(f) : f));
-    return Buffer.concat([uint(payload.length + 8), Buffer.from(name), payload]);
-  }
+  const payload = Buffer.concat(fields.map(f => typeof f === 'number' ? uint(f) : f));
+  return Buffer.concat([uint(payload.length + 8), Buffer.from(name), payload]);
+}
+
+test('fast-start MP4 retains its leading index and starts at the preceding keyframe', async t => {
+  const { video, button, requests, range, setSize } = await bufferPlayer(t);
+  const fileType = box('ftyp', 0, 0);
   const movie = box('moov', box('trak', box('mdia',
     box('hdlr', 0, 0, Buffer.from('vide')), box('mdhd', 0, 0, 0, 1),
     box('minf', box('stbl', box('stts', 0, 1, 1500, 1),
-      box('stsc', 0, 1, 1, 750, 1), box('stco', 0, 2, 64, 300))))));
-  const original = Buffer.concat([box('mdat', Buffer.alloc(992 - movie.length, 5)), movie]);
+      box('stss', 0, 2, 1, 501), box('stsc', 0, 1, 1, 500, 1),
+      box('stco', 0, 3, 256, 500000, 600000))))));
+  const original = Buffer.concat([fileType, movie, box('mdat', Buffer.alloc(750000, 12))]);
+  setSize(original.length);
+  video.currentTime = 1200;
+  button.click();
+  for (let i = 0; i < 4; i++) {
+    await tick();
+    const [start,end] = requests[i].range.slice(6).split('-').map(Number);
+    if (i === 3) assert.equal(start, 500000 - 128 * 1024);
+    requests[i].finish(original.subarray(start,end + 1));
+  }
+  await tick();
+  const index = await range('0-' + (fileType.length + movie.length - 1));
+  assert.deepEqual(Buffer.from(await index.arrayBuffer()), Buffer.concat([fileType, movie]));
+  assert.equal((await range('500000-')).status, 206);
+});
+
+test('Buffer Video fills only the unbuffered tail and serves native seeks without changing sources', async t => {
+  const { video, emit, $, button, requests, w, range, setSize } = await bufferPlayer(t);
+  const src = video.src;
+  const overlap = 128 * 1024;
+  const startByte = 300000, size = 500000;
+  const movie = box('moov', box('trak', box('mdia',
+    box('hdlr', 0, 0, Buffer.from('vide')), box('mdhd', 0, 0, 0, 1),
+    box('minf', box('stbl', box('stts', 0, 1, 1500, 1),
+      box('stsc', 0, 1, 1, 750, 1), box('stco', 0, 2, 64, startByte + overlap))))));
+  const payload = Buffer.alloc(size - 8 - movie.length);
+  for (let i = 0; i < payload.length; i++) payload[i] = i % 251;
+  const original = Buffer.concat([box('mdat', payload), movie]);
+  setSize(size);
   // At 700s, native playback already covers the lead up to the chunk at 750s.
   Object.defineProperty(video, 'buffered', {value:{length:1, start:()=>650, end:()=>750}});
   video.currentTime = 700;
@@ -3189,13 +3221,13 @@ test('Buffer Video fills only the unbuffered tail and serves native seeks withou
   assert.equal($('buffer-label').textContent, 'Buffer Video');
   button.click();
   await tick();
-  const index = 1000 - movie.length;
-  for (const [start, end] of [[0, 63], [index, 999], [300, index - 1]]) {
+  const index = size - movie.length;
+  for (const [start, end] of [[0, 63], [index, size - 1], [64, 63 + overlap], [startByte, index - 1]]) {
     assert.equal(requests.at(-1).range, 'bytes=' + start + '-' + end);
     requests.at(-1).finish(original.subarray(start, end + 1));
     await tick();
   }
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
   assert.equal($('buffer-progress').getAttribute('aria-valuenow'), '100');
   assert.equal($('buffer-ahead').style.left, '50%');
   assert.equal($('buffer-ahead').style.width, '50%');
@@ -3203,16 +3235,21 @@ test('Buffer Video fills only the unbuffered tail and serves native seeks withou
   assert.equal(video.currentTime, 700);
   assert.equal(video.playbackRate, 1.5);
   assert.equal(video.src, src);
-  const tail = await range('300-');
+  const tail = await range('300000-');
   assert.equal(tail.status, 206);
-  assert.equal(tail.headers.get('Content-Range'), 'bytes 300-999/1000');
-  assert.deepEqual(Buffer.from(await tail.arrayBuffer()), original.subarray(300));
-  const seek = await range('401-451');
-  assert.deepEqual(Buffer.from(await seek.arrayBuffer()), original.subarray(401, 452));
-  assert.equal((await range('90-120')).range, 'bytes=90-120');
-  assert.equal((await range('90-')).range, 'bytes=90-299');
-  assert.equal(range('300-', src, ''), undefined);
-  assert.ok((await range('300-', src.replace('ID01', 'ID02'))).network);
+  assert.equal(tail.headers.get('Content-Range'), 'bytes 300000-499999/500000');
+  assert.deepEqual(Buffer.from(await tail.arrayBuffer()), original.subarray(startByte));
+  for (const [first,last] of [[0,63], [50,511], [300001,300451], [index-50,index+99]]) {
+    const seek = await range(first + '-' + last);
+    assert.deepEqual(Buffer.from(await seek.arrayBuffer()), original.subarray(first, last+1));
+  }
+  const suffix = await range('-100');
+  assert.equal(suffix.headers.get('Content-Range'), 'bytes 499900-499999/500000');
+  assert.deepEqual(Buffer.from(await suffix.arrayBuffer()), original.subarray(-100));
+  assert.equal((await range('200000-250000')).range, 'bytes=200000-250000');
+  assert.equal((await range('200000-')).range, 'bytes=200000-299999');
+  assert.equal(range('300000-', src, ''), undefined);
+  assert.ok((await range('300000-', src.replace('ID01', 'ID02'))).network);
   video.currentTime = 815;
   emit('seeked');
   assert.equal(w.getCW()['24:1:Dub'].time, 815);
@@ -3265,10 +3302,129 @@ test('leaving or advancing aborts pending buffers and ignores late responses', a
   assert.ok(!video.hasAttribute('src') && !button.disabled);
 });
 
+test('slow worker replies serve completed buffers, including a full GET and an offline recovery', async t => {
+  const { w, video, emit, button, requests, range, $ } = await bufferPlayer(t, null, 600);
+  $('english-captions').click();
+  const track = video.querySelector('track');
+  button.click();
+  await tick();
+  const original = Buffer.alloc(1000, 42);
+  requests[0].finish(original);
+  await tick();
+  Object.defineProperty(w.navigator, 'onLine', {value:false});
+  video.currentTime = 321;
+  Object.defineProperty(video, 'error', {value:{code:2}, configurable:true});
+  emit('error');
+  delete video.error;
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 321);
+  assert.equal(video.querySelector('track'), track);
+  assert.ok(hidden($('player-error')));
+  const [full, part] = await Promise.all([range(null), range('206-209')]);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.has('Content-Range'), false);
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), original);
+  assert.equal(part.status, 206);
+  assert.deepEqual(Buffer.from(await part.arrayBuffer()), original.subarray(206,210));
+});
+
+test('a stalled native request gets one recovery attempt after the buffer finishes', async t => {
+  const { w, video, emit, button, requests } = await bufferPlayer(t);
+  button.click();
+  await tick();
+  requests[0].finish(new Uint8Array(1000));
+  await tick();
+  const original = video.src;
+  video.currentTime = 375;
+  let spinner, recover;
+  const schedule = w.setTimeout;
+  w.setTimeout = (fn, ms) => {
+    if (ms === 400) { spinner = fn; return 10001; }
+    if (ms === 5000) { recover = fn; return 10002; }
+    return schedule(fn, ms);
+  };
+  emit('waiting');
+  spinner();
+  video.currentTime++;
+  recover();
+  assert.equal(video.src, original);
+  emit('waiting');
+  spinner();
+  recover();
+  assert.notEqual(video.src, original);
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 376);
+  emit('waiting');
+  spinner();
+  recover();
+  assert.equal(video.currentTime, 376);
+});
+
+test('transient failures retry only the failed range and resume at the saved byte after exhaustion', async t => {
+  const { w, $, button, requests, range, setSize } = await bufferPlayer(t);
+  const size = 4 * 1024 * 1024;
+  const wait = w.setTimeout;
+  const delays = [];
+  w.setTimeout = (fn, ms) => {
+    if (![500,1000,2000].includes(ms)) return wait(fn, ms);
+    delays.push(ms);
+    return wait(fn, 0);
+  };
+  setSize(size + 1000);
+  button.click();
+  await tick();
+  requests[0].finish(Buffer.alloc(size, 13));
+  await tick(30);
+  for (let i = 1; i <= 4; i++) {
+    assert.equal(requests[i].range, 'bytes=' + size + '-' + (size + 999));
+    if (i === 1) requests[i].fail(new TypeError('network'));
+    else if (i === 2) requests[i].finish(new Uint8Array(12));
+    else requests[i].finish(null, 503);
+    await tick(10);
+  }
+  assert.deepEqual(delays, [500,1000,2000]);
+  assert.equal($('buffer-label').textContent, 'Resume Buffering');
+  assert.equal($('buffer-progress').getAttribute('aria-valuenow'), '99');
+  assert.equal((await range('0-9')).status, 206);
+  $('player-retry').click();
+  assert.equal((await range('0-9')).status, 206);
+  button.click();
+  assert.equal(requests[5].range, requests[1].range);
+  requests[5].finish(Buffer.alloc(1000, 17));
+  await tick();
+  assert.equal($('buffer-label').textContent, 'Buffered to End');
+  const boundary = await range((size - 1) + '-' + size);
+  assert.deepEqual([...new Uint8Array(await boundary.arrayBuffer())], [13,17]);
+});
+
+test('buffering resumes on reconnect and cancellation stops retry timers', async t => {
+  const { w, $, button, requests, setSize } = await bufferPlayer(t);
+  const size = 4 * 1024 * 1024;
+  setSize(size * 2);
+  button.click();
+  await tick();
+  requests[0].finish(Buffer.alloc(size));
+  await tick(30);
+  Object.defineProperty(w.navigator, 'onLine', {value:false, configurable:true});
+  requests[1].fail(new TypeError('offline'));
+  await tick();
+  assert.equal($('buffer-progress').getAttribute('aria-valuenow'), '50');
+  Object.defineProperty(w.navigator, 'onLine', {value:true});
+  w.dispatchEvent(new w.Event('online'));
+  assert.equal(requests[2].range, requests[1].range);
+  requests[2].finish(null, 429);
+  await tick();
+  assert.match($('buffer-label').textContent, /Retrying/);
+  button.click();
+  await tick(550);
+  assert.equal(requests.length, 3);
+  assert.ok(hidden($('buffer-progress')));
+});
+
 test('invalid ranges and missing indexes never trigger a full-file fallback', async t => {
   const { video, $, button, requests } = await bufferPlayer(t);
   video.currentTime = 750;
-  for (const [status, length] of [[200,1000], [206,12], [206,64]]) {
+  for (const [status, length] of [[200,1000], [403,12], [206,64]]) {
     button.click();
     await tick();
     assert.equal(requests.at(-1).range, 'bytes=0-63');

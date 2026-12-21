@@ -51,26 +51,27 @@ async function videoRange(event, start, end) {
   let timeout;
   try {
     const reply = await new Promise(resolve => {
-      timeout = setTimeout(() => resolve(null), 500);
+      // Give an active buffer time to answer even if the tab is busy.
+      timeout = setTimeout(() => resolve(null), 5000);
       channel.port1.onmessage = e => resolve(e.data);
-      client.postMessage({ type: 'video-range', url: event.request.url, start, end }, [channel.port2]);
+      client.postMessage({ type: 'video-range', url: event.request.url, start, end, full: !event.request.headers.has('Range') }, [channel.port2]);
     });
-    if (reply?.networkEnd >= start && event.request.mode === 'cors') {
+    if (start != null && reply?.networkEnd >= start && event.request.mode === 'cors') {
       const headers = new Headers(event.request.headers);
       headers.set('Range', `bytes=${start}-${reply.networkEnd}`);
       return fetch(event.request, { headers });
     }
     if (!reply?.data?.size) return null;
     const { data, size } = reply;
-    return new Response(data, {
-      status: 206,
-      headers: {
-        'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes',
-        'Content-Length': String(data.size),
-        'Content-Range': `bytes ${start}-${start + data.size - 1}/${size}`,
-        'Cache-Control': 'no-store'
-      }
-    });
+    const first = reply.start ?? start;
+    const partial = event.request.headers.has('Range');
+    if (!partial && data.size !== size) return null;
+    const headers = {
+      'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes',
+      'Content-Length': String(data.size), 'Cache-Control': 'no-store'
+    };
+    if (partial) headers['Content-Range'] = `bytes ${first}-${first + data.size - 1}/${size}`;
+    return new Response(data, { status: partial ? 206 : 200, headers });
   } finally {
     clearTimeout(timeout);
     channel.port1.close();
@@ -81,19 +82,20 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (request.headers.has('Range')) {
-    // Exclude ordinary fetch() requests, including the player's own prefetch.
-    if (event.clientId && !directVideoClients.has(event.clientId) && request.destination === 'video' &&
-        url.origin === 'https://one-pace.s3.us-east-2.amazonaws.com' && url.pathname.endsWith('.mp4')) {
-      const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get('Range'));
-      if (range) {
-        const start = Number(range[1]), end = range[2] ? Number(range[2]) : null;
-        event.respondWith(videoRange(event, start, end).catch(() => null)
-          .then(response => response || fetch(request)));
-      }
-    }
+  // Only native video requests may use buffered data. The player's own
+  // prefetches always go to the network, even when they include Range.
+  if (event.clientId && !directVideoClients.has(event.clientId) && request.destination === 'video' &&
+      url.origin === 'https://one-pace.s3.us-east-2.amazonaws.com' && url.pathname.endsWith('.mp4')) {
+    const value = request.headers.get('Range');
+    const range = value == null ? null : /^bytes=(\d*)-(\d*)$/i.exec(value);
+    if (value != null && (!range || (!range[1] && !range[2]))) return;
+    const start = !range ? 0 : range[1] ? Number(range[1]) : null;
+    const end = range?.[2] ? Number(range[2]) : null;
+    event.respondWith(videoRange(event, start, end).catch(() => null)
+      .then(response => response || fetch(request)));
     return;
   }
+  if (request.headers.has('Range')) return;
   if (url.origin !== self.location.origin) return;
   const navigation = request.mode === 'navigate' && DOCUMENTS.includes(url.origin + url.pathname);
   if (url.search && !navigation) return;

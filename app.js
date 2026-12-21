@@ -1021,7 +1021,9 @@ function openPlayer(startAt, retry = false) {
   // A connected Web Audio source needs CORS or the browser will mute it.
   if (retry && !mediaSource && boostGainValue === 1) video.removeAttribute('crossorigin');
   else video.crossOrigin = 'anonymous';
-  clearVideoBuffer();
+  // A manual or installed-app retry can change the URL's cache key.
+  if (videoBuffer && mediaAttempt?.episode === ep) videoBuffer.url = url.href;
+  else clearVideoBuffer();
   mediaAttempt = { episode: ep, url: url.href, retry };
   loadPlayerSource();
 }
@@ -1029,7 +1031,8 @@ function openPlayer(startAt, retry = false) {
 function loadPlayerSource() {
   syncBufferRouting();
   video.src = mediaAttempt.url;
-  loadCaptions();
+  // Recovery reuses the same episode's already loaded captions, even offline.
+  if (!captionTrack) loadCaptions();
   video.defaultPlaybackRate = selectedSpeed;
   video.load();
   video.playbackRate = selectedSpeed;
@@ -1067,7 +1070,6 @@ function recoverInterruptedPlayback() {
   if (replay) replay.position = null;
   mediaAttempt = { ...mediaAttempt, url: url.href, recovered: true };
   if (videoBuffer) videoBuffer.url = url.href;
-  clearCaptions();
   showLoading();
   loadPlayerSource();
 }
@@ -1075,6 +1077,11 @@ function recoverInterruptedPlayback() {
 function showPlaybackError(err) {
   if (overlay.classList.contains('hidden') || !mediaAttempt || !video.hasAttribute('src')) return;
   const code = video.error?.code;
+  // A native stream opened before Buffer Video can still fail. Reopen it
+  // through the worker once when the remaining episode is already local.
+  if ((code === 1 || code === 2) && canRecoverFromBuffer()) {
+    return recoverInterruptedPlayback();
+  }
   if (code === 1) {
     if (!playingEpisode(state.playlist[state.index])) return;
     const recover = !mediaAttempt.recovered && savedPlaybackStart && !video.paused &&
@@ -2682,24 +2689,41 @@ function clearVideoBuffer() {
   $('buffer-ahead').style.width = '0%';
 }
 
+// Respond with a contiguous slice only. Never fill gaps with unrelated bytes
+// or claim that an unbuffered part of an episode is available offline.
+function bufferedVideoRange(buffer, { start, end, full }) {
+  const { size, prefix, index, next } = buffer;
+  if (!size) return null;
+  if (start == null) { // suffix range, e.g. bytes=-65536
+    start = Math.max(0, size - end);
+    end = null;
+  }
+  const stop = end == null ? size : Math.min(end + 1, size);
+  if (start >= stop) return null;
+  const slice = (blob, offset) => ({
+    data: blob.slice(start - offset, stop - offset, 'video/mp4'), start, size
+  });
+  if (full && !(buffer.start === 0 && next === size)) return null;
+  if (start < prefix?.size) return slice(prefix, 0);
+  if (start >= buffer.start && start < next) {
+    buffer.tail ??= new Blob(buffer.parts, { type: 'video/mp4' });
+    return slice(buffer.tail, buffer.start);
+  }
+  if (index && start >= buffer.end) return slice(index, buffer.end);
+  // Fetch only the gap on a rewind, leaving the cached tail for the next request.
+  if (start < buffer.start && stop > buffer.start && next > buffer.start) {
+    return { networkEnd: buffer.start - 1 };
+  }
+  return null;
+}
+
 navigator.serviceWorker?.addEventListener('message', event => {
-  const { type, url, start, end } = event.data || {};
+  const { type, url } = event.data || {};
   if (type !== 'video-range' || !event.ports[0]) return;
   const buffer = videoBuffer;
   // A restarted worker will ask again on its first range request.
   if (!buffer) syncBufferRouting();
-  let reply = null;
-  if (buffer?.url === url && buffer.next > buffer.start && start < buffer.next) {
-    const stop = Math.min(end == null ? buffer.size : end + 1, buffer.next);
-    if (start >= buffer.start) {
-      const data = new Blob(buffer.parts).slice(start - buffer.start, stop - buffer.start, 'video/mp4');
-      reply = { data, size: buffer.size };
-    } else if (stop > buffer.start) {
-      // A rewind may request the whole rest of the file. Stop the network
-      // response at the buffer boundary so the player reuses the next range.
-      reply = { networkEnd: buffer.start - 1 };
-    }
-  }
+  const reply = buffer?.url === url ? bufferedVideoRange(buffer, event.data) : null;
   event.ports[0].postMessage(reply);
 });
 
@@ -2734,6 +2758,18 @@ function videoChunkOffset(index, time) {
       ticks -= count * delta;
       sample += count;
     }
+    // stss uses one-based sample numbers. Include the preceding sync
+    // sample so a resumed decoder doesn't depend on a discarded GOP.
+    const sync = child(table, 'stss');
+    if (sync != null) {
+      let keyframe = 0;
+      for (let i = sync + 16; i < sync + uint(sync); i += 4) {
+        const frame = uint(i) - 1;
+        if (frame > sample) break;
+        keyframe = frame;
+      }
+      sample = keyframe;
+    }
     const chunks = child(table, 'stsc');
     const small = child(table, 'stco');
     const offsets = small ?? child(table, 'co64');
@@ -2753,22 +2789,65 @@ function videoChunkOffset(index, time) {
   throw new Error('Missing video chunk');
 }
 
-async function readVideoRange(url, start, end, signal) {
-  const response = await fetch(url, { signal, cache: 'no-store', headers: { Range: `bytes=${start}-${end}` } });
-  if (response.status !== 206) {
-    response.body?.cancel();
-    throw new Error('Ranges unavailable');
+function bufferDelay(ms, signal) {
+  return new Promise(resolve => {
+    const timer = setTimeout(finish, ms);
+    function finish() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    }
+    signal.addEventListener('abort', finish, { once: true });
+  });
+}
+
+// Retry only the failed request. A timeout also covers reading its body.
+async function requestVideoBytes(url, signal, start, end) {
+  const head = start == null;
+  for (let attempt = 0; ; attempt++) {
+    if (signal.aborted) throw signal.reason;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener('abort', abort, { once: true });
+    const timer = setTimeout(abort, 45000);
+    let retryable = true;
+    try {
+      const response = await fetch(url, {
+        signal: controller.signal, cache: 'no-store',
+        ...(head ? { method: 'HEAD' } : { headers: { Range: `bytes=${start}-${end}` } })
+      });
+      if (head ? !response.ok : response.status !== 206) {
+        response.body?.cancel();
+        retryable = [408, 429].includes(response.status) || response.status >= 500;
+        throw new Error('Video request failed: ' + response.status);
+      }
+      if (head) return Number(response.headers.get('Content-Length'));
+      // Content-Range may be hidden by CORS. Check it when exposed.
+      const range = response.headers.get('Content-Range');
+      if (range && !range.startsWith(`bytes ${start}-${end}/`)) {
+        response.body?.cancel();
+        throw new Error('Incorrect video range');
+      }
+      const data = await response.blob();
+      if (data.size !== end - start + 1) throw new Error('Incomplete video range');
+      return data;
+    } catch (error) {
+      if (signal.aborted || !retryable || attempt >= 3 || !navigator.onLine) throw error;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+    }
+    $('buffer-label').textContent = 'Retrying… (Cancel)';
+    await bufferDelay(500 * 2 ** attempt, signal);
+    if (!signal.aborted) $('buffer-label').textContent = 'Cancel Buffering';
   }
-  const data = await response.blob();
-  if (data.size !== end - start + 1) throw new Error('Incomplete video range');
-  return data;
 }
 
 async function bufferStart(url, size, time, signal) {
   if (time === 0) return { start: 0, end: size };
   // Only inspect MP4 headers and the sample index before fetching media.
   // Fast-start files put moov first. Others put it right after mdat.
-  const header = await readVideoRange(url, 0, 63, signal);
+  const header = await requestVideoBytes(url, signal, 0, 63);
   const head = new DataView(await header.arrayBuffer());
   let offset = 0;
   while (offset + 8 <= head.byteLength && head.getUint32(offset + 4) !== 0x6d6f6f76) {
@@ -2780,11 +2859,24 @@ async function bufferStart(url, size, time, signal) {
   if (length <= 8 || length > 16 * 1024 * 1024 || offset + length > size) {
     throw new Error('Missing movie index');
   }
-  const index = await readVideoRange(url, offset, offset + length - 1, signal);
-  const start = videoChunkOffset(await index.arrayBuffer(), time);
-  if (!(start > 0 && start < size)) throw new Error('Invalid movie offset');
-  // A trailing index has already been fetched, so reuse it.
-  return offset > start && offset + length === size ? { start, end: offset, index } : { start, end: size };
+  const index = await requestVideoBytes(url, signal, offset, offset + length - 1);
+  const chunk = videoChunkOffset(await index.arrayBuffer(), time);
+  if (!(chunk > 0 && chunk < size)) throw new Error('Invalid movie offset');
+  const trailing = offset > chunk && offset + length === size;
+  const end = trailing ? offset : size;
+  // Retain both layouts' metadata, including the file signature and the
+  // leading moov for fast-start files. Keep a small probe and audio overlap.
+  let prefix = trailing ? header : new Blob([header.slice(0, offset), index]);
+  const overlap = 128 * 1024;
+  // The first frame can already be inside the initial 64-byte read.
+  const start = Math.max(prefix.size, chunk - overlap);
+  if (start >= end) throw new Error('Invalid movie boundaries');
+  const probeEnd = Math.min(start, prefix.size + overlap);
+  if (probeEnd > prefix.size) {
+    const probe = await requestVideoBytes(url, signal, prefix.size, probeEnd - 1);
+    prefix = new Blob([prefix, probe]);
+  }
+  return { start, end, prefix, index: trailing ? index : null };
 }
 
 function setBufferProgress(percent) {
@@ -2794,6 +2886,14 @@ function setBufferProgress(percent) {
   ring.style.setProperty('--buffer-percent', (percent ?? 0) + '%');
 }
 
+function canRecoverFromBuffer() {
+  const buffer = videoBuffer;
+  return buffer && buffer.next === buffer.size && buffer.size > 0 &&
+    (buffer.start === 0 || retryPosition() >= buffer.time) &&
+    navigator.serviceWorker?.controller && savedPlaybackStart && !video.paused &&
+    !video.ended && !mediaAttempt.recovered && playingEpisode(state.playlist[state.index]);
+}
+
 function nativeBufferEnd(time) {
   for (let i = 0; i < video.buffered.length; i++) {
     if (video.buffered.start(i) <= time && video.buffered.end(i) >= time) return video.buffered.end(i);
@@ -2801,7 +2901,80 @@ function nativeBufferEnd(time) {
   return time;
 }
 
-bufferButton.addEventListener('click', async () => {
+async function fillVideoBuffer(buffer) {
+  const { signal } = buffer.controller;
+  buffer.paused = false;
+  if (!navigator.serviceWorker.controller) {
+    $('buffer-label').textContent = 'Connecting… (Cancel)';
+    const connected = await connectBufferWorker(signal);
+    if (signal.aborted) return;
+    if (!connected) {
+      pauseBuffer(buffer, 'Buffer Video couldn’t connect. Check site permissions and try again.');
+      return;
+    }
+  }
+  syncBufferRouting();
+  $('buffer-label').textContent = 'Cancel Buffering';
+  const ahead = $('buffer-ahead');
+  try {
+    if (buffer.next == null) {
+      const time = nativeBufferEnd(state.startAt ?? video.currentTime);
+      if (time >= buffer.duration) {
+        clearVideoBuffer();
+        return showToast('The rest of this episode is already buffered.');
+      }
+      setBufferProgress(0);
+      const size = await requestVideoBytes(buffer.url, signal);
+      if (signal.aborted) return;
+      if (!Number.isSafeInteger(size) || size <= 0) throw new Error('Unknown video size');
+      const layout = await bufferStart(buffer.url, size, time, signal);
+      if (signal.aborted) return;
+      Object.assign(buffer, layout, { next: layout.start, size, time });
+      ahead.style.left = 100 * time / buffer.duration + '%';
+    }
+    const { start, end, index, time } = buffer;
+    while (buffer.next < end) {
+      const stop = Math.min(buffer.next + 4 * 1024 * 1024, end);
+      const data = await requestVideoBytes(buffer.url, signal, buffer.next, stop - 1);
+      if (signal.aborted) return;
+      buffer.parts.push(data);
+      buffer.tail = null;
+      buffer.next = stop;
+      const fraction = (stop - start) / (end - start);
+      setBufferProgress(Math.floor(100 * fraction));
+      ahead.style.width = 100 * (1 - time / buffer.duration) * fraction + '%';
+    }
+    if (index) buffer.parts.push(index);
+    if (buffer.prefix?.size === start) {
+      buffer.parts.unshift(buffer.prefix);
+      buffer.start = 0;
+      buffer.prefix = null;
+    }
+    buffer.tail = new Blob(buffer.parts, { type: 'video/mp4' });
+    buffer.parts = [];
+    buffer.next = buffer.size;
+    bufferButton.disabled = true;
+    $('buffer-label').textContent = 'Buffered to End';
+  } catch (error) {
+    if (signal.aborted) return;
+    console.warn('Buffer Video stopped', error);
+    pauseBuffer(buffer, 'Couldn’t buffer the remaining video.');
+  }
+}
+
+function pauseBuffer(buffer, message) {
+  if (buffer.next > buffer.start) {
+    buffer.paused = true;
+    $('buffer-label').textContent = 'Resume Buffering';
+    showToast('Buffering paused. Choose Resume Buffering to continue from this point.');
+  } else {
+    clearVideoBuffer();
+    showToast(message + ' Streaming is still available.');
+  }
+}
+
+bufferButton.addEventListener('click', () => {
+  if (videoBuffer?.paused) return fillVideoBuffer(videoBuffer);
   if (videoBuffer) return clearVideoBuffer();
   if (!mediaAttempt) return;
   if (!navigator.serviceWorker) {
@@ -2810,57 +2983,11 @@ bufferButton.addEventListener('click', async () => {
   }
   const duration = video.duration;
   if (!Number.isFinite(duration) || duration <= 0) return showToast('Wait for the episode to load.');
-  const controller = new AbortController();
-  const { signal } = controller;
-  const buffer = videoBuffer = { controller, url: mediaAttempt.url, parts: [] };
-  if (!navigator.serviceWorker.controller) {
-    $('buffer-label').textContent = 'Connecting… (Cancel)';
-    const connected = await connectBufferWorker(signal);
-    if (signal.aborted) return;
-    if (!connected) {
-      clearVideoBuffer();
-      return showToast('Buffer Video couldn’t connect. Check site permissions and try again. Streaming is still available.');
-    }
-  }
-  const time = nativeBufferEnd(state.startAt ?? video.currentTime);
-  if (time >= duration) {
-    clearVideoBuffer();
-    return showToast('The rest of this episode is already buffered.');
-  }
-  const { url } = buffer;
-  syncBufferRouting();
-  $('buffer-label').textContent = 'Cancel Buffering';
-  setBufferProgress(0);
-  try {
-    const head = await fetch(url, { method: 'HEAD', signal });
-    const size = Number(head.headers.get('Content-Length'));
-    if (!head.ok || !Number.isSafeInteger(size) || size <= 0) throw new Error('Unknown video size');
-    if (signal.aborted) return;
-    const { start, end, index } = await bufferStart(url, size, time, signal);
-    if (signal.aborted) return;
-    Object.assign(buffer, { start, next: start, size });
-    const ahead = $('buffer-ahead');
-    ahead.style.left = 100 * time / duration + '%';
-    // Make each range usable as it arrives. Never wrap back to earlier media.
-    while (buffer.next < end) {
-      const stop = Math.min(buffer.next + 4 * 1024 * 1024, end);
-      const data = await readVideoRange(url, buffer.next, stop - 1, signal);
-      if (signal.aborted) return;
-      buffer.parts.push(data);
-      buffer.next = stop;
-      const fraction = (stop - start) / (end - start);
-      setBufferProgress(Math.floor(100 * fraction));
-      ahead.style.width = 100 * (1 - time / duration) * fraction + '%';
-    }
-    if (index) buffer.parts.push(index);
-    buffer.next = size;
-    bufferButton.disabled = true;
-    $('buffer-label').textContent = 'Buffered to End';
-  } catch {
-    if (signal.aborted) return;
-    clearVideoBuffer();
-    showToast('Couldn’t buffer the remaining video. You can keep streaming or try again.');
-  }
+  videoBuffer = { controller: new AbortController(), url: mediaAttempt.url, parts: [], duration };
+  fillVideoBuffer(videoBuffer);
+});
+window.addEventListener('online', () => {
+  if (videoBuffer?.paused) fillVideoBuffer(videoBuffer);
 });
 
 /* Settings menu */
@@ -3251,7 +3378,18 @@ video.addEventListener('canplay', hideLoading);
 video.addEventListener('waiting', () => {
   clearTimeout(bufferingTimer);
   bufferingTimer = setTimeout(() => {
-    if (!video.paused && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) showLoading();
+    if (video.paused || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
+    showLoading();
+    if (!videoBuffer) return;
+    // An already-open HTTP request can stall without a media error. Give it
+    // time to resume before asking the worker for the same position once.
+    const position = video.currentTime;
+    bufferingTimer = setTimeout(() => {
+      if (canRecoverFromBuffer() && !seeking && !video.seeking && !video.error &&
+          video.currentTime === position && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
+        recoverInterruptedPlayback();
+      }
+    }, 5000);
   }, 400);
 });
 video.addEventListener('seeking', () => {
