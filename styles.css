@@ -1236,7 +1236,8 @@ select.cols-select {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   font-size: 13px; min-height: 44px; width: 100%;
 }
-[data-panel="preferences"] select {
+#audio-track-row { justify-content: space-between; }
+#audio-track, [data-panel="preferences"] select {
   color-scheme: dark; border-radius: 6px; padding: 6px; background: var(--bg-3);
   color: var(--text); font: inherit; border: 1px solid var(--border-hover);
 }

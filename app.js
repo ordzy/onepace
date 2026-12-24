@@ -862,7 +862,7 @@ function episodeDetails(arc, e) {
       <div class="ep-modal-meta">
         <div class="ep-modal-arc">${esc(arc.name)} · Episode ${String(e.ep).padStart(2, '0')}</div>
         <h2 class="ep-modal-title">${esc(e.title || 'Episode ' + e.ep)}</h2>
-        <div class="ep-modal-lang">${e.lang} audio${e.filler ? ' · Filler' : ''}${e.alt ? ' · Alt' : ''}</div>
+        <div class="ep-modal-lang">${e.dualAudio ? 'English / Japanese' : e.lang} audio${e.filler ? ' · Filler' : ''}${e.alt ? ' · Alt' : ''}</div>
       </div>
     </div>
     <div class="ep-modal-desc-label">Overview</div>
@@ -1026,14 +1026,19 @@ function openPlayer(startAt, retry = false) {
   // A connected Web Audio source needs CORS or the browser will mute it.
   if (retry && !mediaSource && boostGainValue === 1) video.removeAttribute('crossorigin');
   else video.crossOrigin = 'anonymous';
+  if (ep.dualAudio && preferences.audio === 'Sub' && !video.audioTracks &&
+      navigator.serviceWorker?.controller && video.hasAttribute('crossorigin')) {
+    setAudioURL(url, ep.dualAudio, 'Sub');
+  }
   // A manual or installed-app retry can change the URL's cache key.
   if (videoBuffer && mediaAttempt?.episode === ep) videoBuffer.url = url.href;
   else clearVideoBuffer();
-  mediaAttempt = { episode: ep, url: url.href, retry };
+  mediaAttempt = { episode: ep, url: url.href, retry,
+    audio: ep.dualAudio ? preferences.audio : ep.lang };
   loadPlayerSource();
 }
 
-function loadPlayerSource() {
+function loadPlayerSource(play = true) {
   syncBufferRouting();
   video.src = mediaAttempt.url;
   // Recovery reuses the same episode's already loaded captions, even offline.
@@ -1041,7 +1046,7 @@ function loadPlayerSource() {
   video.defaultPlaybackRate = selectedSpeed;
   video.load();
   video.playbackRate = selectedSpeed;
-  startPlayback();
+  if (play) startPlayback();
 }
 
 async function startPlayback() {
@@ -1098,6 +1103,13 @@ function showPlaybackError(err) {
     if (recover) return recoverInterruptedPlayback();
   }
   cancelAutoplay();
+  // A failed alternate header must not change the preference for later episodes.
+  if (code !== 1 && new URL(mediaAttempt.url).searchParams.has('op_jpn')) {
+    mediaAttempt.audioFailed = true;
+    showToast('Japanese audio could not load. Returning to English.');
+    selectEmbeddedAudio('Dub');
+    return;
+  }
   if (installedApp && !mediaAttempt.retry && navigator.onLine !== false &&
       (code === 2 || code === 4 || err?.name === 'NotSupportedError')) {
     openPlayer(retryPosition(), true);
@@ -1142,6 +1154,7 @@ function updatePlayerUI() {
   renderSyncStatus();
   $('player-error').classList.add('hidden');
   settingsMenu.classList.add('hidden');
+  $('audio-track-row').classList.add('hidden');
   bufferEl.style.width = '0%';
   updateProgressSections(0);
   setProgressUI(0);
@@ -2073,6 +2086,83 @@ $('btn-full').addEventListener('click', () => {
     else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iOS Safari fallback
   }
 });
+// The catalog language stays stable for watch history and captions. Embedded
+// tracks share the same video timeline, even when switching requires a reload.
+const audioSelector = $('audio-track');
+function embeddedTracks() {
+  const tracks = Array.from(video.audioTracks || []);
+  const english = tracks.find(t => /^(en|eng)(-|$)/i.test(t.language) || /^English\b/i.test(t.label));
+  const japanese = tracks.find(t => /^(ja|jpn)(-|$)/i.test(t.language) || /^Japanese\b/i.test(t.label));
+  return english && japanese && english !== japanese ? { Dub: english, Sub: japanese } : null;
+}
+
+function setAudioURL(url, layout, lang) {
+  if (lang === 'Sub') url.searchParams.set('op_jpn', [layout.size, layout.englishType, layout.japaneseFlags].join(','));
+  else url.searchParams.delete('op_jpn');
+}
+
+function reflectAudio(lang) {
+  audioSelector.value = lang;
+  if (mediaAttempt?.episode.dualAudio && mediaAttempt.audio !== lang) {
+    mediaAttempt.audio = lang;
+    clearCaptions();
+    loadCaptions();
+  }
+}
+
+function selectEmbeddedAudio(lang) {
+  const attempt = mediaAttempt;
+  if (!attempt) return;
+  const tracks = embeddedTracks();
+  if (tracks) {
+    for (const track of Array.from(video.audioTracks)) {
+      if (track !== tracks[lang] && track.enabled) track.enabled = false;
+    }
+    tracks[lang].enabled = true;
+    reflectAudio(lang);
+    return;
+  }
+  if (!attempt.episode.dualAudio) return;
+  const url = new URL(attempt.url);
+  const current = url.searchParams.has('op_jpn') ? 'Sub' : 'Dub';
+  if (current === lang) return reflectAudio(current);
+  if (lang === 'Sub' && (!navigator.serviceWorker?.controller || !video.hasAttribute('crossorigin'))) {
+    reflectAudio(current);
+    showToast('Japanese audio needs the site’s service worker and a standard video connection.');
+    return;
+  }
+  setAudioURL(url, attempt.episode.dualAudio, lang);
+  if (lang === 'Sub') attempt.audioFailed = false;
+  const play = attempt.audioFailed ? (attempt.resumeAudio ?? !video.paused) : !video.paused;
+  state.startAt = state.startAt ?? video.currentTime;
+  previousIntroTime = state.startAt;
+  if (replay) replay.position = null;
+  mediaAttempt = { ...attempt, url: url.href, resumeAudio: play, audio: lang };
+  if (videoBuffer) videoBuffer.url = url.href;
+  audioSelector.value = lang;
+  clearCaptions();
+  loadPlayerSource(play);
+}
+
+function setupAudioTracks() {
+  if (!mediaAttempt) return;
+  const available = Boolean(embeddedTracks() || mediaAttempt.episode.dualAudio);
+  $('audio-track-row').classList.toggle('hidden', !available);
+  if (available) selectEmbeddedAudio(mediaAttempt.audioFailed ? 'Dub' : preferences.audio);
+}
+audioSelector.addEventListener('change', () => {
+  const lang = audioSelector.value;
+  selectEmbeddedAudio(lang);
+  if (audioSelector.value === lang) preferAudio(lang);
+});
+video.audioTracks?.addEventListener?.('change', () => {
+  const tracks = embeddedTracks();
+  if (tracks && video.readyState >= 1) reflectAudio(tracks.Sub.enabled ? 'Sub' : 'Dub');
+});
+navigator.serviceWorker?.addEventListener('controllerchange', () => {
+  if (mediaAttempt?.episode.dualAudio && video.readyState >= 1) setupAudioTracks();
+});
+
 $('player-subs').addEventListener('click', () => {
   const ep = state.playlist[state.index];
   const sibling = state.currentArc.episodes.find(e => e.url && e.ep === ep.ep && e.lang !== ep.lang);
@@ -2099,7 +2189,7 @@ function showEpisodePreview(button, ep, scrollToRow) {
   button.setAttribute('aria-expanded', 'true');
   episodePreview.innerHTML = `
     <strong>${ep.ep} · ${esc(ep.title)}</strong>
-    <small>${esc(ep.lang)} audio${ep.filler ? ' · Filler' : ''}${ep.alt ? ' · Alt' : ''}</small>
+    <small>${ep.dualAudio ? 'English / Japanese' : esc(ep.lang)} audio${ep.filler ? ' · Filler' : ''}${ep.alt ? ' · Alt' : ''}</small>
     <p>${esc(ep.description) || 'No synopsis available for this episode.'}</p>
     ${ep.anime ? `<small>Anime episodes: ${esc(ep.anime)}</small>` : ''}
     ${ep.manga ? `<small>Manga chapters: ${esc(ep.manga)}</small>` : ''}`;
@@ -2614,26 +2704,29 @@ function loadCaptions() {
   const dub = episode?.lang === 'Dub' && !episode.embeddedCaptions;
   $('embedded-captions').classList.toggle('hidden', !episode?.embeddedCaptions);
   $('caption-options').classList.toggle('hidden', !dub);
+  const translated = episode?.dualAudio && mediaAttempt.audio === 'Sub';
+  const source = translated ? 'English translation' : episode?.dualAudio ? 'English dub captions' : 'Auto-generated';
+  $('caption-status').textContent = source;
   if (!dub || !captionToggle.checked || !video.src) return;
   const url = new URL(mediaAttempt.url);
   const track = document.createElement('track');
   captionTrack = track;
   track.kind = 'subtitles';
   track.srclang = 'en';
-  track.label = 'English (auto-generated)';
+  track.label = episode.dualAudio ? source : 'English (auto-generated)';
   track.default = true;
   $('caption-status').textContent = 'Loading…';
   track.addEventListener('load', () => {
     if (track !== captionTrack) return;
     positionCaptionCues();
     updateCaptionMode();
-    $('caption-status').textContent = 'Auto-generated';
+    $('caption-status').textContent = source;
   });
   track.addEventListener('error', () => {
     if (track !== captionTrack) return;
     $('caption-status').textContent = 'Unavailable for this episode';
   });
-  const subtitleUrl = new URL('/subtitles' + url.pathname.replace(/\.mp4$/i, '.en.vtt'), url).href;
+  const subtitleUrl = new URL('/subtitles' + url.pathname.replace(/\.mp4$/i, translated ? '.ja.en.vtt' : '.en.vtt'), url).href;
   if (video.hasAttribute('crossorigin')) {
     track.src = subtitleUrl;
   } else {
@@ -3062,8 +3155,9 @@ function preferAudio(lang) {
 $('pref-audio').value = preferences.audio;
 $('pref-audio').addEventListener('change', e => {
   preferAudio(e.target.value);
-  // Keep the current stream and position untouched. Use the preference for navigation.
+  // Separate language files still use this preference on the next navigation.
   if (overlay.classList.contains('hidden')) return;
+  if (!$('audio-track-row').classList.contains('hidden')) selectEmbeddedAudio(preferences.audio);
   const active = state.playlist[state.index];
   state.playlist = sortedEps(state.currentArc, 'all').filter(ep => ep.url);
   state.playlist[state.index] = active;
@@ -3398,7 +3492,8 @@ video.addEventListener('loadedmetadata', () => {
   if (overlay.classList.contains('hidden')) return;
   updateProgressSections(video.duration);
   // Even the last few seconds are valid when recovering an active stream.
-  const resumeBefore = mediaAttempt.recovered ? video.duration : video.duration - 5;
+  const resumeBefore = mediaAttempt.recovered || mediaAttempt.resumeAudio != null ? video.duration : video.duration - 5;
+  delete mediaAttempt.resumeAudio;
   if (state.startAt > 0 && state.startAt < resumeBefore) video.currentTime = state.startAt;
   state.startAt = null;
   video.playbackRate = boosting ? 2 : selectedSpeed;
@@ -3409,6 +3504,7 @@ video.addEventListener('loadedmetadata', () => {
   syncVolumeUI();
   updateSkipButton();
   resetIdleTimer();
+  setupAudioTracks();
 });
 video.addEventListener('playing', () => {
   if (overlay.classList.contains('hidden') || video.paused) return;

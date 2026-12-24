@@ -78,21 +78,66 @@ async function videoRange(event, start, end) {
   }
 }
 
+// Firefox and other players without audioTracks use the same MP4 and byte
+// ranges. In the response only, mark the English trak as padding and enable
+// the Japanese track. No change to the original file or the buffered bytes.
+function japaneseAudio(response, layout, start, end) {
+  if (!response.ok || !response.body) return response;
+  const [size, english, japanese] = layout.split(',').map(Number);
+  if (![size, english, japanese].every(Number.isSafeInteger) ||
+      english < 8 || japanese <= english + 4 || japanese >= Math.min(size, 16 * 1024 * 1024)) {
+    throw new Error('Invalid audio track layout');
+  }
+  const partial = response.status === 206;
+  const first = !partial ? 0 : start ?? Math.max(0, size - end);
+  const length = Number(response.headers.get('Content-Length'));
+  if (first > japanese || first + length <= english) return response;
+  if (!length || first + length > size || (!partial && length !== size) ||
+      (partial && end == null && first + length !== size && !response.headers.has('Content-Range'))) {
+    throw new Error('Audio track layout does not match this file');
+  }
+  const headers = new Headers(response.headers);
+  // S3 may expose Content-Length but hide Content-Range from CORS clients.
+  if (partial) headers.set('Content-Range', `bytes ${first}-${first + length - 1}/${size}`);
+  headers.set('Cache-Control', 'no-store');
+  headers.delete('ETag');
+  let offset = first;
+  const body = response.body.pipeThrough(new TransformStream({
+    transform(bytes, controller) {
+      const limit = offset + bytes.length;
+      for (let pos = Math.max(english, offset); pos < Math.min(english + 4, limit); pos++) {
+        if (bytes[pos - offset] !== 'trak'.charCodeAt(pos - english)) throw new Error('Unexpected audio header');
+        bytes[pos - offset] = 'free'.charCodeAt(pos - english);
+      }
+      if (japanese >= offset && japanese < limit) {
+        if (bytes[japanese - offset] !== 2) throw new Error('Unexpected audio flags');
+        bytes[japanese - offset] = 3;
+      }
+      offset = limit;
+      controller.enqueue(bytes);
+    }
+  }));
+  return new Response(body, { status: response.status, headers });
+}
+
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   // Only native video requests may use buffered data. The player's own
   // prefetches always go to the network, even when they include Range.
-  if (event.clientId && !directVideoClients.has(event.clientId) && request.destination === 'video' &&
+  const layout = url.searchParams.get('op_jpn');
+  const buffered = event.clientId && !directVideoClients.has(event.clientId);
+  if ((buffered || layout) && request.destination === 'video' &&
       url.origin === 'https://one-pace.s3.us-east-2.amazonaws.com' && url.pathname.endsWith('.mp4')) {
     const value = request.headers.get('Range');
     const range = value == null ? null : /^bytes=(\d*)-(\d*)$/i.exec(value);
     if (value != null && (!range || (!range[1] && !range[2]))) return;
     const start = !range ? 0 : range[1] ? Number(range[1]) : null;
     const end = range?.[2] ? Number(range[2]) : null;
-    event.respondWith(videoRange(event, start, end).catch(() => null)
-      .then(response => response || fetch(request)));
+    const source = buffered ? videoRange(event, start, end).catch(() => null)
+      .then(response => response || fetch(request)) : fetch(request);
+    event.respondWith(layout ? source.then(response => japaneseAudio(response, layout, start, end)) : source);
     return;
   }
   if (request.headers.has('Range')) return;

@@ -3711,3 +3711,115 @@ test('arc completion preserves a premiere resume point and skips watched or unav
   finish(33,39);
   assert.equal(w.getCW()['34:1:Dub'],undefined);
 });
+
+test('native embedded audio switches language and the matching captions in place', async t => {
+  const tracks = [{language:'ja', enabled:true}, {language:'eng', enabled:false}];
+  const { w, $, video, emit } = await site(t, '#/watch/35/60/Dub', w => {
+    enableWano(w);
+    Object.defineProperty(w.document.getElementById('video'), 'audioTracks', {value:tracks});
+  });
+  emit('loadedmetadata');
+  assert.ok(!hidden($('audio-track-row')));
+  $('english-captions').click();
+  assert.match(video.querySelector('track').src, /WA60\.en\.vtt$/);
+  assert.deepEqual(tracks.map(t => t.enabled), [false, true]);
+  const src = video.src;
+  video.currentTime = 600;
+  video.pause();
+  $('audio-track').value = 'Sub';
+  $('audio-track').dispatchEvent(new w.Event('change'));
+  assert.deepEqual(tracks.map(t => t.enabled), [true, false]);
+  assert.equal(video.querySelectorAll('track').length, 1);
+  assert.match(video.querySelector('track').src, /WA60\.ja\.en\.vtt$/);
+  assert.equal(video.currentTime, 600);
+  assert.equal(video.src, src);
+  assert.ok(video.paused);
+  assert.equal(w.localStorage.getItem('onepace.audio'), 'Sub');
+  assert.ok(!hidden($('caption-options')));
+  tracks.length = 1;
+  w.playEpisode(35, 59, 'Dub');
+  emit('loadedmetadata');
+  assert.ok(hidden($('audio-track-row')));
+});
+
+test('Japanese fallback keeps playback position, paused state, speed and watch identity', async t => {
+  const { w, $, video, emit } = await site(t, '#/watch/35/60/Dub', w => {
+    enableWano(w);
+    Object.defineProperty(w.document.getElementById('video'), 'audioTracks', {value:undefined});
+    const workers = new w.EventTarget();
+    workers.controller = { postMessage() {} };
+    workers.register = async () => ({active:workers.controller});
+    Object.defineProperty(w.navigator, 'serviceWorker', {value:workers});
+    w.localStorage.setItem('onepace.speed', '1.5');
+  });
+  emit('loadedmetadata');
+  emit('playing');
+  const original = video.src;
+  $('english-captions').click();
+  video.currentTime = 1497;
+  video.pause();
+  const change = value => {
+    $('audio-track').value = value;
+    $('audio-track').dispatchEvent(new w.Event('change'));
+    emit('loadedmetadata');
+  };
+  change('Sub');
+  assert.match(video.src, /WA60\.mp4\?op_jpn=/);
+  assert.match(video.querySelector('track').src, /WA60\.ja\.en\.vtt$/);
+  assert.equal(video.currentTime, 1497);
+  assert.equal(video.paused, true);
+  assert.equal(video.playbackRate, 1.5);
+  assert.equal(w.location.hash, '#/watch/35/60/Dub');
+  await video.play();
+  change('Dub');
+  assert.match(video.querySelector('track').src, /WA60\.en\.vtt$/);
+  assert.equal(video.src, original);
+  assert.equal(video.paused, false);
+  assert.equal(video.currentTime, 1497);
+  change('Sub');
+  $('btn-next').click();
+  assert.match(video.src, /WA61\.mp4\?op_jpn=/);
+  emit('loadedmetadata');
+  assert.equal($('audio-track').value, 'Sub');
+  assert.match(video.querySelector('track').src, /WA61\.ja\.en\.vtt$/);
+  video.currentTime = 91;
+  Object.defineProperty(video, 'error', {value:{code:3}, configurable:true});
+  emit('error');
+  delete video.error;
+  emit('loadedmetadata');
+  assert.equal($('audio-track').value, 'Dub');
+  assert.equal(video.currentTime, 91);
+  assert.equal(w.localStorage.getItem('onepace.audio'), 'Sub');
+  assert.match(video.querySelector('track').src, /WA61\.en\.vtt$/);
+});
+
+test('Japanese audio changes only MP4 track headers, including split and partial reads', async () => {
+  const handlers = {};
+  const self = { location:new URL('https://test.invalid/sw.js'), addEventListener(name, fn) { handlers[name] = fn; } };
+  const mp4 = Buffer.alloc(100);
+  mp4.write('trak', 30);
+  mp4[70] = 2;
+  require('node:vm').runInNewContext(read('version.js') + '\n' + read('sw.js'), {
+    self, importScripts() {}, URL, Headers, Response, TransformStream, fetch: async request => {
+      const [, first, last] = /bytes=(\d+)-(\d+)/.exec(request.headers.get('Range')).map(Number);
+      const bytes = mp4.subarray(first, last + 1);
+      const stream = new ReadableStream({start(c) {
+        for (const byte of bytes) c.enqueue(Uint8Array.of(byte));
+        c.close();
+      }});
+      return new Response(stream, {status:206, headers:{'Content-Length':bytes.length}});
+    }
+  });
+  const expected = Buffer.from(mp4);
+  expected.write('free', 30);
+  expected[70] = 3;
+  for (const [first, last] of [[0,99],[0,31],[32,65],[70,99],[80,99]]) {
+    const request = {method:'GET', destination:'video', headers:new Headers({Range:'bytes='+first+'-'+last}),
+      url:'https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA60.mp4?op_jpn=100,30,70'};
+    let response;
+    handlers.fetch({request, respondWith(task) { response = task; }});
+    const result = await response;
+    assert.equal(result.status, 206);
+    assert.deepEqual(Buffer.from(await result.arrayBuffer()), expected.subarray(first, last + 1));
+  }
+});
