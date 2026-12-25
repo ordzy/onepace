@@ -2867,37 +2867,77 @@ test('ambient lighting uses the preset on the background without resizing the vi
 
 test('ambient WebGL projection follows video frames and stops when there are no margins', async t => {
   const { w, $, video, emit } = await site(t, '#/watch/24/1/Dub');
-  const uniforms = {}, uploads = [], callbacks = new Map();
+  const uniforms = {}, uploads = [], allocations = [], callbacks = new Map();
   let draws = 0, lost = false;
   const gl = new Proxy({
     getProgramParameter: () => true, getUniformLocation: (_, name) => name,
     uniform2f: (name, x, y) => { uniforms[name] = [x, y]; },
-    texImage2D: (...args) => uploads.push(args.at(-1).width),
+    FRAMEBUFFER_COMPLETE: 1, checkFramebufferStatus: () => 1,
+    texImage2D: (...args) => args.at(-1) === null
+      ? allocations.push(args.slice(3,5)) : uploads.push(args.at(-1)),
     isContextLost: () => lost, drawArrays: () => draws++
   }, { get: (target, prop) => target[prop] || (() => {}) });
-  const { layers } = mockProjection(w, video, gl);
+  const { layers, frames, gradients } = mockProjection(w, video, gl);
   video.requestVideoFrameCallback = cb => { callbacks.set(1, cb); return 1; };
   video.cancelVideoFrameCallback = id => callbacks.delete(id);
   await video.play();
   $('pref-ambilight').click();
   assert.deepEqual(uniforms.fScale, [2.8, 4.20625]);
   assert.deepEqual(uniforms.fScaleStep, [.12, .21375]);
-  assert.deepEqual(uploads, [512, 912]);
-  callbacks.get(1)();
-  assert.equal(draws, 2);
-  assert.deepEqual(uploads, [512, 912, 912]);
+  assert.deepEqual(uploads, [video]);
+  assert.deepEqual(allocations, [[238,181], [238,181]]);
+  callbacks.get(1)(100, { presentedFrames: 2 });
+  assert.equal(draws, 6); // projection and two blur passes per frame
+  assert.deepEqual(uploads, [video, video]);
+  assert.equal(allocations.length, 2);
+  assert.equal(frames.length + gradients.length, 0);
+  $('ambilight-blur').value = '0';
+  $('ambilight-blur').dispatchEvent(new w.Event('input'));
+  assert.equal(draws, 7); // skip both blur passes
+  assert.equal(allocations.length, 2);
   Object.defineProperty(video, 'clientHeight', { value: 450 });
   emit('resize');
   assert.equal(callbacks.size, 0);
   assert.ok(!$('player-overlay').classList.contains('ambient'));
   Object.defineProperty(video, 'clientHeight', { value: 900 });
   emit('resize');
-  assert.equal(draws, 3);
+  assert.equal(draws, 8);
   lost = true;
-  callbacks.get(1)();
+  callbacks.get(1)(200, { presentedFrames: 3 });
   assert.equal(layers.length, 18);
   video.pause();
   assert.equal(callbacks.size, 0);
+});
+
+test('ambient lighting skips invisible work and backs off temporarily when playback drops frames', async t => {
+  const { w, video, $, emit } = await site(t, '#/watch/24/1/Dub');
+  const { frames, gradients } = mockProjection(w, video);
+  let callback, now = 0, total = 0, dropped = 0;
+  video.requestVideoFrameCallback = cb => { callback = cb; return 1; };
+  video.cancelVideoFrameCallback = () => { callback = null; };
+  video.getVideoPlaybackQuality = () => ({totalVideoFrames: total, droppedVideoFrames: dropped});
+  w.performance.now = () => now;
+  Object.defineProperty(video, 'clientHeight', {value:450});
+  $('pref-ambilight').click();
+  assert.equal(gradients.length, 0);
+  assert.equal(frames.length, 0);
+  Object.defineProperty(video, 'clientHeight', {value:600});
+  emit('resize');
+  const advance = delta => { now += delta; callback(now, {presentedFrames:++total}); };
+  advance(40);
+  total = 24;
+  dropped = 3;
+  advance(980);
+  advance(40);
+  assert.equal(frames.length, 3);
+  advance(40);
+  assert.equal(frames.length, 4);
+  advance(5000);
+  advance(40);
+  assert.equal(frames.length, 6);
+  $('pref-ambilight').click();
+  assert.equal(callback, null);
+  assert.equal($('ambilight').width, 1);
 });
 
 test('ambient settings sync live, persist, and reset in both menus', async t => {

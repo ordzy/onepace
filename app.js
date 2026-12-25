@@ -2370,6 +2370,7 @@ for (const type of ['pointerdown', 'focusin']) {
 const ambientToggle = $('pref-ambilight');
 const ambientRanges = [$('ambilight-blur'), $('ambilight-spread')];
 let ambientProjector, ambientFrame, ambientTimer;
+let ambientSample, lastAmbientTime = -Infinity, lastAmbientDraw = -Infinity, reducedUntil = 0;
 function cancelAmbientFrame() {
   if (ambientFrame != null) video.cancelVideoFrameCallback(ambientFrame);
   ambientFrame = null;
@@ -2378,7 +2379,40 @@ function cancelAmbientFrame() {
 
 function stopAmbilight() {
   cancelAmbientFrame();
+  ambientSample = null;
+  reducedUntil = 0;
+  lastAmbientTime = -Infinity;
   overlay.classList.remove('ambient');
+  ambientProjector?.release();
+}
+
+function scheduleAmbilight() {
+  if (video.paused || video.ended) return;
+  if (video.requestVideoFrameCallback && video.cancelVideoFrameCallback) {
+    ambientFrame = video.requestVideoFrameCallback(ambientTick);
+  } else {
+    ambientTimer = setTimeout(ambientTick, 1000 / 30);
+  }
+}
+
+function ambientTick(now = performance.now(), frame) {
+  ambientFrame = null;
+  // Check decoder health once a second. Back off the glow temporarily when
+  // the browser is dropping more than 5% of the actual video frames.
+  if (video.getVideoPlaybackQuality && (!ambientSample || now - ambientSample.time >= 1000)) {
+    const { totalVideoFrames: total, droppedVideoFrames: dropped } = video.getVideoPlaybackQuality();
+    if (ambientSample) {
+      const missed = dropped - ambientSample.dropped;
+      if (missed >= 2 && missed * 20 > total - ambientSample.total) reducedUntil = now + 5000;
+    }
+    ambientSample = { time: now, total, dropped };
+  }
+  // Timer-only browsers can wake up repeatedly on a stalled frame.
+  if ((!frame && video.currentTime === lastAmbientTime) ||
+      (now < reducedUntil && now - lastAmbientDraw < 1000 / 15)) {
+    return scheduleAmbilight();
+  }
+  drawAmbilight();
 }
 
 function drawAmbilight() {
@@ -2390,13 +2424,11 @@ function drawAmbilight() {
   try {
     ambientProjector ??= new AmbientProjector($('ambilight'));
     const visible = ambientProjector.draw(video, ambientRanges[0].valueAsNumber, ambientRanges[1].valueAsNumber);
-    overlay.classList.toggle('ambient', visible);
-    if (!visible || video.paused || video.ended) return;
-    if (video.requestVideoFrameCallback && video.cancelVideoFrameCallback) {
-      ambientFrame = video.requestVideoFrameCallback(drawAmbilight);
-    } else {
-      ambientTimer = setTimeout(drawAmbilight, 1000 / 30);
-    }
+    if (!visible) return stopAmbilight();
+    overlay.classList.toggle('ambient', true);
+    lastAmbientTime = video.currentTime;
+    lastAmbientDraw = performance.now();
+    scheduleAmbilight();
   } catch (error) {
     console.warn('Ambient lighting unavailable', error);
     stopAmbilight();

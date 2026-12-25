@@ -81,111 +81,203 @@ class AmbientProjector {
 
   constructor(canvas) {
     this.canvas = canvas;
-    this.output = canvas.getContext('2d');
-    this.buffer = document.createElement('canvas');
-    this.source = this.buffer.getContext('2d', { alpha: false });
-    this.surface = document.createElement('canvas');
+  }
+
+  initialize() {
+    // A canvas cannot switch context types. Only allocate the 2D surfaces
+    // if WebGL isn't available or the video can't be sampled by a shader.
+    let gl;
     try {
-      const gl = this.surface.getContext('webgl2', { antialias: false, depth: false });
+      gl = this.canvas.getContext('webgl2', { antialias: false, depth: false, stencil: false });
       if (gl) this.gpu = this.createProjector(gl);
-    } catch {
-      // A rejected shader or unavailable context must never block playback.
+    } catch (error) {
+      console.warn('Ambient WebGL unavailable', error);
     }
-    if (!this.gpu) this.useCanvas();
+    if (!this.gpu) this.useCanvas(Boolean(gl));
   }
 
   createProjector(gl) {
-    const program = gl.createProgram();
-    const attach = (type, source) => {
-      const shader = gl.createShader(type);
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-      gl.deleteShader(shader);
+    const program = fragment => {
+      const result = gl.createProgram();
+      const attach = (type, source) => {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        gl.attachShader(result, shader);
+        gl.deleteShader(shader);
+      };
+      attach(gl.VERTEX_SHADER, `#version 300 es
+        layout(location=0) in vec2 position;
+        out vec2 uv;
+        void main() {
+          uv = position * .5 + .5;
+          gl_Position = vec4(position, 0., 1.);
+        }`);
+      attach(gl.FRAGMENT_SHADER, `#version 300 es
+        precision highp float;
+        in vec2 uv;
+        uniform sampler2D image;
+        out vec4 color;
+        ` + fragment);
+      gl.linkProgram(result);
+      if (!gl.getProgramParameter(result, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(result));
+      return result;
     };
-    attach(gl.VERTEX_SHADER, `
-      attribute vec2 vPosition;
-      varying vec2 fUV;
-      void main() {
-        fUV = (vPosition * vec2(1., -1.) + 1.) / 2.;
-        gl_Position = vec4(vPosition, 0., 1.);
-      }`);
-    // multiTexture for one opaque frame. The outermost containing edge
-    // determines the visible projector at each pixel in a single pass.
-    attach(gl.FRAGMENT_SHADER, `
-      precision highp float;
-      varying vec2 fUV;
-      uniform sampler2D textureSampler;
-      uniform sampler2D shadowSampler;
-      uniform vec2 fScale;
-      uniform vec2 fScaleStep;
-      void main() {
-        vec2 direction = ceil(fUV * 2.) - 1.;
-        vec2 iUV = ((direction - fUV) * fScale) / ((direction - .5) * fScaleStep);
-        float i = floor(min(iUV.x, iUV.y));
-        vec2 scaledUV = (fUV - .5) * (fScale / (fScale - fScaleStep * i));
-        vec3 ambientlight = texture2D(textureSampler, .5 + scaledUV, 1.).rgb;
-        float shadowAlpha = texture2D(shadowSampler, fUV).a;
-        float alpha = 1.0 - shadowAlpha;
-        gl_FragColor = vec4(ambientlight * alpha, alpha);
-      }`);
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
-    gl.useProgram(program);
-    const position = gl.getAttribLocation(program, 'vPosition');
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
-    gl.enableVertexAttribArray(position);
 
-    const uniform = name => gl.getUniformLocation(program, name);
-    const scale = uniform('fScale');
-    const step = uniform('fScaleStep');
+    // Work in units of the fitted video. Only the visible part of the
+    // projection and a small border for the blur need a backing texture.
+    const projection = program(`
+      uniform vec2 extent, fScale, fScaleStep, footprint;
+      void main() {
+        vec2 p = (uv - .5) * extent * vec2(1., -1.);
+        vec2 edge = fScale - 2. * abs(p);
+        if (min(edge.x, edge.y) < 0.) { color = vec4(0.); return; }
+        vec2 layer = edge / fScaleStep;
+        vec2 scale = max(vec2(.001), fScale - floor(min(layer.x, layer.y)) * fScaleStep);
+        vec2 center = .5 + p / scale;
+        // Filter a footprint of the original frame without generating a
+        // full-resolution mip chain for the small number of visible pixels.
+        vec2 d = footprint / scale;
+        vec3 rgb = (texture(image, center + d).rgb + texture(image, center - d).rgb
+                  + texture(image, center + vec2(d.x, -d.y)).rgb
+                  + texture(image, center + vec2(-d.x, d.y)).rgb) * .25;
+        // Same horizontal and vertical falloff as the canvas shadow mask.
+        vec2 fade = max(.85 * (fScale - 1.), vec2(.0001));
+        vec2 opacity = 1. - pow(clamp(1. - edge / fade, 0., 1.), vec2(16. / (35. * .64)));
+        // At zero spread the original shadow stops coincide at each end.
+        if (fScale.x == 1.) opacity = p + .5;
+        float alpha = opacity.x * opacity.y;
+        color = vec4(rgb * alpha, alpha);
+      }`);
+    const blur = program(`
+      uniform vec2 direction;
+      uniform vec2 taps[6];
+      void main() {
+        vec4 sum = texture(image, uv) * taps[0].y;
+        for (int i = 1; i < 6; ++i) {
+          if (taps[i].y == 0.) break;
+          vec2 d = direction * taps[i].x;
+          sum += (texture(image, uv + d) + texture(image, uv - d)) * taps[i].y;
+        }
+        color = sum;
+      }`);
+    const location = name => gl.getUniformLocation(projection, name);
+    const direction = gl.getUniformLocation(blur, 'direction');
+    const taps = gl.getUniformLocation(blur, 'taps[0]');
     const target = gl.TEXTURE_2D;
-    for (const unit of [0, 1]) {
-      gl.activeTexture(gl.TEXTURE0 + unit);
-      gl.bindTexture(target, gl.createTexture());
-      gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, unit ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    const texture = () => {
+      const tex = gl.createTexture();
+      gl.bindTexture(target, tex);
+      gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.uniform1i(uniform(unit ? 'textureSampler' : 'shadowSampler'), unit);
-    }
-    const anisotropy = gl.getExtension('EXT_texture_filter_anisotropic');
-    if (anisotropy) {
-      gl.texParameterf(target, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,
-        Math.min(16, gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
-    }
-    const upload = image => gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+      return tex;
+    };
+    const source = texture();
+    const surfaces = [0, 1].map(() => ({ texture: texture(), fbo: gl.createFramebuffer() }));
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(0);
+    let width, height, sigma;
+    const pass = (framebuffer, input) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      gl.bindTexture(target, input);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 10);
+    };
     return {
-      resize: ({ x, y, stepX, stepY }, mask) => {
-        gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
-        gl.uniform2f(scale, x, y);
-        gl.uniform2f(step, stepX, stepY);
-        gl.activeTexture(gl.TEXTURE0);
-        upload(mask);
-        gl.activeTexture(gl.TEXTURE1);
-      },
-      // updateCrop for a centered player. Only shade the visible margins
-      // and enough pixels on either side for the blur kernel.
-      crop: (outerX, outerY, innerX, innerY) => {
+      resize: (layout, pictureWidth, pictureHeight, clientWidth, clientHeight) => {
+        const { w, h, x, y, stepX, stepY, blurPx, blurScale, bound } = layout;
+        // A broader blur can use a smaller surface with the same screen radius.
+        const down = Math.max(blurScale, blurPx / 3.5);
+        sigma = blurPx / down;
+        const pad = Math.ceil(bound / down);
+        width = Math.ceil(Math.min(w * x, w * clientWidth / pictureWidth) / down) + 2 * pad;
+        height = Math.ceil(Math.min(h * y, h * clientHeight / pictureHeight) / down) + 2 * pad;
+        const extentX = width * down / w, extentY = height * down / h;
+        this.canvas.width = width;
+        this.canvas.height = height;
+        this.canvas.style.width = pictureWidth * extentX + 'px';
+        this.canvas.style.height = pictureHeight * extentY + 'px';
+        gl.viewport(0, 0, width, height);
+        gl.useProgram(projection);
+        gl.uniform2f(location('extent'), extentX, extentY);
+        gl.uniform2f(location('fScale'), x, y);
+        gl.uniform2f(location('fScaleStep'), stepX, stepY);
+        gl.uniform2f(location('footprint'), .25 * down / w, .25 * down / h);
+        // Draw a ring. The center behind the opaque video stays empty.
+        const innerX = Math.max(0, (w / down - 2 * pad) / width);
+        const innerY = Math.max(0, (h / down - 2 * pad) / height);
         const vertices = [];
-        for (const [x, y] of [[-1,-1], [1,-1], [1,1], [-1,1], [-1,-1]]) {
-          vertices.push(x * outerX, y * outerY, x * innerX, y * innerY);
+        for (const [a, b] of [[-1,-1], [1,-1], [1,1], [-1,1], [-1,-1]]) {
+          vertices.push(a, b, a * innerX, b * innerY);
         }
-        gl.clear(gl.COLOR_BUFFER_BIT);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+        if (!sigma) return;
+        gl.useProgram(blur);
+        gl.uniform2fv(taps, AmbientProjector.kernel(sigma));
+        for (const surface of surfaces) {
+          gl.bindTexture(target, surface.texture);
+          gl.texImage2D(target, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, surface.fbo);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, target, surface.texture, 0);
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+            throw Error('Incomplete ambient framebuffer');
+          }
+        }
       },
-      draw: () => {
+      release: () => {
+        if (gl.isContextLost()) return;
+        for (const tex of [source, surfaces[0].texture, surfaces[1].texture]) {
+          gl.bindTexture(target, tex);
+          gl.texImage2D(target, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        }
+      },
+      draw: video => {
         if (gl.isContextLost()) return false;
-        upload(this.buffer);
-        gl.generateMipmap(target);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 10);
+        gl.bindTexture(target, source);
+        gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+        gl.useProgram(projection);
+        pass(sigma ? surfaces[0].fbo : null, source);
+        if (sigma) {
+          gl.useProgram(blur);
+          gl.uniform2f(direction, 1 / width, 0);
+          pass(surfaces[1].fbo, surfaces[0].texture);
+          gl.uniform2f(direction, 0, 1 / height);
+          pass(null, surfaces[1].texture);
+        }
         return true;
       }
     };
   }
 
-  useCanvas() {
+  // Combine adjacent Gaussian weights into one bilinear sample per pair.
+  static kernel(sigma) {
+    const taps = new Float32Array(12);
+    const weight = i => Math.exp(-.5 * (i / sigma) ** 2);
+    taps[1] = 1;
+    let total = 1;
+    for (let i = 1; i <= Math.ceil(2.64 * sigma); i += 2) {
+      const a = weight(i), b = weight(i + 1);
+      if (a + b < 1e-6) break;
+      taps[i + 1] = i + b / (a + b);
+      taps[i + 2] = a + b;
+      total += 2 * (a + b);
+    }
+    for (let i = 1; i < taps.length; i += 2) taps[i] /= total;
+    return taps;
+  }
+
+  useCanvas(replace) {
+    if (replace) {
+      const replacement = this.canvas.cloneNode(false);
+      this.canvas.replaceWith(replacement);
+      this.canvas = replacement;
+    }
+    this.output = this.canvas.getContext('2d');
+    this.buffer = document.createElement('canvas');
+    this.source = this.buffer.getContext('2d', { alpha: false });
     // Composite Projector2d's stack from largest to smallest in one surface.
     this.gpu = null;
     this.surface = document.createElement('canvas');
@@ -193,20 +285,29 @@ class AmbientProjector {
     this.layout = null;
   }
 
-  resize(width, height, blur, spread) {
-    const layout = AmbientProjector.geometry(width, height, blur, spread);
+  resizeCanvas(layout, pictureWidth, pictureHeight) {
     const { w, h, x, y, blurScale, blurPx, bound } = layout;
     this.buffer.width = w * 2;
     this.buffer.height = h * 2;
     this.surface.width = Math.floor(w * x);
     this.surface.height = Math.floor(h * y);
     this.mask = AmbientProjector.shadow(layout);
-    this.gpu?.resize(layout, this.mask);
     this.canvas.width = Math.floor((this.surface.width + bound * 2) / blurScale);
     this.canvas.height = Math.floor((this.surface.height + bound * 2) / blurScale);
     this.output.globalCompositeOperation = 'copy';
     if ('filter' in this.output) this.output.filter = 'blur(' + blurPx / blurScale + 'px)';
-    this.layout = { ...layout, width, height, blur, spread };
+    const style = this.canvas.style;
+    style.width = pictureWidth * (x + 2 * bound / w) + 'px';
+    style.height = pictureHeight * (y + 2 * bound / h) + 'px';
+    if (!('filter' in this.output)) style.filter = 'blur(' + blurPx * pictureHeight / h + 'px)';
+  }
+
+  release() {
+    if (!this.layout) return;
+    this.layout = null;
+    this.gpu?.release();
+    if (this.buffer) this.buffer.width = this.surface.width = 1;
+    this.canvas.width = 1;
   }
 
   draw(video, blur, spread) {
@@ -218,49 +319,38 @@ class AmbientProjector {
     if (clientWidth - pictureWidth < 1 && clientHeight - pictureHeight < 1) return false;
 
     const last = this.layout;
-    if (!last || width !== last.width || height !== last.height || blur !== last.blur || spread !== last.spread) {
-      this.resize(width, height, blur, spread);
+    try {
+      if (!last || width !== last.width || height !== last.height || blur !== last.blur ||
+          spread !== last.spread || clientWidth !== last.clientWidth || clientHeight !== last.clientHeight) {
+        const layout = AmbientProjector.geometry(width, height, blur, spread);
+        if (layout.x === 1 && layout.y === 1 && !blur) return false;
+        if (!this.gpu && !this.output) this.initialize();
+        if (this.gpu) this.gpu.resize(layout, pictureWidth, pictureHeight, clientWidth, clientHeight);
+        else this.resizeCanvas(layout, pictureWidth, pictureHeight);
+        this.layout = { ...layout, width, height, blur, spread, clientWidth, clientHeight };
+      }
+      if (!this.gpu) return this.drawCanvas(video);
+      if (this.gpu.draw(video)) return true;
+    } catch (error) {
+      if (!this.gpu) throw error;
     }
-    const { x, y, w, h, scales, bound, blurScale, blurPx } = this.layout;
-    if (x === 1 && y === 1 && !blur) return false;
-    if (this.layout.clientWidth !== clientWidth || this.layout.clientHeight !== clientHeight) {
-      const projectedWidth = pictureWidth * (x + 2 * bound / w);
-      const projectedHeight = pictureHeight * (y + 2 * bound / h);
-      const style = this.canvas.style;
-      style.width = projectedWidth + 'px';
-      style.height = projectedHeight + 'px';
-      if (!('filter' in this.output)) style.filter = 'blur(' + blurPx * pictureHeight / h + 'px)';
-      const margin = bound * projectedHeight / this.canvas.height;
-      this.gpu?.crop(
-        Math.min(1, (clientWidth + 2 * margin) / projectedWidth),
-        Math.min(1, (clientHeight + 2 * margin) / projectedHeight),
-        Math.max(0, (pictureWidth - 2 * margin) / projectedWidth),
-        Math.max(0, (pictureHeight - 2 * margin) / projectedHeight)
-      );
-      this.layout.clientWidth = clientWidth;
-      this.layout.clientHeight = clientHeight;
-    }
+    // Recover from context loss and from video retries that lack CORS.
+    this.useCanvas(true);
+    return this.draw(video, blur, spread);
+  }
 
+  drawCanvas(video) {
+    const { scales, x, y, bound, blurScale } = this.layout;
     this.source.drawImage(video, 0, 0, this.buffer.width, this.buffer.height);
-    if (this.gpu) {
-      try {
-        if (!this.gpu.draw()) this.useCanvas();
-      } catch {
-        // Cross-origin playback retries may only be drawn into a 2D canvas.
-        this.useCanvas();
-      }
-      if (!this.gpu) return this.draw(video, blur, spread);
-    } else {
-      const { width: sw, height: sh } = this.surface;
-      this.stack.globalCompositeOperation = 'source-over';
-      for (let i = scales.length - 1; i >= 0; i--) {
-        const dw = sw * scales[i].x / x;
-        const dh = sh * scales[i].y / y;
-        this.stack.drawImage(this.buffer, (sw - dw) / 2, (sh - dh) / 2, dw, dh);
-      }
-      this.stack.globalCompositeOperation = 'destination-out';
-      this.stack.drawImage(this.mask, 0, 0, sw, sh);
+    const { width: sw, height: sh } = this.surface;
+    this.stack.globalCompositeOperation = 'source-over';
+    for (let i = scales.length - 1; i >= 0; i--) {
+      const dw = sw * scales[i].x / x;
+      const dh = sh * scales[i].y / y;
+      this.stack.drawImage(this.buffer, (sw - dw) / 2, (sh - dh) / 2, dw, dh);
     }
+    this.stack.globalCompositeOperation = 'destination-out';
+    this.stack.drawImage(this.mask, 0, 0, sw, sh);
     const pad = Math.floor(bound / blurScale);
     this.output.drawImage(this.surface, pad, pad, this.canvas.width - 2 * pad, this.canvas.height - 2 * pad);
     return true;
