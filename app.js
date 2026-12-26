@@ -8,16 +8,42 @@ const CW_SYNC_INTERVAL = 1000;
 const VOL_KEY = 'onepace.volume';
 // Fall back to tab memory if storage is blocked or full.
 const memory = new Map();
-function readSetting(key) {
+function readLocal(key) {
   if (memory.has(key)) return memory.get(key);
   try { return localStorage.getItem(key); } catch { return null; }
 }
-function writeSetting(key, value) {
+function writeLocal(key, value) {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
     memory.delete(key);
   } catch { memory.set(key, value); }
+}
+// One metadata field per preference so two devices changing different controls
+// can update them independently. Never copy arbitrary storage or auth tokens.
+const profileKeys = ['gridCols', ...[
+  'audio', 'intro', 'autoplay', 'separateWatched', 'accent', 'speed', 'boost', 'volume', 'muted',
+  'ambilight', 'ambilight-blur', 'ambilight-spread', 'captions', 'caption-size',
+  'caption-color', 'caption-opacity', 'caption-height', 'caption-outline', 'caption-alignment'
+].map(name => 'onepace.' + name)];
+let profileSettings = null;
+let applyingSettings = false;
+function readSetting(key) {
+  if (profileSettings && profileKeys.includes(key)) return profileSettings.values[key]?.[1] ?? null;
+  return readLocal(key);
+}
+function writeSetting(key, value) {
+  if (!profileKeys.includes(key)) return writeLocal(key, value);
+  if (applyingSettings || value === readSetting(key)) return;
+  const profile = profileSettings;
+  if (!profile) return writeLocal(key, value);
+  const previous = profile.values[key]?.[0] || 0;
+  profile.values[key] = [Math.max(Date.now(), previous + 1), value];
+  profile.pending.add(key);
+  persistSettings(profile);
+  clearTimeout(profile.timer);
+  profile.timer = setTimeout(syncSettings, 450);
+  renderSyncStatus();
 }
 const savedIntro = readSetting('onepace.intro');
 const preferences = {
@@ -519,7 +545,8 @@ function continueWatchingItems(map) {
 /* ============ Home ============ */
 function arcCards(arcs, watched, cwMap) {
   return arcs.map(arc => {
-    const dub = arc.episodes.filter(e => e.lang === 'Dub').length;
+    const dub = sortedEps(arc, 'Dub').length;
+    const sub = sortedEps(arc, 'Sub').length;
     const count = uniqueEps(arc);
     return `<a class="arc-card" href="#/arc/${arc.season}">
       <div class="arc-art">
@@ -528,7 +555,7 @@ function arcCards(arcs, watched, cwMap) {
       </div>
       <div class="arc-meta">
         <div class="arc-count">${count} ${count === 1 ? 'episode' : 'episodes'}</div>
-        <div class="arc-sub">${dub} Dub · ${arc.episodes.length - dub} Sub</div>
+        <div class="arc-sub">${dub} Dub · ${sub} Sub</div>
         ${arcWatchLabel(arc, watched, cwMap)}
       </div>
     </a>`;
@@ -666,8 +693,8 @@ function renderArc(season) {
   const arc = state.data.arcs.find(a => a.season === Number(season));
   if (!arc) { location.hash = '#/'; return; }
 
-  const dub = arc.episodes.filter(e => e.lang === 'Dub');
-  const sub = arc.episodes.filter(e => e.lang === 'Sub');
+  const dub = sortedEps(arc, 'Dub');
+  const sub = sortedEps(arc, 'Sub');
   const hasBoth = dub.length > 0 && sub.length > 0;
   const list = sortedEps(arc, 'all');
 
@@ -785,7 +812,7 @@ for (const type of ['click', 'focusin']) {
 function sortedEps(arc, lang, preferred = preferences.audio) {
   const choices = new Map();
   for (const ep of arc.episodes) {
-    if (lang !== 'all' && ep.lang !== lang) continue;
+    if (lang !== 'all' && ep.lang !== lang && !ep.dualAudio) continue;
     const current = choices.get(ep.ep);
     if (!current || (!current.url && ep.url) ||
         (!!current.url === !!ep.url && ep.lang === preferred && current.lang !== preferred)) {
@@ -795,16 +822,19 @@ function sortedEps(arc, lang, preferred = preferences.audio) {
   return [...choices.values()].sort((a, b) => a.ep - b.ep);
 }
 
+function languageTags(episode, both = episode.dualAudio) {
+  return (both || episode.lang === 'Dub' ? '<span class="tag tag-dub">Dub</span>' : '') +
+    (both || episode.lang === 'Sub' ? '<span class="tag tag-sub">Sub</span>' : '');
+}
+
 function episodesHTML(list, arc) {
   if (!list.length) return '<div class="empty">No episodes in this language.</div>';
   arc = arc || state.currentArc;
   const watched = watchedEpisodes();
   const map = getCW();
   return list.map(e => {
-    const both = arc && arc.episodes.some(x => x.ep === e.ep && x.lang !== e.lang);
+    const both = e.dualAudio || arc.episodes.some(x => x.ep === e.ep && x.lang !== e.lang);
     const done = watched.has(`${arc.season}:${e.ep}`);
-    const langLabel = both ? 'Dub/Sub' : e.lang;
-    const langClass = both ? 'both' : (e.lang === 'Dub' ? 'dub' : 'sub');
     return `
     <div class="ep-card" data-ep="${e.ep}" data-audio="${e.lang}">
       ${episodeImage(arc, e, 'ep-thumb')}
@@ -813,7 +843,7 @@ function episodesHTML(list, arc) {
         <div class="ep-title">${esc(e.title || 'Episode ' + e.ep)}</div>
         ${e.description ? '<p class="ep-description">' + esc(e.description) + '</p>' : ''}
         <div class="ep-tags">
-          <span class="tag tag-${langClass}">${langLabel}</span>
+          ${languageTags(e, both)}
           <span class="episode-status">${watchLabel(arc.season, e, watched, map)}</span>
           ${e.filler ? '<span class="tag tag-filler">Filler</span>' : ''}
           ${e.alt ? '<span class="tag tag-alt">Alt</span>' : ''}
@@ -842,7 +872,10 @@ app.addEventListener('click', event => {
   if (!card) return;
   const ep = Number(card.dataset.ep);
   const toggle = event.target.closest('.ep-watch');
-  if (!toggle) return openEpisode(ep, card.dataset.audio);
+  if (!toggle) {
+    const filter = app.querySelector('.filter-btn.active')?.dataset.lang;
+    return openEpisode(ep, card.dataset.audio, filter);
+  }
   const arc = state.currentArc;
   markEpisode(arc, ep, toggle.getAttribute('aria-pressed') !== 'true');
 });
@@ -875,7 +908,7 @@ function episodeDetails(arc, e) {
       </div>` : ''}`;
 }
 
-function openEpisode(ep, lang) {
+function openEpisode(ep, lang, selection) {
   const arc = state.currentArc;
   const e = arc.episodes.find(x => x.ep === Number(ep) && x.lang === lang);
   if (!e) return;
@@ -883,10 +916,11 @@ function openEpisode(ep, lang) {
 
   modalBody.dataset.ep = e.ep;
   modalBody.dataset.lang = e.lang;
+  modalBody.dataset.audio = e.dualAudio && ['Dub', 'Sub'].includes(selection) ? selection : '';
   const langBtns = sibling ? `
     <button class="btn ${lang === 'Dub' ? 'btn-primary' : 'btn-secondary'}" onclick="openEpisode(${ep},'Dub')">Dub</button>
     <button class="btn ${lang === 'Sub' ? 'btn-primary' : 'btn-secondary'}" onclick="openEpisode(${ep},'Sub')">Sub</button>` :
-    `<span class="tag tag-${e.lang === 'Dub' ? 'dub' : 'sub'}">${e.lang}</span>`;
+    languageTags(e);
 
   let watched = watchedEpisodes().has(`${arc.season}:${e.ep}`);
   modalBody.innerHTML = `${episodeDetails(arc, e)}
@@ -920,7 +954,8 @@ function episodeActions(ep, action) {
 
 function playFromModal(ep, lang, resume) {
   closeModal();
-  if (state.currentArc.episodes.some(e => e.ep === ep && e.lang !== lang && e.url)) preferAudio(lang);
+  if (modalBody.dataset.audio) preferAudio(modalBody.dataset.audio);
+  else if (state.currentArc.episodes.some(e => e.ep === ep && e.lang !== lang && e.url)) preferAudio(lang);
   playEpisode(state.currentArc.season, ep, lang, resume);
 }
 
@@ -1026,13 +1061,13 @@ function openPlayer(startAt, retry = false) {
   // A connected Web Audio source needs CORS or the browser will mute it.
   if (retry && !mediaSource && boostGainValue === 1) video.removeAttribute('crossorigin');
   else video.crossOrigin = 'anonymous';
-  if (ep.dualAudio && preferences.audio === 'Sub' && !video.audioTracks &&
-      navigator.serviceWorker?.controller && video.hasAttribute('crossorigin')) {
-    setAudioURL(url, ep.dualAudio, 'Sub');
+  if (ep.dualAudio && preferences.audio === 'Sub' && !video.audioTracks) {
+    setAudioURL(url, ep, 'Sub');
   }
   // A manual or installed-app retry can change the URL's cache key.
-  if (videoBuffer && mediaAttempt?.episode === ep) videoBuffer.url = url.href;
-  else clearVideoBuffer();
+  if (videoBuffer && mediaAttempt?.episode === ep && new URL(videoBuffer.url).pathname === url.pathname) {
+    videoBuffer.url = url.href;
+  } else clearVideoBuffer();
   mediaAttempt = { episode: ep, url: url.href, retry,
     audio: ep.dualAudio ? preferences.audio : ep.lang };
   loadPlayerSource();
@@ -1103,8 +1138,12 @@ function showPlaybackError(err) {
     if (recover) return recoverInterruptedPlayback();
   }
   cancelAutoplay();
-  // A failed alternate header must not change the preference for later episodes.
-  if (code !== 1 && new URL(mediaAttempt.url).searchParams.has('op_jpn')) {
+  // Try the published copy if the buffered header failed. Only fall back
+  // to English for this episode when the Japanese copy itself failed.
+  const failedUrl = new URL(mediaAttempt.url);
+  if (code !== 1 && mediaAttempt.episode.dualAudio && navigator.onLine !== false &&
+      isJapaneseURL(failedUrl)) {
+    if (failedUrl.searchParams.has('op_jpn')) return selectEmbeddedAudio('Sub', true);
     mediaAttempt.audioFailed = true;
     showToast('Japanese audio could not load. Returning to English.');
     selectEmbeddedAudio('Dub');
@@ -1288,13 +1327,16 @@ function hasPending(map = getCW()) {
 }
 
 function renderSyncStatus(map = getCW()) {
-  const pending = hasPending(map);
+  const pending = hasPending(map) || profileSettings?.pending.size;
   let message = 'This device only';
   let tone = 'local';
   if (currentUser) {
     tone = 'pending';
     if (!navigator.onLine) message = pending ? 'Offline · Upload pending' : 'Offline';
-    else if (syncState.writeError && pending) {
+    else if (profileSettings?.error) {
+      message = 'Settings sync failed · Retrying';
+      tone = 'error';
+    } else if (syncState.writeError && pending) {
       message = 'Upload failed · Retrying';
       tone = 'error';
     } else if (syncState.readError) {
@@ -1668,15 +1710,19 @@ function syncCaptionSettings() {
   }
 }
 
-function openSettings() {
-  const profile = $('btn-profile');
-  $('profile-menu')?.classList.add('hidden');
-  (profile || $('open-settings'))?.focus({ preventScroll: true });
+function syncPreferenceControls() {
   $('settings-watched').checked = state.separateWatched;
   for (const control of settingsModal.querySelectorAll('[data-control^="pref-"]')) {
     const prop = control.type === 'checkbox' ? 'checked' : 'value';
     control[prop] = $(control.dataset.control)[prop];
   }
+}
+
+function openSettings() {
+  const profile = $('btn-profile');
+  $('profile-menu')?.classList.add('hidden');
+  (profile || $('open-settings'))?.focus({ preventScroll: true });
+  syncPreferenceControls();
   updateSettingsAccount();
   presentDialog(settingsModal);
   syncCaptionSettings();
@@ -2074,7 +2120,8 @@ $('volume').addEventListener('input', () => {
 });
 video.addEventListener('volumechange', () => {
   syncVolumeUI();
-  writeSetting(VOL_KEY, String(video.volume));
+  if (video.volume !== Number(readSetting(VOL_KEY) ?? 1)) writeSetting(VOL_KEY, String(video.volume));
+  if (video.muted !== (readSetting('onepace.muted') === 'on')) writeSetting('onepace.muted', video.muted ? 'on' : 'off');
 });
 $('btn-full').addEventListener('click', () => {
   if (document.fullscreenElement || document.webkitFullscreenElement) {
@@ -2096,9 +2143,23 @@ function embeddedTracks() {
   return english && japanese && english !== japanese ? { Dub: english, Sub: japanese } : null;
 }
 
-function setAudioURL(url, layout, lang) {
-  if (lang === 'Sub') url.searchParams.set('op_jpn', [layout.size, layout.englishType, layout.japaneseFlags].join(','));
-  else url.searchParams.delete('op_jpn');
+function isJapaneseURL(url) {
+  return url.searchParams.has('op_jpn') || url.pathname.startsWith('/japanese/');
+}
+
+// The Japanese copies share the video timeline and expose only the Japanese
+// track. Keep the worker path for switching an already buffered original.
+function setAudioURL(url, episode, lang, direct = false) {
+  url.pathname = new URL(episode.sourceUrl, document.baseURI).pathname;
+  url.searchParams.delete('op_jpn');
+  if (lang !== 'Sub') return;
+  if (!direct && videoBuffer && new URL(videoBuffer.url).pathname === url.pathname &&
+      navigator.serviceWorker?.controller && video.hasAttribute('crossorigin')) {
+    const { size, englishType, japaneseFlags } = episode.dualAudio;
+    url.searchParams.set('op_jpn', [size, englishType, japaneseFlags].join(','));
+  } else {
+    url.pathname = '/japanese' + url.pathname;
+  }
 }
 
 function reflectAudio(lang) {
@@ -2110,7 +2171,7 @@ function reflectAudio(lang) {
   }
 }
 
-function selectEmbeddedAudio(lang) {
+function selectEmbeddedAudio(lang, direct = false) {
   const attempt = mediaAttempt;
   if (!attempt) return;
   const tracks = embeddedTracks();
@@ -2124,16 +2185,12 @@ function selectEmbeddedAudio(lang) {
   }
   if (!attempt.episode.dualAudio) return;
   const url = new URL(attempt.url);
-  const current = url.searchParams.has('op_jpn') ? 'Sub' : 'Dub';
-  if (current === lang) return reflectAudio(current);
-  if (lang === 'Sub' && (!navigator.serviceWorker?.controller || !video.hasAttribute('crossorigin'))) {
-    reflectAudio(current);
-    showToast('Japanese audio needs the site’s service worker and a standard video connection.');
-    return;
-  }
-  setAudioURL(url, attempt.episode.dualAudio, lang);
+  const current = isJapaneseURL(url) ? 'Sub' : 'Dub';
+  if (!direct && current === lang) return reflectAudio(current);
+  setAudioURL(url, attempt.episode, lang, direct);
+  if (new URL(attempt.url).pathname !== url.pathname) clearVideoBuffer();
   if (lang === 'Sub') attempt.audioFailed = false;
-  const play = attempt.audioFailed ? (attempt.resumeAudio ?? !video.paused) : !video.paused;
+  const play = attempt.resumeAudio ?? !video.paused;
   state.startAt = state.startAt ?? video.currentTime;
   previousIntroTime = state.startAt;
   if (replay) replay.position = null;
@@ -2157,7 +2214,10 @@ audioSelector.addEventListener('change', () => {
 });
 video.audioTracks?.addEventListener?.('change', () => {
   const tracks = embeddedTracks();
-  if (tracks && video.readyState >= 1) reflectAudio(tracks.Sub.enabled ? 'Sub' : 'Dub');
+  if (!tracks || video.readyState < 1 || tracks.Sub.enabled === tracks.Dub.enabled) return;
+  const lang = tracks.Sub.enabled ? 'Sub' : 'Dub';
+  if (mediaAttempt?.episode.dualAudio && lang !== mediaAttempt.audio) preferAudio(lang);
+  reflectAudio(lang);
 });
 navigator.serviceWorker?.addEventListener('controllerchange', () => {
   if (mediaAttempt?.episode.dualAudio && video.readyState >= 1) setupAudioTracks();
@@ -2292,7 +2352,7 @@ function renderPlayerInfo(body, e) {
   const langBtns = sibling ? `
     <button class="btn ${lang === 'Dub' ? 'btn-primary' : 'btn-secondary'}" onclick="switchPlayerInfo(${ep},'Dub')">Dub</button>
     <button class="btn ${lang === 'Sub' ? 'btn-primary' : 'btn-secondary'}" onclick="switchPlayerInfo(${ep},'Sub')">Sub</button>` :
-    `<span class="tag tag-${e.lang === 'Dub' ? 'dub' : 'sub'}">${e.lang}</span>`;
+    languageTags(e);
   body.innerHTML = `${episodeDetails(arc, e)}
     <div class="ep-modal-actions">
       ${episodeActions(e, 'piPlay')}
@@ -2737,15 +2797,15 @@ function loadCaptions() {
   $('embedded-captions').classList.toggle('hidden', !episode?.embeddedCaptions);
   $('caption-options').classList.toggle('hidden', !dub);
   const translated = episode?.dualAudio && mediaAttempt.audio === 'Sub';
-  const source = translated ? 'English translation' : episode?.dualAudio ? 'English dub captions' : 'Auto-generated';
+  const source = translated ? 'English translation (MKV)' : 'Auto-generated';
   $('caption-status').textContent = source;
   if (!dub || !captionToggle.checked || !video.src) return;
-  const url = new URL(mediaAttempt.url);
+  const url = new URL(episode.sourceUrl, document.baseURI);
   const track = document.createElement('track');
   captionTrack = track;
   track.kind = 'subtitles';
   track.srclang = 'en';
-  track.label = episode.dualAudio ? source : 'English (auto-generated)';
+  track.label = translated ? source : 'English (auto-generated)';
   track.default = true;
   $('caption-status').textContent = 'Loading…';
   track.addEventListener('load', () => {
@@ -3531,7 +3591,7 @@ video.addEventListener('loadedmetadata', () => {
   video.playbackRate = boosting ? 2 : selectedSpeed;
   clearScrubPreviews();
   if (video.currentSrc && Number.isFinite(video.duration) && video.duration > 0) {
-    scrubPreviews = loadScrubPreviews(mediaAttempt.url, video.duration);
+    scrubPreviews = loadScrubPreviews(mediaAttempt.episode.sourceUrl, video.duration);
   }
   syncVolumeUI();
   updateSkipButton();
@@ -4072,6 +4132,171 @@ function showToast(msg, target = 'toast-container') {
   return t;
 }
 
+/* ============ Account preferences ============ */
+function metadataKey(key) {
+  return 'op_' + key.replace('onepace.', '');
+}
+
+function validPreference(key, value) {
+  if (value === null) return true; // A timestamped reset to the default.
+  if (typeof value !== 'string' || !value || value.length > 32) return false;
+  const name = key.replace('onepace.', '');
+  switch (name) {
+    case 'gridCols': return /^(?:[1-9]|10)$/.test(value);
+    case 'accent': return Object.values(accentColors).includes(value);
+    case 'audio': return ['Dub', 'Sub'].includes(value);
+    case 'intro': return ['auto', 'manual', 'off'].includes(value);
+    case 'caption-outline': return ['0', '100'].includes(value);
+    case 'caption-alignment': return ['top', 'bottom'].includes(value);
+    case 'caption-color': return /^#[a-f0-9]{6}$/i.test(value);
+    case 'captions': case 'autoplay': case 'muted': case 'ambilight': case 'separateWatched':
+      return ['on', 'off'].includes(value);
+    default: {
+      const input = name === 'speed' ? speedSlider : $(name);
+      return input?.type === 'range' && Number(value) >= Number(input.min) && Number(value) <= Number(input.max);
+    }
+  }
+}
+
+function persistSettings(profile) {
+  const serialized = JSON.stringify({ values: profile.values, pending: [...profile.pending] });
+  if (serialized !== profile.serialized) {
+    writeLocal(profile.cacheKey, serialized);
+    profile.serialized = serialized;
+  }
+}
+
+function mergeSettings(profile, metadata) {
+  let changed = false;
+  for (const key of profileKeys) {
+    const entry = metadata?.[metadataKey(key)];
+    if (!Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[0]) ||
+        entry[0] <= 0 || !validPreference(key, entry[1])) continue;
+    const local = profile.values[key];
+    if (local && local[0] > entry[0]) continue;
+    if (local?.[1] !== entry[1]) changed = true;
+    profile.values[key] = entry;
+    profile.pending.delete(key);
+  }
+  return changed;
+}
+
+function useProfileSettings(user) {
+  clearTimeout(profileSettings?.timer);
+  profileSettings = null;
+  if (user) {
+    const cacheKey = 'onepace.settings.' + user.id;
+    let saved;
+    try { saved = JSON.parse(readLocal(cacheKey)); } catch {}
+    const profile = profileSettings = { cacheKey, id: user.id, values: {}, pending: new Set() };
+    for (const key of profileKeys) {
+      const entry = saved?.values?.[key];
+      if (Array.isArray(entry) && Number.isSafeInteger(entry[0]) && validPreference(key, entry[1])) {
+        profile.values[key] = entry;
+        if (Array.isArray(saved.pending) && saved.pending.includes(key)) profile.pending.add(key);
+      }
+    }
+    mergeSettings(profile, user.user_metadata);
+    // Give pre-sync device preferences the lowest priority on first sign-in.
+    if (!saved && !Object.keys(profile.values).length) {
+      for (const key of profileKeys) {
+        let value = readLocal(key);
+        if (key === 'onepace.caption-outline' && Number(value) > 0) value = '100';
+        if (value === null || !validPreference(key, value)) continue;
+        profile.values[key] = [1, value];
+        profile.pending.add(key);
+      }
+    }
+    persistSettings(profile);
+    // Supabase holds an auth lock inside onAuthStateChange.
+    profile.timer = setTimeout(syncSettings, 0);
+  }
+  applySettings();
+}
+
+function applySettings() {
+  applyingSettings = true;
+  try {
+    const get = name => {
+      const key = 'onepace.' + name;
+      const value = readSetting(key);
+      return validPreference(key, value) ? value : null;
+    };
+    const change = (input, value) => {
+      const prop = input.type === 'checkbox' ? 'checked' : 'value';
+      if (input[prop] === value) return;
+      input[prop] = value;
+      input.dispatchEvent(new Event('change'));
+    };
+    state.gridCols = Number(readSetting('gridCols')) || null;
+    state.separateWatched = get('separateWatched') !== 'off';
+    applyAccent(get('accent'));
+    for (const input of [...ambientRanges, ...captionInputs]) {
+      input.value = get(input.id) ?? input.dataset.default ?? input.defaultValue;
+    }
+    preferences.ambilight = get('ambilight') === 'on';
+    syncAmbilight();
+    applyCaptionStyle();
+    positionCaptionCues();
+    change($('pref-intro'), get('intro') ?? 'manual');
+    change($('pref-autoplay'), get('autoplay') !== 'off');
+    change($('pref-audio'), get('audio') === 'Sub' ? 'Sub' : 'Dub');
+    change(captionToggle, get('captions') === 'on');
+    syncPreferenceControls();
+    syncCaptionSettings();
+    setPlaybackSpeed(Number(get('speed')) || 1);
+    setVolumeBoost(Number(get('boost')) || 1);
+    updateBoostUI();
+    if (boostGainValue !== 1 && !video.paused && navigator.userActivation?.isActive) ensureBoostGraph();
+    try { video.volume = Number(get('volume') ?? 1); } catch {}
+    video.muted = get('muted') === 'on';
+    syncVolumeUI();
+    refreshContinueWatching();
+  } finally {
+    applyingSettings = false;
+  }
+}
+
+async function syncSettings() {
+  const profile = profileSettings;
+  if (!profile || !navigator.onLine || !supabaseClient?.auth.getUser) return;
+  if (profile.syncing) return profile.syncing;
+  clearTimeout(profile.timer);
+  profile.syncing = (async () => {
+    try {
+      const { data, error } = await supabaseClient.auth.getUser();
+      if (profileSettings !== profile) return;
+      if (error || data?.user?.id !== profile.id) throw error || new Error('Session changed');
+      const metadata = data.user.user_metadata;
+      if (mergeSettings(profile, metadata)) applySettings();
+      const token = metadata?.anilistToken || null;
+      setAniListToken(token === rejectedToken ? null : token);
+      const patch = {};
+      for (const key of profile.pending) patch[metadataKey(key)] = profile.values[key];
+      if (profile.pending.size) {
+        const result = await supabaseClient.auth.updateUser({ data: patch });
+        if (result.error) throw result.error;
+        if (profileSettings !== profile) return;
+        // Leave edits made during the upload queued for the next request.
+        for (const key of profile.pending) {
+          if (profile.values[key] === patch[metadataKey(key)]) profile.pending.delete(key);
+        }
+      }
+      profile.error = false;
+    } catch {
+      profile.error = true;
+    } finally {
+      profile.syncing = null;
+      if (profileSettings === profile) {
+        persistSettings(profile);
+        renderSyncStatus();
+        if (!profile.error && profile.pending.size) profile.timer = setTimeout(syncSettings, 450);
+      }
+    }
+  })();
+  return profile.syncing;
+}
+
 /* ============ Boot ============ */
 let bootReady = false;
 let starting = false;
@@ -4079,7 +4304,7 @@ let resolveInitialSession;
 const initialSession = new Promise(resolve => { resolveInitialSession = resolve; });
 async function prepareWatchRoute() {
   await initialSession;
-  if (currentUser) await syncProgressFromDB();
+  if (currentUser) await Promise.all([syncProgressFromDB(), syncSettings()]);
 }
 
 if (navigator.serviceWorker) registerPlayerWorker();
@@ -4102,6 +4327,7 @@ async function startApp() {
     bootReady = true;
     hideOfflineScreen();
     try {
+      video.muted = readSetting('onepace.muted') === 'on';
       const savedVol = readSetting(VOL_KEY);
       if (savedVol !== null && Number(savedVol) >= 0 && Number(savedVol) <= 1) {
         video.volume = Number(savedVol);
@@ -4254,6 +4480,9 @@ authForm.addEventListener('submit', async (e) => {
 window.signOut = async function() {
   if (!supabaseClient) return;
   try {
+    if (profileSettings?.pending.size) {
+      await Promise.race([syncSettings(), new Promise(resolve => setTimeout(resolve, 2000))]);
+    }
     const { error } = await supabaseClient.auth.signOut();
     if (error) throw error;
   } catch {
@@ -4357,9 +4586,11 @@ function refreshContinueWatching() {
 }
 
 setInterval(() => {
+  if (!document.hidden) syncSettings();
   if (navigator.onLine && !document.hidden && !location.hash.startsWith('#/watch')) syncProgressFromDB();
 }, 10000);
 window.addEventListener('focus', () => {
+  if (!document.hidden) syncSettings();
   if (!document.hidden && overlay.classList.contains('hidden')) syncProgressFromDB();
 });
 window.addEventListener('offline', () => {
@@ -4368,6 +4599,7 @@ window.addEventListener('offline', () => {
   if (overlay.classList.contains('hidden')) showOfflineScreen();
 });
 function reconnectApp() {
+  syncSettings();
   if (!bootReady) return startApp();
   if (checkingArcs) checkingArcs.then(checkArcAvailability);
   else checkArcAvailability();
@@ -4383,6 +4615,7 @@ function reconnectApp() {
 window.addEventListener('online', reconnectApp);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    if (profileSettings?.pending.size) syncSettings();
     saveProgress();
     flushProgress();
   } else if (!navigator.onLine && overlay.classList.contains('hidden')) {
@@ -4390,10 +4623,12 @@ document.addEventListener('visibilitychange', () => {
   } else if (navigator.onLine && $('offline-screen')) {
     reconnectApp();
   } else {
+    syncSettings();
     syncProgressFromDB();
   }
 });
 window.addEventListener('pagehide', () => {
+  if (profileSettings?.pending.size) syncSettings();
   saveProgress();
   flushProgress();
 });
@@ -4409,7 +4644,6 @@ if (supabaseClient) {
       syncState = {};
       closeHistory();
       closeModal();
-      refreshContinueWatching();
     }
     if (event === 'PASSWORD_RECOVERY' && currentUser) openAuthModal('recovery');
     if (event === 'SIGNED_OUT' && authMode === 'recovery') {
@@ -4426,6 +4660,7 @@ if (supabaseClient) {
       }
       lastSample = null;
       replay = null;
+      useProfileSettings(currentUser);
       setAniListToken(null);
     }
     const token = currentUser?.user_metadata?.anilistToken || null;

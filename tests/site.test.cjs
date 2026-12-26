@@ -3804,7 +3804,7 @@ test('Japanese fallback keeps playback position, paused state, speed and watch i
     emit('loadedmetadata');
   };
   change('Sub');
-  assert.match(video.src, /WA60\.mp4\?op_jpn=/);
+  assert.match(video.src, /\/japanese\/Wano\/WA60\.mp4$/);
   assert.match(video.querySelector('track').src, /WA60\.ja\.en\.vtt$/);
   assert.equal(video.currentTime, 1497);
   assert.equal(video.paused, true);
@@ -3818,7 +3818,7 @@ test('Japanese fallback keeps playback position, paused state, speed and watch i
   assert.equal(video.currentTime, 1497);
   change('Sub');
   $('btn-next').click();
-  assert.match(video.src, /WA61\.mp4\?op_jpn=/);
+  assert.match(video.src, /\/japanese\/Wano\/WA61\.mp4$/);
   emit('loadedmetadata');
   assert.equal($('audio-track').value, 'Sub');
   assert.match(video.querySelector('track').src, /WA61\.ja\.en\.vtt$/);
@@ -3862,4 +3862,168 @@ test('Japanese audio changes only MP4 track headers, including split and partial
     assert.equal(result.status, 206);
     assert.deepEqual(Buffer.from(await result.arrayBuffer()), expected.subarray(first, last + 1));
   }
+});
+
+test('Firefox can start and switch Japanese playback with no worker, including a direct retry', async t => {
+  const { w, $, video, emit } = await site(t, '#/watch/35/49/Dub', w => {
+    enableWano(w);
+    Object.defineProperty(w.document.getElementById('video'), 'audioTracks', {value:undefined});
+    w.localStorage.setItem('onepace.audio', 'Sub');
+    w.localStorage.setItem('onepace.captions', 'on');
+  });
+  assert.equal(w.navigator.serviceWorker, undefined);
+  assert.match(video.src, /\/japanese\/Wano\/WA49\.mp4$/);
+  assert.match(video.querySelector('track').src, /\/subtitles\/Wano\/WA49\.ja\.en\.vtt$/);
+  emit('loadedmetadata');
+  const urls = [];
+  w.fetch = async url => { urls.push(String(url)); return {ok:true, text:async () => 'WEBVTT\n'}; };
+  w.URL.createObjectURL = () => 'blob:test';
+  w.URL.revokeObjectURL = () => {};
+  w.openPlayer(246, true);
+  emit('loadedmetadata');
+  assert.ok(!video.hasAttribute('crossorigin'));
+  for (const lang of ['Dub','Sub']) {
+    $('audio-track').value = lang;
+    $('audio-track').dispatchEvent(new w.Event('change'));
+    emit('loadedmetadata');
+    await tick();
+    assert.equal(video.currentTime, 246);
+    assert.equal(video.src.includes('/japanese/'), lang === 'Sub');
+    assert.ok(!video.src.includes('op_jpn'));
+    assert.equal(video.querySelectorAll('track').length, 1);
+    const suffix = lang === 'Sub' ? '.ja.en.vtt' : '.en.vtt';
+    assert.ok(urls.some(url => url.endsWith('/subtitles/Wano/WA49' + suffix)));
+  }
+  assert.ok(!urls.some(url => url.includes('/subtitles/japanese/') || url.includes('/previews/japanese/')));
+});
+
+test('Wano dual audio appears in both filters with distinct Dub and Sub tags and one card per episode', async t => {
+  const { w, doc, video, emit } = await site(t, '#/arc/35', enableWano);
+  const arc = catalog.arcs.find(a => a.season === 35);
+  const dual = arc.episodes.filter(e => e.dualAudio);
+  const all = doc.querySelectorAll('.ep-card');
+  assert.equal(all.length, arc.episodes.length);
+  assert.equal(doc.querySelectorAll('.ep-card .tag-sub').length, dual.length);
+  assert.equal(doc.querySelectorAll('.ep-card .tag-dub').length, all.length);
+  assert.match(doc.querySelector('.arc-stats-line').textContent, new RegExp(dual.length + ' Sub'));
+  w.setLangFilter(35, 'Sub');
+  assert.deepEqual([...doc.querySelectorAll('.ep-card')].map(card => Number(card.dataset.ep)), dual.map(e => e.ep));
+  doc.querySelector('.ep-card[data-ep="60"]').click();
+  assert.equal(doc.querySelector('#modal-body .tag-sub').textContent, 'Sub');
+  w.playFromModal(60, 'Dub', true);
+  emit('loadedmetadata');
+  assert.match(video.src, /\/japanese\/Wano\/WA60\.mp4$/);
+});
+
+function settingsBackend() {
+  const db = syncBackend(), writes = [], accounts = new Map();
+  function connect(w) {
+    db.connect(w);
+    const client = w.supabase.createClient();
+    let id = 'shared', listener;
+    const user = () => ({ id, user_metadata: structuredClone(accounts.get(id) || {}) });
+    w.switchProfile = next => {
+      id = next;
+      listener(id ? 'SIGNED_IN' : 'SIGNED_OUT', id ? { user: user() } : null);
+    };
+    client.auth = {
+      onAuthStateChange(fn) { listener = fn; fn('INITIAL_SESSION', {user: user()}); },
+      async getUser() { return { data: {user: user()} }; },
+      async updateUser({data}) {
+        if (w.failSync) return {error: new Error('Offline')};
+        writes.push({id, data});
+        accounts.set(id, {...accounts.get(id), ...data});
+        listener('USER_UPDATED', {user: user()});
+        return {data:{user:user()}};
+      }
+    };
+    w.supabase.createClient = () => client;
+  }
+  return {writes, accounts, connect};
+}
+
+test('two profiles sync independent settings, caption resets and live audio without upload loops', async t => {
+  const db = settingsBackend();
+  const a = await site(t, '#/', w => {
+    w.localStorage.setItem('onepace.speed','1.25');
+    w.localStorage.setItem('unrelated.value','private');
+    db.connect(w);
+  });
+  await a.w.syncSettings();
+  const b = await site(t, '#/watch/35/60/Dub', w => { enableWano(w); db.connect(w); });
+  b.emit('loadedmetadata');
+  assert.equal(b.video.playbackRate, 1.25);
+  b.video.currentTime = 112;
+  const input = (id, value, type = 'input') => {
+    a.$(id).value = value;
+    a.$(id).dispatchEvent(new a.w.Event(type));
+  };
+  chooseColumns(a.w, 3);
+  a.$('pref-autoplay').click();
+  a.$('pref-ambilight').click();
+  input('pref-intro', 'auto', 'change');
+  input('pref-audio', 'Sub', 'change');
+  input('caption-height', '25');
+  input('caption-color', '#123456');
+  input('caption-outline', '100');
+  input('caption-alignment', 'top');
+  input('ambilight-spread', '222');
+  a.$('english-captions').click();
+  a.$('settings-watched').click();
+  a.$('accent-colors').querySelector('[title="Purple"]').click();
+  b.w.setPlaybackSpeed(1.45);
+  await a.w.syncSettings();
+  await b.w.syncSettings();
+  b.emit('loadedmetadata');
+  await a.w.syncSettings();
+  assert.equal(a.$('playback-speed').value, '1.45');
+  assert.equal(b.video.currentTime,112);
+  assert.match(b.video.src,/\/japanese\/Wano\/WA60\.mp4$/);
+  assert.match(b.video.querySelector('track').src,/\/subtitles\/Wano\/WA60\.ja\.en\.vtt$/);
+  assert.equal(b.$('pref-autoplay').checked, false);
+  assert.equal(b.$('pref-intro').value, 'auto');
+  assert.equal(b.$('settings-watched').checked, false);
+  assert.equal(b.$('pref-ambilight').checked, true);
+  assert.equal(b.$('settings-ambilight-spread').value, '222');
+  assert.equal(b.$('caption-height').value, '25');
+  assert.equal(b.$('caption-color').value, '#123456');
+  assert.equal(b.$('caption-outline').value, '100');
+  assert.equal(b.$('caption-alignment').value, 'top');
+  assert.equal(b.w.readSetting('gridCols'), '3');
+  assert.equal(b.w.readSetting('onepace.accent'), '#a855f7');
+  assert.ok(!JSON.stringify(db.writes).includes('private'));
+  assert.deepEqual(Object.keys(db.writes.at(-1).data), ['op_speed']);
+  const count = db.writes.length;
+  await b.w.syncSettings();
+  assert.equal(db.writes.length, count);
+  a.$('caption-reset').click();
+  await a.w.syncSettings();
+  await b.w.syncSettings();
+  assert.equal(b.$('caption-height').value, '10');
+  assert.equal(b.$('caption-outline').value, '0');
+  assert.equal(b.$('caption-alignment').value, 'bottom');
+});
+
+test('pending settings survive a failed upload and stay isolated during account changes', async t => {
+  const db = settingsBackend();
+  const a = await site(t,'#/',db.connect);
+  a.w.failSync = true;
+  a.w.setPlaybackSpeed(1.7);
+  await a.w.syncSettings();
+  assert.match(a.$('profile-sync').textContent, /Settings sync failed/);
+  const cache = a.w.localStorage.getItem('onepace.settings.shared');
+  a.w.switchProfile('other');
+  assert.equal(a.$('playback-speed').value, '1');
+  a.w.failSync = false;
+  await a.w.syncSettings();
+  assert.equal(db.writes.length,0);
+  const b = await site(t, '#/', w => {
+    w.localStorage.setItem('onepace.settings.shared',cache);
+    db.connect(w);
+  });
+  await b.w.syncSettings();
+  assert.equal(db.accounts.get('shared').op_speed[1], '1.7');
+  assert.equal(b.$('playback-speed').value, '1.7');
+  b.w.switchProfile(null);
+  assert.equal(b.$('playback-speed').value, '1');
 });
