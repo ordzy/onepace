@@ -54,6 +54,15 @@ export function detect(track, themes) {
   return best;
 }
 
+// The two playback files share one timeline and one set of intro markers.
+export function introCaptions(src) {
+  const url = new URL(src);
+  const original = url.pathname.replace(/^\/japanese\//, '/');
+  url.pathname = '/subtitles' + original.replace(/\.mp4$/i, '.en.vtt');
+  url.search = '';
+  return url;
+}
+
 async function scan() {
   const file = new URL('../data.json', import.meta.url);
   const raw = await readFile(file, 'utf8');
@@ -65,8 +74,7 @@ async function scan() {
   const episodes = catalog.arcs.flatMap(a => a.episodes).filter(e => e.url && !measured(e));
   for (let i = 0; i < episodes.length; i += 6) {
     await Promise.all(episodes.slice(i, i + 6).map(async ep => {
-      const url = new URL(ep.url);
-      url.pathname = '/subtitles' + url.pathname.replace(/\.mp4$/i, '.en.vtt');
+      const url = introCaptions(ep.url);
       const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
       // S3 can return 403 for a missing object when the viewer cannot list the bucket.
       if (response.status === 403 || response.status === 404) {

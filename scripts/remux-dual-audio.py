@@ -1,91 +1,71 @@
 #!/usr/bin/env python3
-"""Remux English/Japanese One Pace MKVs to fast-start MP4 without re-encoding."""
+"""Split dual-audio One Pace episodes into two fast-start MP4s without re-encoding.
+
+    python3 scripts/remux-dual-audio.py --output-dir uploads/Wano WA60.mkv
+
+Upload uploads/Wano/WA60.mp4 and uploads/japanese/Wano/WA60.mp4 to their
+matching keys. Set "dualAudio": true on the single catalog episode.
+"""
 import argparse
-import json
 import os
 from pathlib import Path
-import struct
 import subprocess
 import tempfile
 
-
-def probe(path):
-    return json.loads(subprocess.check_output([
-        "ffprobe", "-v", "error", "-show_entries",
-        "stream=index,codec_name,codec_type,codec_tag_string:stream_tags=language:stream_disposition=default:format=duration",
-        "-of", "json", path,
-    ]))
-
-
-def audio_layout(path):
-    """Record the fast-start track headers for browsers without audioTracks."""
-    with path.open("rb") as f:
-        def boxes(start, end, kind):
-            while start + 8 <= end:
-                f.seek(start)
-                length, name = struct.unpack(">I4s", f.read(8))
-                if length < 8 or start + length > end:
-                    raise ValueError(f"Bad MP4 box at {start}")
-                if name == kind:
-                    yield start, start + length
-                start += length
-
-        size = path.stat().st_size
-        movie = next(boxes(0, size, b"moov"))
-        if movie[1] > 16 * 1024 * 1024:
-            raise ValueError("Expected fast-start MP4")
-        tracks = []
-        for start, end in boxes(movie[0] + 8, movie[1], b"trak"):
-            media, stop = next(boxes(start + 8, end, b"mdia"))
-            handler, _ = next(boxes(media + 8, stop, b"hdlr"))
-            f.seek(handler + 16)
-            if f.read(4) == b"soun":
-                header, _ = next(boxes(start + 8, end, b"tkhd"))
-                tracks.append((start + 4, header + 11))
-        english, japanese = tracks
-        f.seek(japanese[1])
-        if f.read(1) != b"\x02":
-            raise ValueError("Unexpected alternate track flags")
-        return {"size": size, "englishType": english[0], "japaneseFlags": japanese[1]}
+from japanese import japanese_key, probe, single_audio
 
 
 def remux(source, output):
-    if output.exists():
-        raise FileExistsError(output)
+    output = output.absolute()
+    arc = output.parent
+    if arc.parent.name == "japanese":
+        raise ValueError("Use the original arc directory, outside japanese/")
+    key = f"{arc.name}/{output.name}"
+    alternate = arc.parent / japanese_key(key)
+    for path in (output, alternate):
+        if path.exists():
+            raise FileExistsError(path)
+
     info = probe(source)
     video = next(s for s in info["streams"] if s["codec_type"] == "video")
     audio = [s for s in info["streams"] if s["codec_type"] == "audio"]
     if video["codec_name"] not in ("h264", "hevc") or any(s["codec_name"] != "aac" for s in audio):
         raise ValueError(f"{source}: expected H.264 or HEVC video with AAC audio")
-    languages = ["eng", "jpn"]
-    if sorted(s.get("tags", {}).get("language", "") for s in audio) != languages:
+    if sorted(s.get("tags", {}).get("language", "") for s in audio) != ["eng", "jpn"]:
         raise ValueError(f"{source}: expected one English and one Japanese track")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent) as folder:
-        temp = Path(folder) / output.name
-        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", source, "-map", "0:v:0",
-               "-map", "0:a:m:language:eng", "-map", "0:a:m:language:jpn", "-c", "copy",
-               "-disposition:a:0", "default", "-disposition:a:1", "0",
-               "-metadata:s:a:0", "handler_name=English", "-metadata:s:a:1", "handler_name=Japanese",
-               "-movflags", "+faststart"]
-        if video["codec_name"] == "hevc":
-            cmd += ["-tag:v", "hvc1"]
-        subprocess.run([*cmd, temp], check=True)
-        result = probe(temp)
-        tracks = [s for s in result["streams"] if s["codec_type"] == "audio"]
-        if ([s["tags"]["language"] for s in tracks] != languages or
-                [s["disposition"]["default"] for s in tracks] != [1, 0] or
-                abs(float(result["format"]["duration"]) - float(info["format"]["duration"])) > 0.25):
-            raise ValueError(f"{source}: output failed validation")
-        layout = audio_layout(temp)
-        os.link(temp, output)
-    print(f'Verified {output}\n"dualAudio": {json.dumps(layout)}', flush=True)
+
+    arc.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=arc) as folder:
+        dub, sub = (Path(folder) / name for name in ("dub.mp4", "sub.mp4"))
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", source]
+        for lang, dest in (("eng", dub), ("jpn", sub)):
+            cmd += ["-map", "0:v:0", "-map", f"0:a:m:language:{lang}", "-c", "copy",
+                    "-disposition:a:0", "default", "-metadata:s:v:0", "language=und",
+                    "-movflags", "+faststart"]
+            if video["codec_name"] == "hevc":
+                cmd += ["-tag:v", "hvc1"]
+            cmd.append(dest)
+        subprocess.run(cmd, check=True)
+        for lang, path in (("eng", dub), ("jpn", sub)):
+            duration = single_audio(probe(path), lang)
+            if abs(duration - float(info["format"]["duration"])) > 0.25:
+                raise ValueError(f"{source}: {lang} output duration mismatch")
+        alternate.parent.mkdir(parents=True, exist_ok=True)
+        os.link(sub, alternate)
+        try:
+            os.link(dub, output)
+        except OSError:
+            alternate.unlink()
+            raise
+    print(f'English: {output}\nJapanese: {alternate}\n"dualAudio": true', flush=True)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("sources", type=Path, nargs="+")
-    parser.add_argument("--output-dir", type=Path, help="defaults to each input's folder")
+    parser.add_argument("--output-dir", type=Path, help="Arc folder, defaults to each input's folder")
+    # Accepted for existing invocations. Both languages are now always written.
+    parser.add_argument("--japanese-copy", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     for path in args.sources:
         remux(path, (args.output_dir or path.parent) / (path.stem + ".mp4"))

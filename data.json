@@ -6175,7 +6175,7 @@
                                           "still":  "/d9Ir8DI2cI70EWKS77G80Xgm6K1.jpg",
                                           "manga":  "988-989",
                                           "intro": {"start":0,"end":91.86},
-                                          "dualAudio": {"size": 1664472832, "englishType": 935641, "japaneseFlags": 1999101},
+                                          "dualAudio": true,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA49.mp4"
                                       },
                                       {
@@ -6254,7 +6254,7 @@
                                           "still":  "/5asWZThddO4DVEdBh3yXAxeOt5T.jpg",
                                           "manga":  "1000",
                                           "intro": {"start":0,"end":111.01},
-                                          "dualAudio": {"size": 750440806, "englishType": 622565, "japaneseFlags": 1342580},
+                                          "dualAudio": true,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA55.mp4"
                                       },
                                       {
@@ -6320,7 +6320,7 @@
                                           "still":  "/6pxn5ma0ypztHFeshznKF4C28Zs.jpg",
                                           "manga":  "1009-1010",
                                           "intro": {"start":217.03,"end":307.08},
-                                          "dualAudio": {"size": 1587120126, "englishType": 749543, "japaneseFlags": 1627214},
+                                          "dualAudio": true,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA60.mp4"
                                       },
                                       {
@@ -6334,7 +6334,7 @@
                                           "still":  "/zUBxC2iewH7DWjzbbOjVzJsqp8n.jpg",
                                           "manga":  "1011-1012",
                                           "intro": {"start":89.53,"end":179.58},
-                                          "dualAudio": {"size": 1356552128, "englishType": 725383, "japaneseFlags": 1522110},
+                                          "dualAudio": true,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA61.mp4"
                                       },
                                       {
@@ -6348,7 +6348,7 @@
                                           "still":  "/ewguuJKAYEqTklctp7aFoV7USwI.jpg",
                                           "manga":  "1012-1013",
                                           "intro": {"start":219.7,"end":309.75},
-                                          "dualAudio": {"size": 1824242031, "englishType": 900507, "japaneseFlags": 1956942},
+                                          "dualAudio": true,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA62.mp4"
                                       },
                                       {
@@ -6362,7 +6362,7 @@
                                           "still":  "/yXDSNi7fvkhiKE1rhMggPzVNAJU.jpg",
                                           "manga":  "1014-1015",
                                           "intro": {"start":56.62,"end":146.67},
-                                          "dualAudio": {"size": 1672934749, "englishType": 932319, "japaneseFlags": 1972702},
+                                          "dualAudio": true,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA63.mp4"
                                       },
                                       {

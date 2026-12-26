@@ -1061,15 +1061,15 @@ function openPlayer(startAt, retry = false) {
   // A connected Web Audio source needs CORS or the browser will mute it.
   if (retry && !mediaSource && boostGainValue === 1) video.removeAttribute('crossorigin');
   else video.crossOrigin = 'anonymous';
-  if (ep.dualAudio && preferences.audio === 'Sub' && !video.audioTracks) {
-    setAudioURL(url, ep, 'Sub');
-  }
+  const audio = ep.dualAudio ? preferences.audio : ep.lang;
+  if (ep.dualAudio) setAudioURL(url, ep, audio);
+  $('audio-track-row').classList.toggle('hidden', !ep.dualAudio);
+  audioSelector.value = audio;
   // A manual or installed-app retry can change the URL's cache key.
   if (videoBuffer && mediaAttempt?.episode === ep && new URL(videoBuffer.url).pathname === url.pathname) {
     videoBuffer.url = url.href;
   } else clearVideoBuffer();
-  mediaAttempt = { episode: ep, url: url.href, retry,
-    audio: ep.dualAudio ? preferences.audio : ep.lang };
+  mediaAttempt = { episode: ep, url: url.href, retry, audio };
   loadPlayerSource();
 }
 
@@ -1138,15 +1138,11 @@ function showPlaybackError(err) {
     if (recover) return recoverInterruptedPlayback();
   }
   cancelAutoplay();
-  // Try the published copy if the buffered header failed. Only fall back
-  // to English for this episode when the Japanese copy itself failed.
-  const failedUrl = new URL(mediaAttempt.url);
-  if (code !== 1 && mediaAttempt.episode.dualAudio && navigator.onLine !== false &&
-      isJapaneseURL(failedUrl)) {
-    if (failedUrl.searchParams.has('op_jpn')) return selectEmbeddedAudio('Sub', true);
-    mediaAttempt.audioFailed = true;
+  // Fall back for this episode without changing the preferred language.
+  if (code !== 1 && mediaAttempt.episode.dualAudio && mediaAttempt.audio === 'Sub' &&
+      navigator.onLine !== false) {
     showToast('Japanese audio could not load. Returning to English.');
-    selectEmbeddedAudio('Dub');
+    selectAudio('Dub');
     return;
   }
   if (installedApp && !mediaAttempt.retry && navigator.onLine !== false &&
@@ -1193,7 +1189,6 @@ function updatePlayerUI() {
   renderSyncStatus();
   $('player-error').classList.add('hidden');
   settingsMenu.classList.add('hidden');
-  $('audio-track-row').classList.add('hidden');
   bufferEl.style.width = '0%';
   updateProgressSections(0);
   setProgressUI(0);
@@ -2133,94 +2128,34 @@ $('btn-full').addEventListener('click', () => {
     else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iOS Safari fallback
   }
 });
-// The catalog language stays stable for watch history and captions. Embedded
-// tracks share the same video timeline, even when switching requires a reload.
+// Both single-audio files use the original episode's watch history, previews
+// and timeline. Only the playback URL and caption track change.
 const audioSelector = $('audio-track');
-function embeddedTracks() {
-  const tracks = Array.from(video.audioTracks || []);
-  const english = tracks.find(t => /^(en|eng)(-|$)/i.test(t.language) || /^English\b/i.test(t.label));
-  const japanese = tracks.find(t => /^(ja|jpn)(-|$)/i.test(t.language) || /^Japanese\b/i.test(t.label));
-  return english && japanese && english !== japanese ? { Dub: english, Sub: japanese } : null;
+function setAudioURL(url, episode, lang) {
+  const path = new URL(episode.sourceUrl, document.baseURI).pathname;
+  url.pathname = lang === 'Sub' ? '/japanese' + path : path;
 }
 
-function isJapaneseURL(url) {
-  return url.searchParams.has('op_jpn') || url.pathname.startsWith('/japanese/');
-}
-
-// The Japanese copies share the video timeline and expose only the Japanese
-// track. Keep the worker path for switching an already buffered original.
-function setAudioURL(url, episode, lang, direct = false) {
-  url.pathname = new URL(episode.sourceUrl, document.baseURI).pathname;
-  url.searchParams.delete('op_jpn');
-  if (lang !== 'Sub') return;
-  if (!direct && videoBuffer && new URL(videoBuffer.url).pathname === url.pathname &&
-      navigator.serviceWorker?.controller && video.hasAttribute('crossorigin')) {
-    const { size, englishType, japaneseFlags } = episode.dualAudio;
-    url.searchParams.set('op_jpn', [size, englishType, japaneseFlags].join(','));
-  } else {
-    url.pathname = '/japanese' + url.pathname;
-  }
-}
-
-function reflectAudio(lang) {
-  audioSelector.value = lang;
-  if (mediaAttempt?.episode.dualAudio && mediaAttempt.audio !== lang) {
-    mediaAttempt.audio = lang;
-    clearCaptions();
-    loadCaptions();
-  }
-}
-
-function selectEmbeddedAudio(lang, direct = false) {
+function selectAudio(lang) {
   const attempt = mediaAttempt;
-  if (!attempt) return;
-  const tracks = embeddedTracks();
-  if (tracks) {
-    for (const track of Array.from(video.audioTracks)) {
-      if (track !== tracks[lang] && track.enabled) track.enabled = false;
-    }
-    tracks[lang].enabled = true;
-    reflectAudio(lang);
-    return;
-  }
-  if (!attempt.episode.dualAudio) return;
+  if (!attempt?.episode.dualAudio || attempt.audio === lang) return;
   const url = new URL(attempt.url);
-  const current = isJapaneseURL(url) ? 'Sub' : 'Dub';
-  if (!direct && current === lang) return reflectAudio(current);
-  setAudioURL(url, attempt.episode, lang, direct);
-  if (new URL(attempt.url).pathname !== url.pathname) clearVideoBuffer();
-  if (lang === 'Sub') attempt.audioFailed = false;
+  setAudioURL(url, attempt.episode, lang);
+  // Byte offsets are specific to each MP4. Never reuse the other file's ranges.
+  clearVideoBuffer();
   const play = attempt.resumeAudio ?? !video.paused;
   state.startAt = state.startAt ?? video.currentTime;
   previousIntroTime = state.startAt;
   if (replay) replay.position = null;
   mediaAttempt = { ...attempt, url: url.href, resumeAudio: play, audio: lang };
-  if (videoBuffer) videoBuffer.url = url.href;
   audioSelector.value = lang;
   clearCaptions();
   loadPlayerSource(play);
 }
 
-function setupAudioTracks() {
-  if (!mediaAttempt) return;
-  const available = Boolean(embeddedTracks() || mediaAttempt.episode.dualAudio);
-  $('audio-track-row').classList.toggle('hidden', !available);
-  if (available) selectEmbeddedAudio(mediaAttempt.audioFailed ? 'Dub' : preferences.audio);
-}
 audioSelector.addEventListener('change', () => {
-  const lang = audioSelector.value;
-  selectEmbeddedAudio(lang);
-  if (audioSelector.value === lang) preferAudio(lang);
-});
-video.audioTracks?.addEventListener?.('change', () => {
-  const tracks = embeddedTracks();
-  if (!tracks || video.readyState < 1 || tracks.Sub.enabled === tracks.Dub.enabled) return;
-  const lang = tracks.Sub.enabled ? 'Sub' : 'Dub';
-  if (mediaAttempt?.episode.dualAudio && lang !== mediaAttempt.audio) preferAudio(lang);
-  reflectAudio(lang);
-});
-navigator.serviceWorker?.addEventListener('controllerchange', () => {
-  if (mediaAttempt?.episode.dualAudio && video.readyState >= 1) setupAudioTracks();
+  preferAudio(audioSelector.value);
+  selectAudio(audioSelector.value);
 });
 
 $('player-subs').addEventListener('click', () => {
@@ -3247,9 +3182,8 @@ function preferAudio(lang) {
 $('pref-audio').value = preferences.audio;
 $('pref-audio').addEventListener('change', e => {
   preferAudio(e.target.value);
-  // Separate language files still use this preference on the next navigation.
   if (overlay.classList.contains('hidden')) return;
-  if (!$('audio-track-row').classList.contains('hidden')) selectEmbeddedAudio(preferences.audio);
+  selectAudio(preferences.audio);
   const active = state.playlist[state.index];
   state.playlist = sortedEps(state.currentArc, 'all').filter(ep => ep.url);
   state.playlist[state.index] = active;
@@ -3596,7 +3530,6 @@ video.addEventListener('loadedmetadata', () => {
   syncVolumeUI();
   updateSkipButton();
   resetIdleTimer();
-  setupAudioTracks();
 });
 video.addEventListener('playing', () => {
   if (overlay.classList.contains('hidden') || video.paused) return;

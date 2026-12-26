@@ -3146,14 +3146,15 @@ test('replay keeps the prior completion through offline sync and counts once per
   assert.equal(b.w.continueWatchingItems(b.w.getCW()).length, 0);
 });
 
-async function bufferPlayer(t, register, replyDelay = 0) {
+async function bufferPlayer(t, register, replyDelay = 0, routeHash = '#/watch/24/1/Dub') {
   let handleRange, route, workers;
   const messages = [];
   const controller = { postMessage(data) {
     messages.push(data);
     route?.({source:{id:'tab'}, data, waitUntil() {}});
   } };
-  const player = await site(t, '#/watch/24/1/Dub', w => {
+  const player = await site(t, routeHash, w => {
+    if (routeHash.startsWith('#/watch/35/')) enableWano(w);
     w.Blob = Blob;
     workers = new w.EventTarget();
     workers.controller = register ? null : controller;
@@ -3752,37 +3753,37 @@ test('arc completion preserves a premiere resume point and skips watched or unav
   assert.equal(w.getCW()['34:1:Dub'],undefined);
 });
 
-test('native embedded audio switches language and the matching captions in place', async t => {
-  const tracks = [{language:'ja', enabled:true}, {language:'eng', enabled:false}];
+test('browsers with native audioTracks also load the separate single-language files', async t => {
   const { w, $, video, emit } = await site(t, '#/watch/35/60/Dub', w => {
     enableWano(w);
-    Object.defineProperty(w.document.getElementById('video'), 'audioTracks', {value:tracks});
+    w.localStorage.setItem('onepace.audio', 'Sub');
+    w.localStorage.setItem('onepace.captions', 'on');
+    Object.defineProperty(w.document.getElementById('video'), 'audioTracks', {
+      value: [{language:'jpn', enabled:true}]
+    });
   });
+  const base = 'https://one-pace.s3.us-east-2.amazonaws.com/';
+  assert.equal(video.src, base + 'japanese/Wano/WA60.mp4');
   emit('loadedmetadata');
   assert.ok(!hidden($('audio-track-row')));
-  $('english-captions').click();
-  assert.match(video.querySelector('track').src, /WA60\.en\.vtt$/);
-  assert.deepEqual(tracks.map(t => t.enabled), [false, true]);
-  const src = video.src;
+  assert.equal($('audio-track').value, 'Sub');
+  assert.equal(video.querySelector('track').src, base + 'subtitles/Wano/WA60.ja.en.vtt');
   video.currentTime = 600;
   video.pause();
-  $('audio-track').value = 'Sub';
+  $('audio-track').value = 'Dub';
   $('audio-track').dispatchEvent(new w.Event('change'));
-  assert.deepEqual(tracks.map(t => t.enabled), [true, false]);
-  assert.equal(video.querySelectorAll('track').length, 1);
-  assert.match(video.querySelector('track').src, /WA60\.ja\.en\.vtt$/);
+  emit('loadedmetadata');
+  assert.equal(video.src, base + 'Wano/WA60.mp4');
+  assert.equal(video.querySelector('track').src, base + 'subtitles/Wano/WA60.en.vtt');
   assert.equal(video.currentTime, 600);
-  assert.equal(video.src, src);
   assert.ok(video.paused);
-  assert.equal(w.localStorage.getItem('onepace.audio'), 'Sub');
-  assert.ok(!hidden($('caption-options')));
-  tracks.length = 1;
+  assert.equal(w.localStorage.getItem('onepace.audio'), 'Dub');
   w.playEpisode(35, 59, 'Dub');
   emit('loadedmetadata');
   assert.ok(hidden($('audio-track-row')));
 });
 
-test('Japanese fallback keeps playback position, paused state, speed and watch identity', async t => {
+test('switching playback files keeps playback position, paused state, speed and watch identity', async t => {
   const { w, $, video, emit } = await site(t, '#/watch/35/60/Dub', w => {
     enableWano(w);
     Object.defineProperty(w.document.getElementById('video'), 'audioTracks', {value:undefined});
@@ -3833,35 +3834,40 @@ test('Japanese fallback keeps playback position, paused state, speed and watch i
   assert.match(video.querySelector('track').src, /WA61\.en\.vtt$/);
 });
 
-test('Japanese audio changes only MP4 track headers, including split and partial reads', async () => {
+test('changing languages clears the old file buffer and never serves its ranges as the other language', async t => {
+  const {video, emit, $, button, requests, w, range} = await bufferPlayer(t, null, 0, '#/watch/35/60/Dub');
+  const dub = video.src;
+  button.click();
+  await tick();
+  requests[0].finish(new Uint8Array(1000).fill(7));
+  await tick();
+  assert.equal((await range('10-19')).status, 206);
+  $('audio-track').value = 'Sub';
+  $('audio-track').dispatchEvent(new w.Event('change'));
+  emit('loadedmetadata');
+  assert.match(video.src, /\/japanese\/Wano\/WA60\.mp4$/);
+  assert.equal($('buffer-label').textContent, 'Buffer Video');
+  assert.ok(!button.disabled);
+  button.click();
+  await tick();
+  requests[1].finish(new Uint8Array(1000).fill(9));
+  await tick();
+  assert.ok((await range('10-19', dub)).network);
+  const result = await range('10-19');
+  assert.deepEqual(Buffer.from(await result.arrayBuffer()), Buffer.alloc(10, 9));
+});
+
+test('the worker routes old alternate-track requests to the Japanese file and preserves Range', async () => {
   const handlers = {};
-  const self = { location:new URL('https://test.invalid/sw.js'), addEventListener(name, fn) { handlers[name] = fn; } };
-  const mp4 = Buffer.alloc(100);
-  mp4.write('trak', 30);
-  mp4[70] = 2;
+  const self = {location:new URL('https://test.invalid/sw.js'), addEventListener(name, fn) { handlers[name] = fn; }};
   require('node:vm').runInNewContext(read('version.js') + '\n' + read('sw.js'), {
-    self, importScripts() {}, URL, Headers, Response, TransformStream, fetch: async request => {
-      const [, first, last] = /bytes=(\d+)-(\d+)/.exec(request.headers.get('Range')).map(Number);
-      const bytes = mp4.subarray(first, last + 1);
-      const stream = new ReadableStream({start(c) {
-        for (const byte of bytes) c.enqueue(Uint8Array.of(byte));
-        c.close();
-      }});
-      return new Response(stream, {status:206, headers:{'Content-Length':bytes.length}});
-    }
+    self, importScripts() {}, URL, fetch: async (url, options) => ({url,range:options.headers.get('Range')})
   });
-  const expected = Buffer.from(mp4);
-  expected.write('free', 30);
-  expected[70] = 3;
-  for (const [first, last] of [[0,99],[0,31],[32,65],[70,99],[80,99]]) {
-    const request = {method:'GET', destination:'video', headers:new Headers({Range:'bytes='+first+'-'+last}),
-      url:'https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA60.mp4?op_jpn=100,30,70'};
-    let response;
-    handlers.fetch({request, respondWith(task) { response = task; }});
-    const result = await response;
-    assert.equal(result.status, 206);
-    assert.deepEqual(Buffer.from(await result.arrayBuffer()), expected.subarray(first, last + 1));
-  }
+  const request = {method:'GET', destination:'video', headers:new Headers({Range:'bytes=44-99'}),
+    url:'https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA60.mp4?op_jpn=100,30,70'};
+  let response;
+  handlers.fetch({request, respondWith(task) { response = task; }});
+  assert.deepEqual(await response, {url:'https://one-pace.s3.us-east-2.amazonaws.com/japanese/Wano/WA60.mp4',range:'bytes=44-99'});
 });
 
 test('Firefox can start and switch Japanese playback with no worker, including a direct retry', async t => {
@@ -4026,4 +4032,12 @@ test('pending settings survive a failed upload and stay isolated during account 
   assert.equal(b.$('playback-speed').value, '1.7');
   b.w.switchProfile(null);
   assert.equal(b.$('playback-speed').value, '1');
+});
+
+test('the intro scanner uses one caption timeline for original and Japanese playback keys', async () => {
+  const { introCaptions } = await import('../scripts/scan-intros.mjs');
+  const base = 'https://one-pace.s3.us-east-2.amazonaws.com/';
+  for (const path of ['Wano/WA60.mp4', 'japanese/Wano/WA60.mp4', 'Wano/WA60.mp4?op_jpn=1,2,3']) {
+    assert.equal(introCaptions(base + path).href, base + 'subtitles/Wano/WA60.en.vtt');
+  }
 });
