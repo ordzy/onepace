@@ -2764,7 +2764,7 @@ test('player separates the arc and episode, and picker numbers are unpadded', as
 function mockProjection(w, video, gl = null) {
   Object.defineProperties(video, {
     readyState: { value: 4 }, videoWidth: { value: 1920 }, videoHeight: { value: 1080 },
-    clientWidth: { value: 800 }, clientHeight: { value: 600, configurable: true }
+    clientWidth: { value: 800, configurable: true }, clientHeight: { value: 600, configurable: true }
   });
   const frames = [], layers = [], gradients = [], output = { filter: '', drawImage() {} };
   w.HTMLCanvasElement.prototype.getContext = function(type) {
@@ -2865,6 +2865,29 @@ test('ambient lighting uses the preset on the background without resizing the vi
   assert.deepEqual(geometry(), original);
 });
 
+test('ambient lighting covers the full phone viewport through rotation and reduced spread', async t => {
+  const { w, doc, $, video, emit } = await site(t, '#/watch/24/1/Dub');
+  assert.match(doc.querySelector('meta[name="viewport"]').content, /viewport-fit=cover/);
+  const { layers } = mockProjection(w, video);
+  const canvas = $('ambilight');
+  $('pref-ambilight').click();
+  for (const spread of [175, 12]) {
+    $('ambilight-spread').value = String(spread);
+    $('ambilight-spread').dispatchEvent(new w.Event('input'));
+    for (const [width, height] of [[1000, 460], [460, 1000]]) {
+      layers.length = 0;
+      Object.defineProperties(video, { clientWidth: { value: width }, clientHeight: { value: height } });
+      emit('resize');
+      // Check the projected image itself, excluding transparent blur padding.
+      const [source, , , outerWidth, outerHeight] = layers[0];
+      const fit = Math.min(width / 1920, height / 1080);
+      assert.ok(outerWidth / (source.width / 2) * 1920 * fit > width);
+      assert.ok(outerHeight / (source.height / 2) * 1080 * fit > height);
+      assert.ok(parseFloat(canvas.style.width) > width && parseFloat(canvas.style.height) > height);
+    }
+  }
+});
+
 test('ambient WebGL projection follows video frames and stops when there are no margins', async t => {
   const { w, $, video, emit } = await site(t, '#/watch/24/1/Dub');
   const uniforms = {}, uploads = [], allocations = [], callbacks = new Map();
@@ -2899,9 +2922,12 @@ test('ambient WebGL projection follows video frames and stops when there are no 
   emit('resize');
   assert.equal(callbacks.size, 0);
   assert.ok(!$('player-overlay').classList.contains('ambient'));
-  Object.defineProperty(video, 'clientHeight', { value: 900 });
+  Object.defineProperty(video, 'clientHeight', { value: 1800 });
   emit('resize');
   assert.equal(draws, 8);
+  // The WebGL fade must extend past the screen even with no blur padding.
+  assert.ok(uniforms.fScale[1] * 450 > 1800);
+  assert.ok(parseFloat($('ambilight').style.height) >= 1800);
   lost = true;
   callbacks.get(1)(200, { presentedFrames: 3 });
   assert.equal(layers.length, 18);

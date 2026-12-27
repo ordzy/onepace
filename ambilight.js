@@ -28,18 +28,22 @@
  */
 class AmbientProjector {
   // resizeCanvasses with the extension's 100% resolution and 12% edge size.
-  static geometry(width, height, blur, spread) {
+  static geometry(width, height, blur, spread, fitX, fitY) {
     const edge = 12;
     const innerStrength = 2;
-    const levels = Math.round(spread / edge) + innerStrength + 1;
+    const outerSteps = Math.round(spread / edge);
+    const levels = outerSteps + innerStrength + 1;
     let pMinSize = blur >= 20 ? 128 : blur >= 10 ? 192 : 256;
     if (spread > 200) pMinSize /= 2;
     const pScale = Math.min(0.5, Math.max(pMinSize / width, pMinSize / height),
       1024 / width, 1024 / height);
     const w = Math.ceil(width * pScale);
     const h = Math.ceil(height * pScale);
-    const stepX = edge / 100 * Math.max(1, h / w);
-    const stepY = edge / 100 * Math.max(1, w / h);
+    // On tall or ultrawide screens, place the end of the fade a quarter
+    // of a margin beyond the viewport. Keep zero spread as blur only.
+    const minStep = fit => outerSteps ? (fit - 1) * 1.25 / outerSteps : 0;
+    const stepX = Math.max(edge / 100 * Math.max(1, h / w), minStep(fitX));
+    const stepY = Math.max(edge / 100 * Math.max(1, w / h), minStep(fitY));
     const scales = [];
     for (let i = 0; i < levels; i++) {
       const pos = i - innerStrength;
@@ -322,7 +326,8 @@ class AmbientProjector {
     try {
       if (!last || width !== last.width || height !== last.height || blur !== last.blur ||
           spread !== last.spread || clientWidth !== last.clientWidth || clientHeight !== last.clientHeight) {
-        const layout = AmbientProjector.geometry(width, height, blur, spread);
+        const layout = AmbientProjector.geometry(width, height, blur, spread,
+          clientWidth / pictureWidth, clientHeight / pictureHeight);
         if (layout.x === 1 && layout.y === 1 && !blur) return false;
         if (!this.gpu && !this.output) this.initialize();
         if (this.gpu) this.gpu.resize(layout, pictureWidth, pictureHeight, clientWidth, clientHeight);

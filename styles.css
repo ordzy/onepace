@@ -7,6 +7,7 @@
 
 :root {
   --page-width: 1300px;
+  --safe-side: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
   --gutter: clamp(16px, 3vw, 32px);
   --panel-padding: clamp(16px, 4vw, 28px);
   --control-height: 40px;
@@ -134,11 +135,13 @@ body.is-offline { overflow: hidden; }
 /* ============ Nav ============ */
 .nav {
   position: sticky; top: 0; z-index: 50;
+  padding-top: env(safe-area-inset-top, 0px);
   background: rgba(6,7,10,0.72);
   backdrop-filter: blur(24px) saturate(1.4);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
   border-bottom: 1px solid rgba(255,255,255,0.03);
 }
+.nav, #app { padding-inline: var(--safe-side); }
 .nav-inner {
   max-width: var(--page-width); margin: 0 auto;
   padding: 10px var(--gutter); gap: 12px; flex-wrap: wrap;
@@ -638,7 +641,8 @@ select.cols-select {
 .modal {
   position: fixed; inset: 0; z-index: 200;
   display: flex; align-items: center; justify-content: center;
-  padding: var(--gutter);
+  padding: max(var(--gutter), env(safe-area-inset-top)) calc(var(--gutter) + var(--safe-side))
+    max(var(--gutter), env(safe-area-inset-bottom));
 }
 .modal.hidden { display: none !important; }
 .modal-backdrop {
@@ -774,8 +778,11 @@ select.cols-select {
 
 /* ============ Player ============ */
 .player-overlay {
+  /* Let the picture and lighting reach the glass, keeping controls inside the cutouts. */
+  --player-edge: calc(clamp(12px, 3vw, 24px) + var(--safe-side));
   position: fixed; inset: 0; z-index: 100;
   background: #000; display: flex; flex-direction: column;
+  -webkit-user-select: none; user-select: none;
 }
 #video, .player-clicklayer {
   -webkit-user-select: none;
@@ -784,12 +791,11 @@ select.cols-select {
   -webkit-tap-highlight-color: transparent;
   touch-action: none;
 }
-.player-overlay { --player-edge: clamp(12px, 3vw, 24px); -webkit-user-select: none; user-select: none; }
 .player-overlay.hidden { display: none !important; }
 .player-topbar {
   position: absolute; top: 0; left: 0; right: 0; z-index: 5;
   display: flex; align-items: center; gap: 12px;
-  padding: 14px var(--player-edge);
+  padding: max(14px, env(safe-area-inset-top)) var(--player-edge) 14px;
   background: linear-gradient(to bottom, rgba(0,0,0,.8) 0%, transparent 100%);
   transition: opacity .35s;
 }
@@ -917,7 +923,7 @@ select.cols-select {
 
 /* Anchor captions to the player edges, including any letterbox space. */
 #caption-frame {
-  position: absolute; inset: 0; pointer-events: none; overflow: hidden;
+  position: absolute; inset: 0 var(--safe-side); pointer-events: none; overflow: hidden;
 }
 #player-captions {
   position: absolute; left: 3%; right: 3%; text-align: center;
@@ -1361,7 +1367,7 @@ select.cols-select {
   .ctrl-btn { width: 44px; height: 44px; }
   .ctrl-play { width: 56px; height: 56px; }
   
-  .player-topbar { padding: 10px var(--player-edge); gap: 8px; }
+  .player-topbar { padding-block: max(10px, env(safe-area-inset-top)) 10px; gap: 8px; }
   .player-top-right { gap: 4px; }
   .player-title { font-size: 13px; }
   #player-episodes { justify-content: center; padding: 0; }
@@ -1402,7 +1408,7 @@ select.cols-select {
 }
 @media (max-height: 480px) {
   .nav { position: relative; }
-  .player-topbar { padding-block: 6px; }
+  .player-topbar { padding-block: max(6px, env(safe-area-inset-top)) 6px; }
   .player-controls { padding-bottom: max(4px, env(safe-area-inset-bottom)); }
   .episode-menu, .episode-preview { max-height: calc(100dvh - 80px); }
   @media (max-width: 760px) {
