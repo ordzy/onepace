@@ -166,6 +166,19 @@ function fmt(sec) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+function episodeRuntime(ep, rounded = false) {
+  const seconds = ep.duration;
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const label = rounded ? Math.ceil(seconds / 60) + ' min' : fmt(seconds);
+  return `<time class="ep-runtime" datetime="PT${seconds}S">${label}</time>`;
+}
+
+function episodeMetadata(ep) {
+  const audio = ep.dualAudio ? 'English / Japanese' : esc(ep.lang);
+  return [audio + ' audio', episodeRuntime(ep, true), ep.filler && 'Filler', ep.alt && 'Alt']
+    .filter(Boolean).join(' · ');
+}
+
 async function loadData() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12000);
@@ -642,7 +655,9 @@ document.addEventListener('error', event => {
 
 function continueTime(item) {
   if (isUpNext(item)) return 'Up next';
-  return fmt(item.time) + ' / ' + (item.duration ? fmt(item.duration) : '--:--');
+  const duration = item.duration || state.data.arcs.find(a => a.season === item.season)
+    ?.episodes.find(ep => ep.ep === item.ep && ep.lang === item.lang)?.duration;
+  return fmt(item.time) + ' / ' + (duration ? fmt(duration) : '--:--');
 }
 
 function continueCard(item) {
@@ -987,6 +1002,7 @@ function episodesHTML(list, arc) {
           ${e.filler ? '<span class="tag tag-filler">Filler</span>' : ''}
           ${e.alt ? '<span class="tag tag-alt">Alt</span>' : ''}
           ${e.url ? '' : '<span class="tag">' + (availabilityLabel(arc) || 'Video unavailable') + '</span>'}
+          ${episodeRuntime(e)}
         </span>
       </button>
       ${e.url ? `<div class="ep-play" aria-hidden="true">▶</div>
@@ -1049,7 +1065,7 @@ function episodeDetails(arc, e) {
       <div class="ep-modal-meta">
         <div class="ep-modal-arc">${esc(arc.name)} · Episode ${String(e.ep).padStart(2, '0')}</div>
         <h2 class="ep-modal-title">${esc(e.title || 'Episode ' + e.ep)}</h2>
-        <div class="ep-modal-lang">${e.dualAudio ? 'English / Japanese' : e.lang} audio${e.filler ? ' · Filler' : ''}${e.alt ? ' · Alt' : ''}</div>
+        <div class="ep-modal-lang">${episodeMetadata(e)}</div>
       </div>
     </div>
     <div class="ep-modal-desc-label">Overview</div>
@@ -2731,7 +2747,7 @@ function showEpisodePreview(button, ep, scrollToRow) {
   button.setAttribute('aria-expanded', 'true');
   episodePreview.innerHTML = `
     <strong>${ep.ep} · ${esc(ep.title)}</strong>
-    <small>${ep.dualAudio ? 'English / Japanese' : esc(ep.lang)} audio${ep.filler ? ' · Filler' : ''}${ep.alt ? ' · Alt' : ''}</small>
+    <small>${episodeMetadata(ep)}</small>
     <p>${esc(ep.description) || 'No synopsis available for this episode.'}</p>
     ${ep.anime ? `<small>Anime episodes: ${esc(ep.anime)}</small>` : ''}
     ${ep.manga ? `<small>Manga chapters: ${esc(ep.manga)}</small>` : ''}`;
@@ -2771,6 +2787,7 @@ episodeToggle.addEventListener('click', event => {
         <span>${ep.ep}</span><span>${esc(ep.title)}
           <span class="episode-status">${watchLabel(state.currentArc.season, ep, watched, map)}</span>
         </span>
+        ${episodeRuntime(ep)}
       </button>
       <button type="button" class="episode-details" aria-label="Episode ${ep.ep} details"
               aria-controls="episode-preview" aria-expanded="false">${infoIcon}</button>

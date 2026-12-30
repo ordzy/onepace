@@ -1454,6 +1454,57 @@ function enableWano(w) {
     ? {ok:true, status:200} : original(url, opts);
 }
 
+test('every published episode has a measured runtime past its intro and outro markers', () => {
+  for (const arc of catalog.arcs.filter(a => a.season >= 21 && a.season <= 35)) {
+    for (const ep of arc.episodes.filter(e => e.url)) {
+      assert.ok(Number.isFinite(ep.duration) && ep.duration > (ep.intro?.end || 0), ep.url);
+      assert.ok(ep.duration > (ep.outroStart || 0), ep.url);
+    }
+  }
+});
+
+test('cards and player list use exact timestamps while every overview rounds up once', async t => {
+  const { w, $, doc, emit } = await site(t, '#/arc/35', enableWano);
+  const card = ep => doc.querySelector(`.ep-card[data-ep="${ep}"]`);
+  const runtime = element => element.querySelector('.ep-runtime').textContent;
+  assert.equal(runtime(card(1)), '22:48');
+  card(1).querySelector('.ep-body').click();
+  assert.equal(runtime($('modal-body')), '23 min');
+  $('modal-close').click();
+  card(85).querySelector('.ep-body').click();
+  assert.equal(runtime(card(85)), '20:00');
+  assert.equal(runtime($('modal-body')), '20 min');
+  $('modal-close').click();
+  w.playEpisode(35, 1, 'Dub');
+  emit('loadedmetadata');
+  $('player-overview').click();
+  assert.equal(runtime($('overview-body')), '23 min');
+  $('player-episodes').click();
+  const rows = $('episode-list').querySelectorAll('li');
+  assert.equal(runtime(rows[0]), '22:48');
+  rows[48].querySelector('.episode-details').click();
+  assert.match($('episode-preview').textContent, /English \/ Japanese audio · 34 min/);
+  w.showPlayerInfo(85, 'Dub');
+  assert.equal(runtime($('pi-body')), '20 min');
+});
+
+test('runtime labels handle hours, unavailable files and legacy resume points without changing Up next', async t => {
+  const { w, $, doc } = await site(t, '#/arc/27');
+  const last = doc.querySelector('.ep-card[data-ep="8"]');
+  assert.equal(last.querySelector('.ep-runtime').textContent, '1:00:10');
+  last.querySelector('.ep-body').click();
+  assert.equal($('modal-body').querySelector('.ep-runtime').textContent, '61 min');
+  $('modal-close').click();
+  for (const duration of [0, null, -1, NaN, Infinity, undefined]) {
+    assert.equal(w.episodeRuntime({duration}), '');
+    assert.equal(w.episodeMetadata({duration, lang:'Dub'}), 'Dub audio');
+  }
+  const item = { season: 35, ep: 1, lang: 'Dub', time: 123, duration: null };
+  assert.equal(w.continueTime(item), '2:03 / 22:48');
+  assert.equal(w.continueTime({...item, time:1}), 'Up next');
+  assert.equal(item.duration, null);
+});
+
 test('Wano exposes English captions across the whole playlist and resumes old Sub bookmarks', async t => {
   const { w, $, video, emit } = await site(t, '#/watch/35/5/Sub', w => {
     enableWano(w);
@@ -4096,6 +4147,110 @@ test('the intro scanner uses one caption timeline for original and Japanese play
   for (const path of ['Wano/WA60.mp4', 'japanese/Wano/WA60.mp4', 'Wano/WA60.mp4?op_jpn=1,2,3']) {
     assert.equal(introCaptions(base + path).href, base + 'subtitles/Wano/WA60.en.vtt');
   }
+});
+
+function durationMovie(ticks = 1234567) {
+  const track = (kind, time) => box('trak', box('tkhd', 0, 0, 0, 1, 0, time),
+    box('mdia', box('mdhd', 0, 0, 0, 1000, time), box('hdlr', 0, 0, Buffer.from(kind))));
+  // A long chapter track can set the movie duration, and audio can come first.
+  return box('moov', box('mvhd', 0, 0, 0, 1000, 2733900), track('soun', 1200000), track('vide', ticks));
+}
+
+function serveRange(bytes, options) {
+  const [start, requested] = options.headers.Range.slice(6).split('-').map(Number);
+  assert.ok(requested - start < 512);
+  const end = Math.min(bytes.length - 1, requested);
+  return new Response(bytes.subarray(start, end + 1), { status: 206,
+    headers: { 'Content-Range': `bytes ${start}-${end}/${bytes.length}` } });
+}
+
+test('the scanner skips MP4 media data and takes the video timeline for both layouts', async t => {
+  const { videoDuration } = await import('../scripts/scan-intros.mjs');
+  const ftyp = box('ftyp', 0, 0);
+  const payload = box('mdat', Buffer.alloc(64000));
+  const movie = durationMovie();
+  let file = Buffer.concat([ftyp, movie, payload]);
+  const ranges = [];
+  t.mock.method(global, 'fetch', async (_, options) => {
+    ranges.push(options.headers.Range);
+    return serveRange(file, options);
+  });
+  assert.equal(await videoDuration('fast.mp4'), 1234.567);
+  assert.deepEqual(ranges, ['bytes=0-511']);
+  file = Buffer.concat([ftyp, payload, movie]);
+  assert.equal(await videoDuration('trailing.mp4'), 1234.567);
+  const offset = ftyp.length + payload.length;
+  assert.deepEqual(ranges.slice(1), ['bytes=0-511', `bytes=${offset}-${offset + 511}`]);
+});
+
+test('duration scan supports 64-bit headers and keeps a shorter presentation edit', async t => {
+  const { videoDuration } = await import('../scripts/scan-intros.mjs');
+  const version = 0x01000000;
+  const movie = box('moov', box('mvhd', version, 0, 0, 0, 0, 1000000, 1, 2000000),
+    box('trak', box('tkhd', version, 0, 0, 0, 0, 1, 0, 1, 1234),
+      box('mdia', box('mdhd', version, 0, 0, 0, 0, 1000000, 1, 900000),
+        box('hdlr', 0, 0, Buffer.from('vide')))));
+  const extended = box('free', 0, 16);
+  extended.writeUInt32BE(1);
+  const file = Buffer.concat([extended, movie, box('mdat', Buffer.alloc(1024))]);
+  t.mock.method(global, 'fetch', async (_, options) => serveRange(file, options));
+  assert.equal(await videoDuration('long.mp4'), 4294.96853);
+});
+
+test('the scanner rejects full downloads, bad times and malformed byte ranges', async t => {
+  const { videoDuration } = await import('../scripts/scan-intros.mjs');
+  let response = new Response('ignored range');
+  t.mock.method(global, 'fetch', async () => response);
+  await assert.rejects(videoDuration('full.mp4'), /Invalid video range/);
+  assert.ok(response.bodyUsed);
+  response = new Response('abc', {status:206, headers:{'Content-Range':'bytes 100-102/1000'}});
+  await assert.rejects(videoDuration('wrong.mp4'), /Invalid video range/);
+  const bad = durationMovie(0);
+  response = serveRange(Buffer.concat([bad, box('mdat', Buffer.alloc(800))]), {headers:{Range:'bytes=0-511'}});
+  await assert.rejects(videoDuration('invalid.mp4'), /duration/);
+  for (const status of [403, 404]) {
+    response = new Response(null, {status});
+    assert.equal(await videoDuration('missing.mp4'), null);
+  }
+});
+
+test('scanning durations is independent of intro detection and preserves the original catalog format', async t => {
+  const { scan } = await import('../scripts/scan-intros.mjs');
+  const folder = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'episode-scan-'));
+  t.after(() => fs.rmSync(folder, {recursive:true, force:true}));
+  const file = path.join(folder, 'data.json');
+  const url = name => 'https://example.test/arc/' + name + '.mp4';
+  const episodes = [
+    {ep:1, title:"Luffy's", intro:{start:8,end:30}, dualAudio:true, url:url('WA60')},
+    {ep:2, duration:1723, url:url('WA01')},
+    {ep:3, url:url('TB01')},
+    {ep:4, intro:{start:0,end:90}, url:url('TB02')},
+    {ep:5, duration:17, url:url('missing')},
+    {ep:6, url:null}
+  ];
+  const raw = '\uFEFF' + JSON.stringify({arcs:[{episodes}]}, null, 2).replaceAll('\n','\r\n').replace("'",'\\u0027');
+  fs.writeFileSync(file, raw);
+  const captions = [];
+  const video = Buffer.concat([durationMovie(), box('mdat', Buffer.alloc(2000))]);
+  t.mock.method(global, 'fetch', async (src, options) => {
+    if (String(src).endsWith('.vtt')) {
+      captions.push(new URL(src).pathname);
+      return new Response(null, {status:404});
+    }
+    if (src === url('missing')) return new Response(null, {status:403});
+    return serveRange(video, options);
+  });
+  await scan({file, durationsOnly:true});
+  assert.equal(fs.readFileSync(file,'utf8'), raw);
+  assert.equal(captions.length, 0);
+  await scan({file, write:true});
+  assert.deepEqual(captions.sort(), ['/subtitles/arc/TB01.en.vtt','/subtitles/arc/TB02.en.vtt']);
+  const saved = fs.readFileSync(file, 'utf8');
+  assert.ok(saved.startsWith('\uFEFF') && saved.includes('\\u0027') && !/(?<!\r)\n/.test(saved));
+  for (const ep of episodes.slice(0, 4)) ep.duration = 1234.567;
+  assert.deepEqual(JSON.parse(saved.trim()), {arcs:[{episodes}]});
+  await scan({file, write:true, durationsOnly:true});
+  assert.equal(fs.readFileSync(file,'utf8'), saved);
 });
 
 // Installed-app launch and small-screen interactions.

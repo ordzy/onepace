@@ -1,7 +1,11 @@
-// Run "node scripts/scan-intros.mjs" to audit, add --write to update data.json.
+// node scripts/scan-intros.mjs                         Audit intros and runtimes.
+// node scripts/scan-intros.mjs --write                 Save both in data.json.
+// node scripts/scan-intros.mjs --durations-only --write  Leave intro markers alone.
 // Reference cuts start with the opening. Add a reference for each new song/edit.
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const references = { TB01: 150, SA01: 150, ID02: 150, TASH01: 98, MF01: 145, PW01: 150, PW07: 150 };
 // Reviewed start, end, and optional tolerance in seconds.
@@ -63,17 +67,148 @@ export function introCaptions(src) {
   return url;
 }
 
-async function scan() {
-  const file = new URL('../data.json', import.meta.url);
+// Read just the MP4 box headers. Never accept a full movie when a server
+// ignores Range. Jump past mdat when the index is at the end of the file.
+async function readHeader(url, start) {
+  const response = await fetch(url, {
+    headers: { Range: `bytes=${start}-${start + 511}` }, signal: AbortSignal.timeout(15000)
+  });
+  const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range'));
+  if (response.status !== 206 || !range || +range[1] !== start || +range[2] > start + 511) {
+    await response.body?.cancel();
+    if (!start && [403, 404].includes(response.status)) return null;
+    throw new Error('Invalid video range (HTTP ' + response.status + ')');
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length !== +range[2] - start + 1) throw new Error('Incomplete video range');
+  return { start, bytes, size: Number(range[3]) };
+}
+
+function readTicks(data, offset) {
+  const version = data[0];
+  if (version !== 0 && version !== 1) throw new Error('Invalid MP4 timing header');
+  const ticks = version ? Number(data.readBigUInt64BE(offset + 8)) : data.readUInt32BE(offset);
+  if (!ticks || !Number.isSafeInteger(ticks) || (!version && ticks === 0xffffffff)) {
+    throw new Error('Missing MP4 duration');
+  }
+  return ticks;
+}
+
+export async function videoDuration(url) {
+  let chunk = await readHeader(url, 0);
+  if (!chunk) return null;
+  let requests = 1;
+  async function* children({ start, end }) {
+    for (let pos = start; pos + 8 <= end;) {
+      // A 64-bit box header plus the first 36 bytes of timing data.
+      if (pos < chunk.start || Math.min(pos + 52, end) > chunk.start + chunk.bytes.length) {
+        if (++requests > 24) throw new Error('Too many MP4 header requests');
+        chunk = await readHeader(url, pos);
+      }
+      const bytes = chunk.bytes.subarray(pos - chunk.start);
+      let size = bytes.readUInt32BE(0);
+      const header = size === 1 ? 16 : 8;
+      if (size === 1) size = Number(bytes.readBigUInt64BE(8));
+      else if (size === 0) size = end - pos;
+      if (size < header || !Number.isSafeInteger(size) || pos + size > end) throw new Error('Invalid MP4 box');
+      yield { type: bytes.toString('ascii', 4, 8), start: pos + header, end: pos + size, data: bytes.subarray(header, size) };
+      pos += size;
+    }
+  }
+  async function child(parent, type) {
+    for await (const box of children(parent)) if (box.type === type) return box;
+    throw new Error('Missing MP4 box: ' + type);
+  }
+
+  // A chapter track can outlast the picture (PW06), and some episodes put
+  // audio first. Only use the video track, including any presentation edits.
+  const movie = await child({ start: 0, end: chunk.size }, 'moov');
+  const mvhd = (await child(movie, 'mvhd')).data;
+  const timescale = mvhd.readUInt32BE(mvhd[0] === 1 ? 20 : 12);
+  for await (const track of children(movie)) {
+    if (track.type !== 'trak') continue;
+    const media = await child(track, 'mdia');
+    const handler = await child(media, 'hdlr');
+    if (handler.data.toString('ascii', 8, 12) !== 'vide') continue;
+    const mdhd = (await child(media, 'mdhd')).data;
+    const tkhd = (await child(track, 'tkhd')).data;
+    const scale = mdhd.readUInt32BE(mdhd[0] === 1 ? 20 : 12);
+    if (!timescale || !scale) throw new Error('Invalid video timescale');
+    const mediaSeconds = readTicks(mdhd, 16) / scale;
+    const presented = readTicks(tkhd, 20) / timescale;
+    // Prefer frame precision when the only difference is rounding to movie ticks.
+    const seconds = Math.abs(presented - mediaSeconds) < 1 / timescale ? mediaSeconds : presented;
+    return Math.round(seconds * 1e6) / 1e6;
+  }
+  throw new Error('Missing video track');
+}
+
+// Replace only the changed fields, preserving indentation, escaped text, BOM
+// and line endings. Reordered episodes are identified by their actual URLs.
+export function formatCatalog(raw, catalog) {
+  const episodes = new Map(catalog.arcs.flatMap(a => a.episodes).filter(ep => ep.url).map(ep => [ep.url, ep]));
+  const updated = raw.replace(/^([ \t]*)\{(\r?\n)([ \t]+)"ep":[\s\S]*?^\1\}/gm,
+    (block, _, newline, indent) => {
+      const previous = JSON.parse(block);
+      const ep = episodes.get(previous.url);
+      if (!ep) return block;
+      for (const key of ['intro', 'duration']) {
+        if (ep[key] === undefined || isDeepStrictEqual(previous[key], ep[key])) continue;
+        const value = JSON.stringify(ep[key]);
+        if (key in previous) {
+          // An existing intro can be null, inline, or a multi-line {start, end}.
+          const pattern = new RegExp(`^(${indent}"${key}": +)(?:\\{[^{}]*\\}|[^,\\r\\n]+)`, 'm');
+          block = block.replace(pattern, (_, prefix) => prefix + value);
+        } else {
+          const before = key === 'duration' && 'intro' in ep ? 'intro' : 'url';
+          const line = indent + '"' + key + '":' + (key === 'duration' ? '  ' : ' ') + value + ',';
+          block = block.replace(indent + '"' + before + '":', match => line + newline + match);
+        }
+      }
+      return block;
+    });
+  if (!isDeepStrictEqual(JSON.parse(updated.replace(/^\uFEFF/, '')), catalog)) throw new Error('Unexpected catalog format');
+  return updated;
+}
+
+export async function scan({ file = new URL('../data.json', import.meta.url), write = false, durationsOnly = false } = {}) {
   const raw = await readFile(file, 'utf8');
   const catalog = JSON.parse(raw.replace(/^\uFEFF/, ''));
   const tracks = new Map();
   const id = ep => new URL(ep.url).pathname.split('/').pop().replace(/\.mp4$/i, '');
   // Preserve chapter and frame timings measured directly from the RS, FI, PH, DR, ZO, WC, RE and WA videos (RE01, WA01, WA31, WA32 and WA87 have no skip).
-  const measured = ep => /^(?:RE01|WA01|WA31|WA32|WA87)$/.test(id(ep)) || (ep.intro && /^(?:RS|FI|PH|ZO|WC|RE|WA)\d{2}$|^DR0\d{1,2}$/.test(id(ep)));
-  const episodes = catalog.arcs.flatMap(a => a.episodes).filter(e => e.url && !measured(e));
+  const measured = ep => /^(?:RE01|WA01|WA31|WA32|WA87)$/.test(id(ep)) || (ep.intro && /^(?:RS|FI|PH|ZO|WC|RE|WA)\d{2}$|^DR\d{2,3}$/.test(id(ep)));
+  const episodes = catalog.arcs.flatMap(a => a.episodes).filter(e => e.url);
+  let available = 0, unavailable = 0, changed = 0;
+  const failures = [];
   for (let i = 0; i < episodes.length; i += 6) {
     await Promise.all(episodes.slice(i, i + 6).map(async ep => {
+      let duration;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          duration = await videoDuration(ep.url);
+          break;
+        } catch (error) {
+          if (attempt === 2) {
+            failures.push(id(ep));
+            console.warn(id(ep), error.message, '— keeping existing duration');
+            return;
+          }
+          await delay(300 * 2 ** attempt);
+        }
+      }
+      if (duration === null) {
+        unavailable++;
+        console.warn(id(ep), 'Video unavailable, keeping existing timings');
+        return;
+      }
+      available++;
+      if (ep.duration !== duration) {
+        ep.duration = duration;
+        changed++;
+      }
+      console.log(id(ep), 'Duration', ep.duration + 's');
+      if (durationsOnly || measured(ep)) return;
       const url = introCaptions(ep.url);
       const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
       // S3 can return 403 for a missing object when the viewer cannot list the bucket.
@@ -90,7 +225,6 @@ async function scan() {
   const themes = Object.entries(references)
     .filter(([name]) => tracks.has(name))
     .map(([name, duration]) => ({ name, duration, sample: phrases(tracks.get(name), duration - 5) }));
-  const results = new Map();
   for (const ep of episodes) {
     const name = id(ep);
     if (!tracks.has(name)) continue;
@@ -107,18 +241,18 @@ async function scan() {
     }
     console.log(name, intro ? `${intro.start}–${intro.end}s (${hit.name}, ${hit.score} matches)` : 'No known intro — review, skip disabled');
     ep.intro = intro;
-    results.set(ep.url, intro);
   }
-  if (!process.argv.includes('--write')) return;
-  // Keep existing formatting, including BOM and CRLF. Verify before replacing the catalog.
-  const updated = raw.replace(/^( *)(?:"intro": [^\r\n]+,\r?\n *)?("url": +"(https:[^"]+)")(\r?\n)/gm,
-    (line, spaces, url, key, newline) => results.has(key)
-      ? spaces + '"intro": ' + JSON.stringify(results.get(key)) + ',' + newline + spaces + url + newline
-      : line);
-  const parsed = JSON.parse(updated.replace(/^\uFEFF/, ''));
-  const { isDeepStrictEqual } = await import('node:util');
-  if (!isDeepStrictEqual(parsed, catalog)) throw new Error('Unexpected catalog format');
-  await writeFile(file, updated);
+  console.log(`Durations: ${available} measured, ${changed} changed, ${unavailable} unavailable, ${failures.length} failed.`);
+  if (write) {
+    const updated = formatCatalog(raw, catalog);
+    if (updated !== raw) {
+      if (await readFile(file, 'utf8') !== raw) throw new Error('Catalog changed during scan. Rerun before writing.');
+      await writeFile(file, updated);
+    }
+  }
+  if (failures.length) throw new Error('Could not read video metadata for ' + failures.join(', '));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await scan();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await scan({ write: process.argv.includes('--write'), durationsOnly: process.argv.includes('--durations-only') });
+}
