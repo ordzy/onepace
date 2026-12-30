@@ -1124,7 +1124,7 @@ test('arc and card controls agree with the modal, filters and duplicate audio tr
   assert.equal(toggle.getAttribute('aria-pressed'), 'false');
   assert.equal($('watch-arc').textContent, 'Mark arc as watched');
   assert.equal(doc.querySelector('.filter-btn.active').dataset.lang, 'Sub');
-  card.querySelector('.ep-num').click();
+  card.querySelector('.ep-body').click();
   assert.ok(!hidden($('ep-modal')));
   doc.querySelector('.watch-toggle').click();
   $('modal-close').click();
@@ -1351,7 +1351,7 @@ test('manual input, closing and reopening Sync safely supersede a late AniList l
   assert.equal($('sync-input').disabled,false);
 });
 
-test('settings remove both player gradients and closing restores them without pausing playback', async t => {
+test('settings, submenus and the episode list keep both player gradients throughout playback', async t => {
   const { w, $, doc, video } = await site(t, '#/watch/24/1/Dub');
   const style = doc.createElement('style');
   style.textContent = read('styles.css');
@@ -1361,10 +1361,19 @@ test('settings remove both player gradients and closing restores them without pa
     w.getComputedStyle(doc.querySelector(selector)).backgroundImage.includes('gradient'));
   assert.deepEqual(gradients(), [true, true]);
   $('btn-settings').click();
-  assert.deepEqual(gradients(), [false, false]);
-  doc.querySelector('[data-sub="speed"]').click();
-  assert.deepEqual(gradients(), [false, false]);
+  assert.deepEqual(gradients(), [true, true]);
+  for (const item of doc.querySelectorAll('.settings-item[data-sub]')) {
+    item.click();
+    assert.deepEqual(gradients(), [true, true]);
+    doc.querySelector('.settings-sub:not(.hidden) .settings-back').click();
+    assert.deepEqual(gradients(), [true, true]);
+  }
   $('btn-settings').click();
+  $('player-episodes').click();
+  assert.deepEqual(gradients(), [true, true]);
+  $('episode-list').querySelector('.episode-details').click();
+  assert.deepEqual(gradients(), [true, true]);
+  $('player-episodes').click();
   assert.deepEqual(gradients(), [true, true]);
   assert.equal(video.paused, false);
 });
@@ -4129,7 +4138,7 @@ test('Back restores a filtered episode list, its scroll position and the previou
   assert.equal(w.scrollY, 0);
   doc.querySelector('.filter-btn[data-lang="Sub"]').click();
   w.scrollY = 583;
-  doc.querySelector('[data-ep="60"] .ep-num').click();
+  doc.querySelector('[data-ep="60"] .ep-body').click();
   w.playFromModal(60, 'Dub', true);
   emit('loadedmetadata');
   assert.match($('video').src, /japanese/);
@@ -4158,7 +4167,7 @@ test('dialog focus, keyboard viewport and background access reset on dismissal',
   const {w, doc, $, key} = await site(t, '#/arc/24', w => {
     w.visualViewport = Object.assign(new w.EventTarget(), {scale: 1, offsetTop: 32, height: 330});
   });
-  const button = doc.querySelector('.ep-num');
+  const button = doc.querySelector('.ep-body');
   button.focus();
   button.click();
   assert.ok($('app').inert && doc.querySelector('.nav').inert);
@@ -4188,7 +4197,7 @@ test('a failed availability check can be retried without losing a dual-audio sel
     };
   });
   doc.querySelector('.filter-btn[data-lang="Sub"]').click();
-  doc.querySelector('[data-ep="60"] .ep-num').click();
+  doc.querySelector('[data-ep="60"] .ep-body').click();
   const card = $('ep-modal').querySelector('.modal-card');
   card.scrollTop = 123;
   online = true;
@@ -4226,7 +4235,7 @@ test('resuming foreground sync shares one in-flight read while keeping the curre
       }})})
     })};
   });
-  const button = doc.querySelector('.ep-num');
+  const button = doc.querySelector('.ep-body');
   button.focus();
   w.dispatchEvent(new w.Event('focus'));
   doc.dispatchEvent(new w.Event('visibilitychange'));
@@ -4418,8 +4427,11 @@ test('a tap outside settings only dismisses it, while double-tap seeks and singl
   assert.ok(player.classList.contains('controls-hidden'));
   assert.equal(video.currentTime, 50);
   assert.equal(video.paused, false);
-  tap(300); tap(300);
+  tap(300);
+  assert.ok(!player.classList.contains('controls-hidden'), 'controls should be available on the first tap');
+  tap(300);
   assert.equal(video.currentTime, 60);
+  assert.ok(player.classList.contains('controls-hidden'), 'seeking should restore the previous visibility');
   assert.equal($('seek-feedback').textContent, '+10s');
   tap(40); tap(40);
   assert.equal(video.currentTime, 50);
@@ -4643,7 +4655,7 @@ test('going Back offline after changing arcs restores the original arc and the c
   await tick();
   assert.equal(w.location.hash, '#/arc/24');
   assert.equal(doc.querySelector('.arc-banner-title').textContent, 'Impel Down');
-  doc.querySelector('.ep-num').click();
+  doc.querySelector('.ep-body').click();
   assert.ok($('modal-body').textContent.includes(doc.querySelector('.ep-title').textContent));
   w.playFromModal(1, 'Dub', true);
   assert.match($('video').src, /ID01\.mp4/);
@@ -4680,5 +4692,251 @@ test('a mobile picker selection survives viewport and progress updates until the
   assert.equal($('arc-grid').style.getPropertyValue('--cols'), '2');
   picker.dispatchEvent(new w.Event('change', {bubbles:true}));
   assert.equal($('arc-grid').style.getPropertyValue('--cols'), '1');
+  assert.equal(doc.querySelector('.column-picker span').textContent, '1');
   assert.equal(w.localStorage.getItem('gridCols'), '1');
+});
+
+test('one tap opens episode info from any player menu even when WebKit reports a mouse click', async t => {
+  const {w, $, doc, emit, video} = await site(t, '#/watch/24/1/Dub');
+  emit('loadedmetadata');
+  const info = $('player-overview');
+  const event = (type, pointerType) => info.dispatchEvent(Object.assign(new w.MouseEvent(type, {
+    bubbles:true, cancelable:true, detail:1, clientX:360, clientY:74
+  }), {pointerType, pointerId:9, isPrimary:true}));
+  function tap() {
+    event('pointerdown','touch');
+    event('pointerup','touch');
+    event('click','mouse');
+    event('pointerleave','mouse');
+  }
+  for (const menu of [null, 'btn-settings','player-episodes']) {
+    if (menu) $(menu).click();
+    if (menu === 'btn-settings') doc.querySelector('[data-sub="speed"]').click();
+    tap();
+    assert.equal(info.getAttribute('aria-expanded'), 'true');
+    assert.ok(!hidden($('overview-panel')));
+    assert.ok(hidden($('settings-menu')) && hidden($('episode-menu')));
+    assert.ok(!$('player-overlay').classList.contains('controls-hidden'));
+    assert.equal(video.paused, false);
+    tap();
+    assert.ok(hidden($('overview-panel')));
+  }
+  video.pause();
+  event('pointerdown','touch');
+  event('pointercancel','touch');
+  assert.ok(hidden($('overview-panel')));
+  info.click();
+  assert.ok(!hidden($('overview-panel')) && video.paused);
+});
+
+test('touching a player menu before the old idle deadline keeps the controls and vignette open', async t => {
+  let idle;
+  const {w, $, emit} = await site(t, '#/watch/24/1/Dub', w => {
+    const timeout = w.setTimeout.bind(w);
+    w.setTimeout = (fn, ms, ...args) => {
+      if (ms === 1800) { idle = fn; return 123456; }
+      return timeout(fn, ms, ...args);
+    };
+  });
+  emit('loadedmetadata');
+  for (const button of ['player-overview','player-episodes','btn-settings']) {
+    const delayed = idle;
+    assert.equal(typeof delayed, 'function');
+    $(button).click();
+    delayed();
+    assert.ok(!$('player-overlay').classList.contains('controls-hidden'));
+    $(button).click();
+  }
+});
+
+test('episode picker taps can replace a preview before the browser transfers focus', async t => {
+  const {w, $, doc, video, emit} = await site(t, '#/watch/24/1/Dub');
+  emit('loadedmetadata');
+  $('player-episodes').click();
+  const [one, two] = doc.querySelectorAll('.episode-details');
+  function tap(button) {
+    for (const type of ['pointerdown', 'pointerup', 'click']) {
+      if (type === 'click') button.focus();
+      const event = new w.MouseEvent(type, { bubbles: true, detail: 1, clientX: 348, clientY: 210 });
+      button.dispatchEvent(Object.assign(event, { pointerType: type === 'click' ? 'mouse' : 'touch', pointerId: 2 }));
+    }
+  }
+  tap(one);
+  assert.match($('episode-preview').textContent.trim(), /^1 ·/);
+  tap(two);
+  assert.equal(one.getAttribute('aria-expanded'), 'false');
+  assert.equal(two.getAttribute('aria-expanded'), 'true');
+  assert.ok(!hidden($('episode-preview')));
+  assert.match($('episode-preview').textContent.trim(), /^2 ·/);
+  tap(two);
+  assert.ok(hidden($('episode-preview')) && !hidden($('episode-menu')));
+  assert.equal(video.paused, false);
+});
+
+test('mobile navigation respects account access and restores focus after closing each sheet', async t => {
+  const guest = await site(t);
+  assert.equal(guest.$('mobile-history').hidden, true);
+  assert.equal(guest.$('mobile-home').getAttribute('aria-current'), 'page');
+  guest.$('mobile-history').click();
+  assert.ok(hidden(guest.$('history-modal')));
+  const {doc, $, key} = await site(t, '#/', syncBackend().connect);
+  assert.equal($('mobile-history').hidden, false);
+  for (const name of ['sync', 'history', 'settings']) {
+    const button = $('mobile-' + name);
+    button.click();
+    assert.ok($('mobile-tabs').inert);
+    assert.ok(!hidden($(name + '-modal')));
+    key('Escape');
+    assert.ok(hidden($(name + '-modal')));
+    assert.ok(!$('mobile-tabs').inert);
+    assert.equal(doc.activeElement, button);
+  }
+  doc.querySelector('.arc-card[href="#/arc/24"]').click();
+  assert.ok(!$('mobile-home').hasAttribute('aria-current'));
+  const back = new Promise(resolve => doc.defaultView.addEventListener('hashchange', resolve, {once:true}));
+  $('mobile-home').click();
+  await back;
+  assert.equal($('mobile-home').getAttribute('aria-current'), 'page');
+});
+
+test('touch thumbnail plays the selected audio, keeping details and watched controls independent', async t => {
+  const {doc, $, video, emit} = await site(t, '#/arc/35', w => {
+    enableWano(w);
+    w.localStorage.setItem('onepace.continueWatching.guest', JSON.stringify({
+      '35:60:Dub': {season:35, ep:60, lang:'Dub', time:252, duration:1500}
+    }));
+  });
+  doc.querySelector('[data-lang="Sub"]').click();
+  const card = doc.querySelector('.ep-card[data-ep="60"]');
+  const details = card.querySelector('.ep-title').closest('button');
+  assert.equal(details.getAttribute('aria-controls'), 'ep-modal');
+  assert.equal(card.querySelector('.ep-num').closest('button'), null);
+  assert.notEqual(details, card.querySelector('.ep-quick-play'));
+  assert.equal(details.getAttribute('aria-describedby'),
+    [card.querySelector('.ep-tags').id, card.querySelector('.ep-description').id].join(' '));
+  details.click();
+  assert.ok(!hidden($('ep-modal')) && hidden($('player-overlay')));
+  const footer = $('ep-modal').querySelector('.ep-modal-footer');
+  assert.ok(footer.querySelector('.ep-modal-actions') && footer.querySelector('.watch-toggle'));
+  $('modal-close').click();
+  const mark = doc.querySelector('[data-ep="61"] .ep-watch');
+  mark.click();
+  assert.equal(mark.getAttribute('aria-pressed'), 'true');
+  assert.ok(hidden($('player-overlay')) && hidden($('ep-modal')));
+  card.querySelector('.ep-quick-play svg path').dispatchEvent(new doc.defaultView.MouseEvent('click', {bubbles:true}));
+  emit('loadedmetadata');
+  assert.ok(!hidden($('player-overlay')) && hidden($('ep-modal')) && $('mobile-tabs').inert);
+  assert.ok(video.src.endsWith('/japanese/Wano/WA60.mp4'));
+  assert.equal(video.currentTime, 252);
+});
+
+test('a swipe from the sheet grip dismisses, but scrolling, tiny drags and cancellation do not', async t => {
+  const {w, $, doc} = await site(t);
+  $('mobile-settings').click();
+  const modal = $('settings-modal'), card = modal.querySelector('.modal-card');
+  const grip = card.querySelector('.sheet-handle');
+  Object.defineProperty(grip, 'offsetHeight', {value:28});
+  Object.defineProperty(card, 'offsetHeight', {value:500});
+  card.setPointerCapture = () => {};
+  function drag(from, distance, release = 'pointerup') {
+    for (const type of ['pointerdown', 'pointermove', release]) {
+      const event = new w.MouseEvent(type, {bubbles:true, clientY:type === 'pointerdown' ? 85 : 85 + distance});
+      from.dispatchEvent(Object.assign(event, {pointerId:1, pointerType:'touch', isPrimary:true}));
+    }
+    assert.equal(card.style.transform, '');
+  }
+  drag($('settings-watched'), 125);
+  drag(grip, 15);
+  drag(grip, 194, 'pointercancel');
+  assert.ok(!hidden(modal));
+  drag(grip, 194);
+  assert.ok(hidden(modal));
+  assert.equal(doc.activeElement, $('mobile-settings'));
+  $('mobile-settings').click();
+  drag(card.querySelector('.preferences-header'), 180);
+  assert.ok(hidden(modal));
+});
+
+test('a platform back request closes the sheet and releases its watcher on any dismissal', async t => {
+  let watcher;
+  const {doc, $} = await site(t, '#/', w => {
+    w.CloseWatcher = class {
+      constructor() { watcher = this; }
+      destroy() { this.destroyed = true; }
+    };
+  });
+  $('mobile-settings').click();
+  watcher.onclose();
+  assert.ok(watcher.destroyed && hidden($('settings-modal')));
+  assert.equal(doc.activeElement, $('mobile-settings'));
+  $('mobile-sync').click();
+  $('sync-input').value = '33';
+  $('sync-modal').querySelector('.modal-close').click();
+  assert.ok(watcher.destroyed && hidden($('sync-modal')));
+  assert.equal($('sync-input').value, '');
+});
+
+test('installed iOS back swipe only navigates from the arc edge and keeps library search', async t => {
+  const { w, doc, $ } = await site(t, '#/', w => {
+    Object.defineProperty(w.navigator, 'standalone', { value: true });
+    enableWano(w);
+  });
+  $('arc-search').value = 'Wano';
+  $('arc-search').dispatchEvent(new w.Event('input'));
+  doc.querySelector('.arc-card[href="#/arc/35"]').click();
+  const page = doc.querySelector('.arc-page');
+  const drag = (x, dx, dy, target = page) => {
+    for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+      const event = new w.MouseEvent(type, { bubbles: true,
+        clientX: x + (type === 'pointerdown' ? 0 : dx),
+        clientY: 280 + (type === 'pointerdown' ? 0 : dy) });
+      target.dispatchEvent(Object.assign(event, { pointerId: 1, isPrimary: true, pointerType: 'touch' }));
+    }
+    assert.equal(doc.querySelector('.edge-back'), null);
+  };
+  drag(13, 54, 2);
+  drag(14, 135, 155);
+  drag(96, 192, 0);
+  drag(18, 114, 2, doc.querySelector('.ep-quick-play'));
+  await tick(15);
+  assert.equal(w.location.hash, '#/arc/35');
+  const returned = new Promise(resolve => w.addEventListener('hashchange', resolve, { once: true }));
+  drag(11, 178, 9);
+  await returned;
+  assert.equal($('arc-search').value, 'Wano');
+  $('clear-arc-search').click();
+  assert.equal($('arc-search').value, '');
+  assert.ok([...doc.querySelectorAll('.arc-card')].every(card => card.style.display !== 'none'));
+});
+
+test('system Back dismisses one player menu and returning from a submenu preserves scroll', async t => {
+  const watchers = new Set();
+  const { $, doc, video, emit, w } = await site(t, '#/watch/24/1/Dub', w => {
+    w.CloseWatcher = class {
+      constructor() { watchers.add(this); }
+      destroy() { watchers.delete(this); }
+    };
+  });
+  emit('loadedmetadata');
+  $('btn-settings').click();
+  $('settings-menu').scrollTop = 121;
+  doc.querySelector('#settings-root [data-sub="preferences"]').click();
+  assert.equal($('settings-menu').scrollTop, 0);
+  doc.querySelector('[data-panel="preferences"] .settings-back').click();
+  assert.equal($('settings-menu').scrollTop, 121);
+  for (const id of ['player-episodes', 'player-overview', 'btn-settings']) {
+    $(id).click();
+    assert.equal(watchers.size, 1);
+    assert.equal($(id).getAttribute('aria-expanded'), 'true');
+    const [watcher] = watchers;
+    watcher.onclose();
+    assert.equal($(id).getAttribute('aria-expanded'), 'false');
+    assert.equal(watchers.size, 0);
+    assert.equal(w.location.hash, '#/watch/24/1/Dub');
+    assert.equal(video.paused, false);
+  }
+  $('btn-settings').click();
+  assert.equal($('settings-menu').scrollTop, 0);
+  $('player-back').click();
+  assert.equal(watchers.size, 0);
 });

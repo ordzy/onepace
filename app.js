@@ -69,7 +69,14 @@ const state = {
   anilistAvatar: null
 };
 
-const columnPicker = '<select aria-label="Grid columns" class="cols-select search-input"></select>';
+const columnPicker = `<div class="column-picker">
+  <svg viewBox="0 0 20 20" aria-hidden="true">
+    <rect x="2" y="2" width="6" height="6" rx="1"/><rect x="12" y="2" width="6" height="6" rx="1"/>
+    <rect x="2" y="12" width="6" height="6" rx="1"/><rect x="12" y="12" width="6" height="6" rx="1"/>
+  </svg>
+  <span aria-hidden="true"></span>
+  <select aria-label="Grid columns" class="cols-select search-input"></select>
+</div>`;
 
 function updateColumns() {
   const picker = app.querySelector('.cols-select');
@@ -95,6 +102,8 @@ function updateColumns() {
   if (optionsChanged || document.activeElement !== picker || grid.style.getPropertyValue('--cols') !== count) {
     picker.value = count;
   }
+  const label = picker.previousElementSibling;
+  if (label.textContent !== count) label.textContent = count;
   for (const container of app.querySelectorAll('.arc-grid, .ep-grid')) {
     if (container.style.getPropertyValue('--cols') !== count) container.style.setProperty('--cols', count);
   }
@@ -660,8 +669,13 @@ function setupHome() {
   app.dataset.route = '#/';
   app.innerHTML = `<div class="wrap">
     <h2 class="section-title">All Arcs</h2>
-    <div class="search-wrap library-toolbar">
-      <input class="search-input" type="search" id="arc-search" aria-label="Search arcs" placeholder="Search arcs…" enterkeyhint="search" autocomplete="off" />
+    <div class="search-wrap library-toolbar" role="search">
+      <div class="arc-search-box">
+        <input class="search-input" type="search" id="arc-search" aria-label="Search arcs" placeholder="Search arcs…" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" />
+        <button type="button" id="clear-arc-search" aria-label="Clear arc search">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="m7 7 6 6m0-6-6 6"/></svg>
+        </button>
+      </div>
       <div class="view-controls home-tools">
         <label class="watched-preference">
           <input type="checkbox" id="separate-watched" />
@@ -678,11 +692,20 @@ function setupHome() {
     renderHome();
   });
   $('arc-search').addEventListener('input', filterArcs);
-  $('no-arcs').querySelector('button').addEventListener('click', () => {
-    $('arc-search').value = '';
-    filterArcs();
-    $('arc-search').focus({ preventScroll: true });
+  $('arc-search').addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing && window.matchMedia?.('(pointer: coarse)').matches) {
+      event.currentTarget.blur();
+    }
   });
+  $('clear-arc-search').addEventListener('pointerdown', event => event.preventDefault());
+  $('clear-arc-search').addEventListener('click', event => clearArcSearch(event.detail === 0));
+  $('no-arcs').querySelector('button').addEventListener('click', () => clearArcSearch(true));
+}
+
+function clearArcSearch(focus) {
+  $('arc-search').value = '';
+  filterArcs();
+  if (focus) $('arc-search').focus({ preventScroll: true });
 }
 
 function filterArcs() {
@@ -935,8 +958,9 @@ function sortedEps(arc, lang, preferred = preferences.audio) {
 }
 
 function languageTags(episode, both = episode.dualAudio) {
-  return (both || episode.lang === 'Dub' ? '<span class="tag tag-dub">Dub</span>' : '') +
-    (both || episode.lang === 'Sub' ? '<span class="tag tag-sub">Sub</span>' : '');
+  const dub = '<span class="tag tag-dub">Dub</span>';
+  const sub = '<span class="tag tag-sub">Sub</span>';
+  return both ? `<span class="audio-tags">${dub}${sub}</span>` : episode.lang === 'Dub' ? dub : sub;
 }
 
 function episodesHTML(list, arc) {
@@ -947,22 +971,28 @@ function episodesHTML(list, arc) {
   return list.map(e => {
     const both = e.dualAudio || arc.episodes.some(x => x.ep === e.ep && x.lang !== e.lang);
     const done = watched.has(`${arc.season}:${e.ep}`);
+    const id = `ep-${arc.season}-${e.ep}`;
     return `
     <div class="ep-card" data-ep="${e.ep}" data-audio="${e.lang}">
       ${episodeImage(arc, e, 'ep-thumb')}
-      <button type="button" class="ep-num" aria-label="Episode ${e.ep} · ${esc(e.title)}">${String(e.ep).padStart(2, '0')}</button>
-      <div class="ep-body">
-        <div class="ep-title">${esc(e.title || 'Episode ' + e.ep)}</div>
-        ${e.description ? '<p class="ep-description">' + esc(e.description) + '</p>' : ''}
-        <div class="ep-tags">
+      <span class="ep-num" aria-hidden="true">${String(e.ep).padStart(2, '0')}</span>
+      <button type="button" class="ep-body" aria-label="Episode ${e.ep} · ${esc(e.title)}"
+              aria-describedby="${id}-tags${e.description ? ' ' + id + '-description' : ''}"
+              aria-haspopup="dialog" aria-controls="ep-modal">
+        <span class="ep-title">${esc(e.title || 'Episode ' + e.ep)}</span>
+        ${e.description ? `<span class="ep-description" id="${id}-description">${esc(e.description)}</span>` : ''}
+        <span class="ep-tags" id="${id}-tags">
           ${languageTags(e, both)}
           <span class="episode-status">${watchLabel(arc.season, e, watched, map)}</span>
           ${e.filler ? '<span class="tag tag-filler">Filler</span>' : ''}
           ${e.alt ? '<span class="tag tag-alt">Alt</span>' : ''}
           ${e.url ? '' : '<span class="tag">' + (availabilityLabel(arc) || 'Video unavailable') + '</span>'}
-        </div>
-      </div>
-      ${e.url ? '<div class="ep-play" aria-hidden="true">▶</div>' : ''}
+        </span>
+      </button>
+      ${e.url ? `<div class="ep-play" aria-hidden="true">▶</div>
+        <button type="button" class="ep-quick-play" aria-label="Play episode ${e.ep} · ${esc(e.title)}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5a1 1 0 0 1 1.5-.86l11 6.5a1 1 0 0 1 0 1.72l-11 6.5a1 1 0 0 1-1.5-.86Z"/></svg>
+        </button>` : ''}
       <button type="button" class="ep-watch" aria-label="Episode ${e.ep} watched"
               aria-pressed="${done}" title="${done ? 'Mark unwatched' : 'Mark watched'}">
         <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -995,6 +1025,9 @@ app.addEventListener('click', event => {
   const toggle = event.target.closest('.ep-watch');
   if (!toggle) {
     const filter = app.querySelector('.filter-btn.active')?.dataset.lang;
+    if (event.target.closest('.ep-quick-play')) {
+      return startCardEpisode(ep, card.dataset.audio, true, filter);
+    }
     return openEpisode(ep, card.dataset.audio, filter);
   }
   const arc = state.currentArc;
@@ -1024,8 +1057,8 @@ function episodeDetails(arc, e) {
     ${(e.anime || e.manga) ? `
       <div class="ep-modal-desc-label">Adapts</div>
       <div class="ep-modal-adapts">
-        ${e.anime ? `<div class="adapt-row"><span class="adapt-icon">🎬</span> Anime Episodes: <b>${esc(e.anime)}</b></div>` : ''}
-        ${e.manga ? `<div class="adapt-row"><span class="adapt-icon">📖</span> Manga Chapters: <b>${esc(e.manga)}</b></div>` : ''}
+        ${e.anime ? `<div class="adapt-row"><svg class="adapt-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8M10 8l5 3-5 3z"/></svg>Anime episodes <b>${esc(e.anime)}</b></div>` : ''}
+        ${e.manga ? `<div class="adapt-row"><svg class="adapt-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6c-3-2-6-2-10-2v15c4 0 7 0 10 2 3-2 6-2 10-2V4c-4 0-7 0-10 2v15"/></svg>Manga chapters <b>${esc(e.manga)}</b></div>` : ''}
       </div>` : ''}`;
 }
 
@@ -1048,9 +1081,11 @@ function openEpisode(ep, lang, selection) {
 
   let watched = watchedEpisodes().has(`${arc.season}:${e.ep}`);
   modalBody.innerHTML = `${episodeDetails(arc, e)}
-    <div class="ep-modal-actions">
-      ${episodeActions(e, 'playFromModal')}
-      ${langBtns}
+    <div class="ep-modal-footer">
+      <div class="ep-modal-actions">
+        ${episodeActions(e, 'playFromModal')}
+        ${langBtns}
+      </div>
     </div>
   `;
   const toggle = document.createElement('button');
@@ -1063,7 +1098,7 @@ function openEpisode(ep, lang, selection) {
     toggle.textContent = watched ? 'Mark unwatched' : 'Mark watched';
     modalBody.querySelector('.ep-modal-actions').innerHTML = episodeActions(e, 'playFromModal') + langBtns;
   });
-  modalBody.append(toggle);
+  modalBody.querySelector('.ep-modal-footer').append(toggle);
   presentDialog(modal);
   card.scrollTop = scroll;
   if (opening) $('modal-close').focus({ preventScroll: true });
@@ -1074,22 +1109,45 @@ function episodeActions(ep, action) {
     return '<button class="btn btn-primary" onclick="retryAvailability()">Retry connection</button>';
   }
   if (!ep.url) return '<button class="btn btn-primary" disabled>' + (availabilityLabel(state.currentArc) || 'Video unavailable') + '</button>';
-  const point = resumePoint(getCW(), state.currentArc.season, ep);
+  // The saved position starts at one second to distinguish a new play from
+  // an empty entry. The current video's info panel can use the real playhead.
+  const seconds = action === 'piPlay' && ep === state.playlist[state.index]
+    ? video.currentTime : resumePoint(getCW(), state.currentArc.season, ep)?.time;
   const args = `${ep.ep},'${ep.lang}'`;
-  return `<button class="btn btn-primary" onclick="${action}(${args},true)">▶ ${point ? 'Resume at ' + fmt(point.time) : 'Play'}</button>` +
-    (point ? `<button class="btn btn-secondary" onclick="${action}(${args},false)">Start over</button>` : '');
+  return `<button class="btn btn-primary" onclick="${action}(${args},true)">▶ ${seconds >= 1 ? 'Resume at ' + fmt(seconds) : 'Play'}</button>` +
+    (seconds >= 1 ? `<button class="btn btn-secondary" onclick="${action}(${args},false)">Start over</button>` : '');
 }
 
 function playFromModal(ep, lang, resume) {
   closeModal();
-  if (modalBody.dataset.audio) preferAudio(modalBody.dataset.audio);
-  else if (state.currentArc.episodes.some(e => e.ep === ep && e.lang !== lang && e.url)) preferAudio(lang);
-  playEpisode(state.currentArc.season, ep, lang, resume);
+  startCardEpisode(ep, lang, resume, modalBody.dataset.audio);
+}
+
+function startCardEpisode(ep, lang, resume, filter) {
+  const arc = state.currentArc;
+  const episode = arc.episodes.find(e => e.ep === ep && e.lang === lang);
+  if (episode?.dualAudio && ['Dub', 'Sub'].includes(filter)) preferAudio(filter);
+  else if (arc.episodes.some(e => e.ep === ep && e.lang !== lang && e.url)) preferAudio(lang);
+  playEpisode(arc.season, ep, lang, resume);
 }
 
 function closeModal() { dismissDialog(modal); }
 
-const dialogOrigins = new WeakMap();
+// Have the platform Back gesture dismiss the top surface before it navigates
+// away from the episode. Each visible panel owns at most one watcher.
+const dialogState = new WeakMap();
+function watchDismissal(panel, close, origin) {
+  releaseDismissal(panel);
+  const watcher = window.CloseWatcher && new window.CloseWatcher();
+  if (watcher) watcher.onclose = close;
+  dialogState.set(panel, { origin, watcher });
+}
+function releaseDismissal(panel) {
+  const entry = dialogState.get(panel);
+  entry?.watcher?.destroy();
+  dialogState.delete(panel);
+  return entry?.origin;
+}
 function updateDialogViewport() {
   const viewport = window.visualViewport;
   if (!viewport) return;
@@ -1105,23 +1163,55 @@ window.visualViewport?.addEventListener('scroll', updateDialogViewport);
 
 function updateBackgroundAccess() {
   const blocked = !overlay.classList.contains('hidden') || !!document.querySelector('.modal:not(.hidden)');
-  app.inert = document.querySelector('.nav').inert = blocked;
+  app.inert = document.querySelector('.nav').inert = $('mobile-tabs').inert = blocked;
   updateDialogViewport();
 }
-function presentDialog(dialog) {
+function presentDialog(dialog, origin = document.activeElement) {
   if (!dialog.classList.contains('hidden')) return;
-  dialogOrigins.set(dialog, document.activeElement);
   dialog.classList.remove('hidden');
   dialog.querySelector('.modal-card').scrollTop = 0;
   updateBackgroundAccess();
+  watchDismissal(dialog, () => dialog.querySelector('.modal-close').click(), origin);
 }
 function dismissDialog(dialog) {
   if (dialog.classList.contains('hidden')) return;
+  const origin = releaseDismissal(dialog);
   dialog.classList.add('hidden');
   updateBackgroundAccess();
-  const origin = dialogOrigins.get(dialog);
   if (origin?.isConnected) origin.focus({ preventScroll: true });
-  dialogOrigins.delete(dialog);
+}
+
+// Only the grip and fixed header are draggable. Keep native scrolling,
+// selection and slider gestures everywhere else.
+for (const card of document.querySelectorAll('.modal-card')) {
+  const handle = document.createElement('div');
+  handle.className = 'sheet-handle';
+  handle.setAttribute('aria-hidden', 'true');
+  card.prepend(handle);
+  let drag;
+  card.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || event.isPrimary === false || !handle.offsetHeight ||
+        !event.target.closest('.sheet-handle, .preferences-header') || event.target.closest('button')) return;
+    card.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, y: event.clientY, start: event.timeStamp };
+    card.classList.add('dragging');
+  });
+  card.addEventListener('pointermove', event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    card.style.transform = `translateY(${Math.max(0, event.clientY - drag.y)}px)`;
+  });
+  function release(event) {
+    if (!drag || drag.id !== event.pointerId) return;
+    const distance = event.clientY - drag.y;
+    const flick = distance > 36 && distance > (event.timeStamp - drag.start) * .65;
+    drag = null;
+    card.classList.remove('dragging');
+    card.style.removeProperty('transform');
+    if (event.type === 'pointerup' && (flick || distance > Math.min(96, card.offsetHeight * .25))) {
+      card.querySelector('.modal-close').click();
+    }
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) card.addEventListener(type, release);
 }
 
 /* ============ Player ============ */
@@ -1843,10 +1933,10 @@ function renderHistory() {
   }).join('') || '<p class="empty">Episodes you finish or mark as watched will appear here.</p>';
 }
 
-function openHistory() {
+function openHistory(event) {
+  if (!currentUser) return;
   setProfileMenu(false);
-  $('btn-profile').focus({ preventScroll: true });
-  presentDialog(historyModal);
+  presentDialog(historyModal, event?.currentTarget === $('mobile-history') ? $('mobile-history') : $('btn-profile'));
   renderHistory();
   $('history-close').focus({ preventScroll: true });
   syncProgressFromDB();
@@ -1930,13 +2020,12 @@ function syncPreferenceControls() {
   }
 }
 
-function openSettings() {
-  const profile = $('btn-profile');
+function openSettings(event) {
+  const source = event?.currentTarget === $('mobile-settings') ? $('mobile-settings') : $('btn-profile') || $('open-settings');
   setProfileMenu(false);
-  (profile || $('open-settings'))?.focus({ preventScroll: true });
   syncPreferenceControls();
   updateSettingsAccount();
-  presentDialog(settingsModal);
+  presentDialog(settingsModal, source);
   syncCaptionSettings();
   $('settings-close').focus({ preventScroll: true });
 }
@@ -2029,6 +2118,9 @@ function updateProfileAvatar() {
 
 function renderNav() {
   const home = !location.hash || location.hash === '#/';
+  if (home) $('mobile-home').setAttribute('aria-current', 'page');
+  else $('mobile-home').removeAttribute('aria-current');
+  $('mobile-history').hidden = !currentUser;
   document.querySelector('.nav-home').classList.toggle('hidden', home);
   document.querySelector('.brand-home').classList.toggle('back', !home);
   const authDiv = document.getElementById('nav-auth');
@@ -2098,6 +2190,58 @@ document.addEventListener('click', (e) => {
 /* ============ Router ============ */
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
+$('mobile-settings').addEventListener('click', openSettings);
+$('mobile-history').addEventListener('click', openHistory);
+$('mobile-sync').addEventListener('click', event => openSyncModal(event.currentTarget));
+$('mobile-home').addEventListener('click', event => {
+  if (app.dataset.route !== '#/' || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if ($('arc-search').value) clearArcSearch(false);
+  window.scrollTo({ top: 0, behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+});
+
+// A Home Screen install on iOS has no browser Back button. Reserve only
+// the left edge of an arc, leaving the carousel and the player alone.
+if (navigator.standalone === true) {
+  app.classList.add('ios-standalone');
+  let edge;
+  function cancelEdgeSwipe() {
+    edge?.arrow?.remove();
+    edge = null;
+  }
+  app.addEventListener('pointerdown', event => {
+    cancelEdgeSwipe();
+    if (event.pointerType !== 'touch' || !event.isPrimary || event.clientX > 24 ||
+        app.inert || !event.target.closest('.arc-page') || event.target.closest('button, select, a')) return;
+    edge = { id: event.pointerId, x: event.clientX, y: event.clientY, route: location.hash };
+  });
+  app.addEventListener('pointermove', event => {
+    if (!edge || event.pointerId !== edge.id) return;
+    const dx = event.clientX - edge.x;
+    if (Math.abs(event.clientY - edge.y) > Math.max(10, dx * .65) || dx < -6) return cancelEdgeSwipe();
+    if (dx < 10 && !edge.arrow) return;
+    if (!edge.arrow) {
+      edge.arrow = document.createElement('span');
+      edge.arrow.className = 'edge-back';
+      edge.arrow.setAttribute('aria-hidden', 'true');
+      edge.arrow.style.top = (edge.y - 22) + 'px';
+      app.append(edge.arrow);
+    }
+    edge.arrow.style.transform = `translateX(${Math.max(0, Math.min(56, dx * .7))}px)`;
+    edge.arrow.classList.toggle('ready', dx >= 80);
+  });
+  app.addEventListener('pointerup', event => {
+    if (!edge || event.pointerId !== edge.id) return;
+    const back = edge.arrow && !app.inert && location.hash === edge.route &&
+      event.clientX - edge.x >= 80 && Math.abs(event.clientY - edge.y) < (event.clientX - edge.x) * .65;
+    cancelEdgeSwipe();
+    if (back) document.querySelector('.brand-home').click();
+  });
+  app.addEventListener('pointercancel', cancelEdgeSwipe);
+  window.addEventListener('blur', cancelEdgeSwipe);
+  window.addEventListener('hashchange', cancelEdgeSwipe);
+}
+
 // Store state per history entry, including an anchor so a new Continue Watching
 // row or a different number of columns doesn't push the current card off screen.
 function libraryPosition() {
@@ -2166,7 +2310,7 @@ window.addEventListener('resize', () => {
 });
 
 document.addEventListener('click', e => {
-  const link = e.target.closest('.arc-card, .brand-home, .nav-home, .history-entry');
+  const link = e.target.closest('.arc-card, .brand-home, .nav-home, #mobile-home, .history-entry');
   if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   if (link.hash === '#/' && history.state?.fromHome) {
     e.preventDefault();
@@ -2258,7 +2402,16 @@ video.addEventListener('resize', layoutPlayerHeader);
 video.addEventListener('loadedmetadata', layoutPlayerHeader);
 video.addEventListener('emptied', layoutPlayerHeader);
 if (window.ResizeObserver) {
-  const observer = new ResizeObserver(layoutPlayerHeader);
+  // Changing the roomy layout resizes the controls we observe. Apply it
+  // outside WebKit's current resize pass so rotation can't drop notifications.
+  let layoutFrame;
+  const observer = new ResizeObserver(() => {
+    if (layoutFrame || overlay.classList.contains('hidden')) return;
+    layoutFrame = requestAnimationFrame(() => {
+      layoutFrame = null;
+      layoutPlayerHeader();
+    });
+  });
   for (const element of [video, topbar, controls]) observer.observe(element);
 }
 else window.addEventListener('resize', layoutPlayerHeader);
@@ -2301,13 +2454,16 @@ function showControls() {
   resetIdleTimer();
 }
 overlay.addEventListener('focusin', showControls);
+function keepControlsVisible() {
+  return video.paused || video.ended || seeking || !$('player-error').classList.contains('hidden') ||
+    tooltipEl.classList.contains('visible') || !overviewPanel.classList.contains('hidden') ||
+    !episodeMenu.classList.contains('hidden') || !settingsMenu.classList.contains('hidden');
+}
 function resetIdleTimer() {
   clearTimeout(idleTimer);
-  if (video.paused || video.ended || seeking || !$('player-error').classList.contains('hidden') ||
-      tooltipEl.classList.contains('visible') ||
-      !overviewPanel.classList.contains('hidden') || !episodeMenu.classList.contains('hidden') || !settingsMenu.classList.contains('hidden')) return;
+  if (keepControlsVisible()) return;
   idleTimer = setTimeout(() => {
-    if (!video.paused && !video.ended) overlay.classList.add('controls-hidden');
+    if (!keepControlsVisible()) overlay.classList.add('controls-hidden');
   }, CONTROLS_IDLE_MS);
 }
 let touchStart = null;
@@ -2343,18 +2499,21 @@ function handleTouchTap(event) {
   const side = event.clientX < rect.left + rect.width / 2 ? -1 : 1;
   if (lastTap && lastTap.side === side && event.timeStamp - lastTap.time <= 300 &&
       Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) <= 60) {
+    const wasHidden = lastTap.revealed;
     clearTouchGesture();
     skipSeconds(side * 10, true);
+    if (wasHidden && !keepControlsVisible()) overlay.classList.add('controls-hidden');
     resetIdleTimer();
     return;
   }
   clearTimeout(tapTimer);
-  lastTap = { side, time: event.timeStamp, x: event.clientX, y: event.clientY };
+  // Reveal immediately. Only defer a hide while waiting for a possible seek.
+  const revealed = overlay.classList.contains('controls-hidden');
+  if (revealed) showControls();
+  lastTap = { side, time: event.timeStamp, x: event.clientX, y: event.clientY, revealed };
   tapTimer = setTimeout(() => {
     lastTap = null;
-    if (holdSource !== null) return;
-    if (video.paused || video.ended || overlay.classList.contains('controls-hidden')) showControls();
-    else overlay.classList.add('controls-hidden');
+    if (!revealed && holdSource === null && !keepControlsVisible()) overlay.classList.add('controls-hidden');
   }, 300);
 }
 
@@ -2384,10 +2543,12 @@ for (const surface of [video, $('player-clicklayer')]) {
     lastPointerType = event.pointerType;
     suppressHoldClick = false;
     // A dismissal tap must not start a hold, pause playback, or count as a seek.
-    if (!settingsMenu.classList.contains('hidden') || !overviewPanel.classList.contains('hidden')) {
+    if (!settingsMenu.classList.contains('hidden') || !overviewPanel.classList.contains('hidden') ||
+        !episodeMenu.classList.contains('hidden')) {
       suppressHoldClick = true;
       cancelPlayerGesture();
       closePlayerSettings();
+      closeEpisodePicker();
       hideOverview();
       showControls();
       event.preventDefault();
@@ -2586,6 +2747,7 @@ episodePreview.addEventListener('pointerleave', leaveEpisodePreview);
 
 function closeEpisodePicker() {
   if (episodeMenu.classList.contains('hidden')) return;
+  releaseDismissal(episodeMenu);
   hideEpisodePreview();
   episodeMenu.classList.add('hidden');
   episodeToggle.setAttribute('aria-expanded', 'false');
@@ -2594,6 +2756,7 @@ function closeEpisodePicker() {
 
 episodeToggle.addEventListener('click', event => {
   hideOverview();
+  closePlayerSettings();
   cancelAutoplay();
   if (!episodeMenu.classList.contains('hidden')) return closeEpisodePicker();
   clearTouchGesture();
@@ -2618,9 +2781,12 @@ episodeToggle.addEventListener('click', event => {
     info.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') preview(false); });
     info.addEventListener('pointerleave', leaveEpisodePreview);
     info.addEventListener('focus', () => { if (info.matches(':focus-visible')) preview(); });
-    info.addEventListener('blur', hideEpisodePreview);
-    info.addEventListener('click', e => {
-      if (e.pointerType !== 'mouse' && info.getAttribute('aria-expanded') === 'true') hideEpisodePreview();
+    info.addEventListener('blur', () => {
+      // Touch activates the new row before the browser blurs the previous one.
+      if (info.getAttribute('aria-expanded') === 'true') hideEpisodePreview();
+    });
+    bindInfoTap(info, () => {
+      if (info.getAttribute('aria-expanded') === 'true') hideEpisodePreview();
       else preview();
     });
     row.querySelector('.episode-play').addEventListener('click', () => {
@@ -2632,6 +2798,7 @@ episodeToggle.addEventListener('click', event => {
     });
   });
   episodeMenu.classList.remove('hidden');
+  watchDismissal(episodeMenu, closeEpisodePicker);
   episodeToggle.setAttribute('aria-expanded', 'true');
   showControls();
   const current = episodeList.querySelector('[aria-current]');
@@ -2652,7 +2819,11 @@ function setPlayerInfoVisible(visible) {
   playerInfo.inert = !visible;
   controls.inert = visible;
   topbar.inert = visible;
-  if (visible) $('pi-close').focus();
+  if (visible) {
+    playerInfo.querySelector('.modal-card').scrollTop = 0;
+    watchDismissal(playerInfo, hidePlayerInfo);
+    $('pi-close').focus({ preventScroll: true });
+  } else releaseDismissal(playerInfo);
 }
 function showPlayerInfo(ep, lang) {
   cancelAutoplay();
@@ -2711,17 +2882,26 @@ playerInfo.addEventListener('click', (e) => { if (e.target === playerInfo) hideP
 const overviewWrap = $('overview-wrap');
 const overviewButton = $('player-overview');
 const overviewPanel = $('overview-panel');
-function showOverview() {
+let overviewHover = false;
+function showOverview(hover = false) {
   const episode = state.playlist[state.index];
-  if (!episode || !overviewPanel.classList.contains('hidden') || !settingsMenu.classList.contains('hidden') ||
-      !episodeMenu.classList.contains('hidden') || playerInfo.classList.contains('showing')) return;
+  if (!episode || !overviewPanel.classList.contains('hidden') || playerInfo.classList.contains('showing')) return;
+  if (hover && (!settingsMenu.classList.contains('hidden') || !episodeMenu.classList.contains('hidden'))) return;
+  closePlayerSettings();
+  closeEpisodePicker();
+  clearTouchGesture();
+  clearTimeout(playerClickTimer);
+  overviewHover = hover;
   renderPlayerInfo($('overview-body'), episode);
   overviewPanel.classList.remove('hidden');
+  if (!hover) watchDismissal(overviewPanel, hideOverview);
   overviewButton.setAttribute('aria-expanded', 'true');
   showControls();
 }
 function hideOverview() {
   if (overviewPanel.classList.contains('hidden')) return;
+  releaseDismissal(overviewPanel);
+  overviewHover = false;
   overviewPanel.classList.add('hidden');
   overviewButton.setAttribute('aria-expanded', 'false');
   resetIdleTimer();
@@ -2731,16 +2911,43 @@ function toggleOverview() {
   else hideOverview();
 }
 overviewButton.addEventListener('pointerenter', event => {
-  if (event.pointerType === 'mouse') showOverview();
+  if (event.pointerType === 'mouse') showOverview(true);
 });
 overviewWrap.addEventListener('pointerleave', event => {
-  if (event.pointerType === 'mouse') hideOverview();
+  if (overviewHover && event.pointerType === 'mouse') hideOverview();
 });
-overviewButton.addEventListener('click', event => {
-  // Mouse hover owns the panel. Touch and keyboard users toggle it instead.
-  if (event.pointerType !== 'mouse' && (event.detail === 0 || event.pointerType === 'touch' ||
-      event.pointerType === 'pen' || !window.matchMedia?.('(hover: hover)').matches)) toggleOverview();
-});
+// iOS sends touch pointer events followed by a click marked "mouse".
+// Use the actual press for taps and leave mouse previews hover-only.
+function bindInfoTap(button, activate) {
+  let press, handled = false;
+  button.addEventListener('pointerdown', event => {
+    if (event.isPrimary === false) return;
+    handled = false;
+    if (event.pointerType === 'mouse') {
+      press = null;
+      return;
+    }
+    clearTimeout(idleTimer);
+    press = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  });
+  button.addEventListener('pointercancel', () => {
+    press = null;
+    resetIdleTimer();
+  });
+  button.addEventListener('pointerup', event => {
+    if (!press || event.pointerId !== press.id) return;
+    const distance = Math.hypot(event.clientX - press.x, event.clientY - press.y);
+    press = null;
+    handled = true;
+    if (distance <= 16) activate();
+    else resetIdleTimer();
+  });
+  button.addEventListener('click', event => {
+    if (handled && (event.detail !== 0 || event.pointerType === 'touch' || event.pointerType === 'pen')) return;
+    if (event.detail === 0 || event.pointerType !== 'mouse' || window.matchMedia?.('(hover: none)').matches) activate();
+  });
+}
+bindInfoTap(overviewButton, toggleOverview);
 for (const type of ['pointerdown', 'focusin']) {
   document.addEventListener(type, event => {
     if (!overviewWrap.contains(event.target)) hideOverview();
@@ -3544,14 +3751,18 @@ window.addEventListener('online', () => {
 const settingsWrap = $('settings-wrap');
 const settingsMenu = $('settings-menu');
 const settingsRoot = $('settings-root');
+let settingsScrollTop = 0;
 function closePlayerSettings() {
+  releaseDismissal(settingsMenu);
   settingsMenu.classList.add('hidden');
   $('btn-settings').setAttribute('aria-expanded', 'false');
+  settingsScrollTop = 0;
 }
 function showSettingsPanel(name) {
+  if (name && !settingsRoot.classList.contains('hidden')) settingsScrollTop = settingsMenu.scrollTop;
   settingsMenu.querySelectorAll('.settings-sub').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== name));
   settingsRoot.classList.toggle('hidden', Boolean(name));
-  settingsMenu.scrollTop = 0;
+  settingsMenu.scrollTop = name ? 0 : settingsScrollTop;
 }
 settingsMenu.querySelectorAll('.settings-item[data-sub]').forEach(item => {
   item.addEventListener('click', event => {
@@ -3573,6 +3784,10 @@ $('btn-settings').addEventListener('click', (e) => {
   hideOverview();
   if (settingsMenu.classList.contains('hidden')) {
     settingsMenu.classList.remove('hidden');
+    watchDismissal(settingsMenu, () => {
+      closePlayerSettings();
+      showControls();
+    });
     $('btn-settings').setAttribute('aria-expanded', 'true');
     showSettingsPanel();
   } else closePlayerSettings();
@@ -4776,7 +4991,7 @@ function setAuthMode(mode) {
 window.openAuthModal = function(mode = 'signin') {
   setAuthMode(mode);
   presentDialog(authModal);
-  (mode === 'recovery' ? authPassword : authEmail).focus();
+  (mode === 'recovery' ? authPassword : authEmail).focus({ preventScroll: true });
 };
 window.closeAuthModal = function() {
   authPassword.value = '';
@@ -5122,13 +5337,13 @@ $('sync-input').addEventListener('input', () => {
   $('sync-anilist-status').textContent = '';
   $('sync-result').textContent = '';
 });
-function openSyncModal() {
+function openSyncModal(origin) {
   $('sync-anilist').classList.toggle('hidden', !state.anilistToken);
-  presentDialog($('sync-modal'));
+  presentDialog($('sync-modal'), origin);
   if (state.anilistToken) {
-    $('sync-modal').querySelector('.modal-close').focus();
+    $('sync-modal').querySelector('.modal-close').focus({ preventScroll: true });
     findAniListEpisode();
-  } else $('sync-input').focus();
+  } else $('sync-input').focus({ preventScroll: true });
 }
 function closeSyncModal() {
   cancelAniListLookup();
@@ -5137,6 +5352,8 @@ function closeSyncModal() {
   $('sync-result').textContent = '';
   dismissDialog($('sync-modal'));
 }
+$('sync-close').addEventListener('click', closeSyncModal);
+$('sync-backdrop').addEventListener('click', closeSyncModal);
 
 async function findAniListEpisode() {
   const token = state.anilistToken;

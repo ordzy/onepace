@@ -55,6 +55,26 @@
   </header>
 
   <main id="app"></main>
+  <nav id="mobile-tabs" aria-label="Main">
+    <a id="mobile-home" href="#/">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg>
+      Home
+    </a>
+    <button type="button" id="mobile-sync" aria-haspopup="dialog" aria-controls="sync-modal" aria-label="Sync with One Piece/AniList">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 0 1 15-5l3 3m0-6v6h-6M21 13a9 9 0 0 1-15 5l-3-3m0 6v-6h6"/></svg>
+      Sync
+    </button>
+    <button type="button" id="mobile-history" aria-haspopup="dialog" aria-controls="history-modal" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 1.6 6M3 5v6h6m3-4v5l3.5 2"/></svg>
+      History
+    </button>
+    <button type="button" id="mobile-settings" aria-haspopup="dialog" aria-controls="settings-modal">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/>
+        <path d="M9.5 4.6 10.2 2h3.6l.7 2.6 2.1 1.2 2.6-.7 1.9 3.2-1.9 1.9v3.6l1.9 1.9-1.9 3.2-2.6-.7-2.1 1.2-.7 2.6h-3.6l-.7-2.6-2.1-1.2-2.6.7-1.9-3.2 1.9-1.9v-3.6L2.9 8.3l1.9-3.2 2.6.7Z"/>
+      </svg>
+      Settings
+    </button>
+  </nav>
 
   <div id="history-modal" role="dialog" aria-modal="true" aria-labelledby="history-title" class="modal hidden">
     <div class="modal-backdrop" id="history-backdrop"></div>
@@ -191,9 +211,9 @@
 
   <!-- Sync Modal -->
   <div id="sync-modal" role="dialog" aria-modal="true" aria-label="Sync with One Piece or AniList" class="modal hidden">
-    <div class="modal-backdrop" onclick="closeSyncModal()"></div>
+    <div class="modal-backdrop" id="sync-backdrop"></div>
     <div class="modal-card sync-card">
-      <button class="modal-close" aria-label="Close sync" onclick="closeSyncModal()">✕</button>
+      <button type="button" class="modal-close" aria-label="Close sync" id="sync-close">✕</button>
       <div class="modal-body">
         <h2>Sync with One Piece/AniList</h2>
         <p style="color: var(--text-dim); font-size: 14px; margin-bottom: 24px; line-height: 1.5;">Enter an original One Piece episode number to instantly find the corresponding One Pace episode.</p>
@@ -261,7 +281,7 @@
           </div>
         </div>
         <div id="overview-wrap">
-          <button id="player-overview" class="badge-btn" aria-label="Episode overview" aria-keyshortcuts="C" aria-controls="overview-panel" aria-expanded="false">
+          <button type="button" id="player-overview" class="badge-btn" aria-label="Episode overview" aria-keyshortcuts="C" aria-controls="overview-panel" aria-expanded="false">
             <svg class="ico" viewBox="0 0 24 24"><path d="M11 17h2v-6h-2v6zm1-15C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm0 18c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8zm-1-11h2V7h-2v2z"/></svg>
           </button>
           <div id="overview-panel" class="hidden">
@@ -313,10 +333,10 @@
       2x
     </div>
 
-    <div class="player-info" id="player-info" role="dialog" aria-label="Episode overview" inert>
-      <div class="pi-card">
-        <button class="pi-close" id="pi-close" aria-label="Close overview">✕</button>
-        <div class="pi-body" id="pi-body"></div>
+    <div class="player-info" id="player-info" role="dialog" aria-modal="true" aria-label="Episode overview" inert>
+      <div class="modal-card">
+        <button class="modal-close" id="pi-close" aria-label="Close overview">✕</button>
+        <div class="modal-body" id="pi-body"></div>
       </div>
     </div>
 
@@ -378,6 +398,7 @@
                   Playback Speed <span id="speed-summary">1×</span>
                 </button>
                 <label class="settings-item hidden" id="audio-track-row">
+                  <svg class="ico ico-label sound-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></svg>
                   Audio track
                   <select id="audio-track">
                     <option value="Dub">English</option>
@@ -390,9 +411,10 @@
                 </button>
                 <div id="embedded-captions" class="caption-setting hidden" role="status">Captions are embedded in the video.</div>
                 <div id="caption-options">
-                  <label class="caption-setting">
-                    <input type="checkbox" id="english-captions" aria-describedby="caption-status" />
+                  <label class="caption-setting switch-row">
+                    <svg class="ico ico-label caption-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 11h3m3 0h6M6 15h7m3 0h2"/></svg>
                     <span>English subtitles<small id="caption-status" role="status">Auto-generated</small></span>
+                    <input type="checkbox" role="switch" id="english-captions" aria-describedby="caption-status" />
                   </label>
                   <button class="settings-item" data-sub="captions">Subtitle style <span aria-hidden="true">›</span></button>
                 </div>
@@ -506,7 +528,7 @@
               </div>
             </div>
           </div>
-          <button id="btn-pip" class="ctrl-btn" title="Picture in Picture (P)">
+          <button id="btn-pip" class="ctrl-btn" title="Picture in Picture (P)" aria-label="Picture in Picture">
             <svg class="ico" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M16 15.3333C15.6318 15.3333 15.3333 15.6318 15.3333 16V20C15.3333 20.3682 15.6318 20.6667 16 20.6667H21.3333C21.7015 20.6667 22 20.3682 22 20V16C22 15.6318 21.7015 15.3333 21.3333 15.3333H16Z" fill="currentColor"></path><path fill-rule="evenodd" clip-rule="evenodd" d="M5.33333 7.33334C5.33333 6.96515 5.63181 6.66667 5.99999 6.66667H26C26.3682 6.66667 26.6667 6.96515 26.6667 7.33334V24.6667C26.6667 25.0349 26.3682 25.3333 26 25.3333H5.99999C5.63181 25.3333 5.33333 25.0349 5.33333 24.6667V7.33334ZM7.99999 10C7.99999 9.63182 8.29847 9.33334 8.66666 9.33334H23.3333C23.7015 9.33334 24 9.63182 24 10V22C24 22.3682 23.7015 22.6667 23.3333 22.6667H8.66666C8.29847 22.6667 7.99999 22.3682 7.99999 22V10Z" fill="currentColor"></path></svg>
           </button>
           <button id="btn-full" class="ctrl-btn" title="Fullscreen (F)">
