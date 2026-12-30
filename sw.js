@@ -3,18 +3,64 @@ const PREFIX = 'one-pace-';
 const CACHE = PREFIX + ONE_PACE_VERSION;
 const DOCUMENTS = ['./', './index.html'].map(path => new URL(path, self.location.href).href);
 const OFFLINE = new URL('./offline.html', self.location.href).href;
-const CORE = ['./styles.css', './offline.js', './version.js', './ambilight.js', './app.js', './data.json'].map(path => new URL(path, self.location.href).href);
-const SHELL = [...DOCUMENTS, OFFLINE, ...CORE, './assets/caption-preview.jpg', './assets/apple-touch-icon.png', './assets/favicon.svg', './assets/fonts/geist-latin.woff2'];
+const VERSION = new URL('./version.js', self.location.href).href;
+const SHELL = [
+  ...DOCUMENTS, OFFLINE, VERSION, './styles.css', './offline.js', './ambilight.js', './app.js', './data.json',
+  './manifest.webmanifest', './assets/logo.svg', './assets/vendor/supabase-2.121.0.js',
+  './assets/icon-192.png', './assets/icon-512.png', './assets/apple-touch-icon.png',
+  './assets/caption-preview.jpg', './assets/favicon.svg', './assets/fonts/geist-latin.woff2'
+];
 const shellUrls = new Set(SHELL.map(path => new URL(path, self.location.href).href));
+
+function refreshShell(cache, signal) {
+  return cache.addAll([...shellUrls].map(url => new Request(url, { cache: 'reload', signal })));
+}
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     // Keep the HTML, script and catalog from the same release.
-    await cache.addAll([...shellUrls].map(url => new Request(url, { cache: 'reload' })));
+    await refreshShell(cache);
     await self.skipWaiting();
   })());
 });
+
+// Check the release on every launch. Only a changed release needs another
+// full catalog and script download. Keep the last complete set on update failure.
+async function navigate(request, cache) {
+  const read = url => cache.match(url).catch(() => null);
+  const page = async url => {
+    const response = await read(url) || await read(DOCUMENTS[0]);
+    // Static hosts can redirect index.html and offline.html to shorter paths.
+    if (response?.redirected) return new Response(response.body, { headers: response.headers });
+    return response || fetch(request);
+  };
+  if (self.navigator?.onLine === false) return page(OFFLINE);
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timeout = setTimeout(() => controller.abort(), 3500);
+  try {
+    // Keep the query on the address bar for the page's auth callback, but never
+    // send it to the version check or store a navigation under a private URL.
+    const url = new URL(request.url);
+    const documentUrl = url.origin + url.pathname;
+    const response = await fetch(VERSION, { cache: 'no-store', signal });
+    if (!response.ok) return page(documentUrl);
+    const version = await response.text();
+    if (!/^\s*const ONE_PACE_VERSION\s*=\s*['"][\w.-]+['"];?\s*$/.test(version)) return page(OFFLINE);
+    const cached = await read(VERSION);
+    if (await cached?.text() !== version) {
+      clearTimeout(timeout);
+      timeout = setTimeout(() => controller.abort(), 8000);
+      try { await refreshShell(cache, signal); } catch { /* The old app remains usable. */ }
+    }
+    return page(documentUrl);
+  } catch {
+    return page(OFFLINE);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
@@ -111,40 +157,8 @@ self.addEventListener('fetch', event => {
   if (!navigation && !shellUrls.has(url.href) && !url.href.startsWith(posters.href)) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE).catch(() => null);
-    if (cache && navigation) {
-      const offlinePage = async () => {
-        const page = await cache.match(OFFLINE);
-        if (!page) return cache.match(DOCUMENTS[0]);
-        // Static hosts may redirect /offline.html to /offline. A navigation
-        // with manual redirects needs a response without that redirect chain.
-        return page.redirected ? new Response(page.body, { headers: page.headers }) : page;
-      };
-      if (self.navigator?.onLine === false) return offlinePage();
-      // Never store a navigation containing account codes or other query parameters.
-      if (url.search) return fetch(request).catch(offlinePage);
-      // A cold launch is a navigation. Refresh the document, JS, CSS and
-      // catalog atomically, without reloading when playback resumes.
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 6000);
-      try {
-        await cache.addAll([url.href, ...CORE].map(path =>
-          new Request(path, { cache: 'reload', signal: controller.signal })));
-      } catch (error) {
-        if (self.navigator?.onLine === false || controller.signal.aborted) return offlinePage();
-        // A failed batch can mean a partial deployment or Wi-Fi without internet.
-        // Keep the previous release if the origin itself is still reachable.
-        if (error.name === 'TypeError') {
-          try {
-            await fetch(new URL('./version.js', self.location.href), { cache: 'no-store', signal: controller.signal });
-          } catch {
-            return offlinePage();
-          }
-        }
-      } finally {
-        clearTimeout(timeout);
-      }
-    }
-    const cached = await cache?.match(request);
+    if (cache && navigation) return navigate(request, cache);
+    const cached = await cache?.match(request).catch(() => null);
     if (cached) return cached;
     const response = await fetch(request);
     if (cache && response.status === 200 && response.headers.get('Content-Type')?.startsWith('image/')) {

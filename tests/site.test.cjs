@@ -1949,20 +1949,27 @@ test('offline shell boots independently and only attempts recovery once the orig
 });
 
 test('service worker serves a cached skeleton document even for offline launches with query strings', async () => {
-  let handler, refreshes = 0, reachable = false;
+  let handler, refreshes = 0, reachable = false, checks = 0;
   const self = {
     navigator: {onLine:false}, location:new URL('https://test.invalid/site/sw.js'),
     addEventListener(name, fn) { if (name === 'fetch') handler = fn; }
   };
   const cache = {
-    match:async key => typeof key === 'string' && key.endsWith('/offline.html') ? 'skeleton' : 'normal',
+    match:async key => {
+      assert.equal(new URL(key).search, '');
+      if (key.endsWith('/version.js')) return new Response(read('version.js'));
+      return key.endsWith('/offline.html') ? 'skeleton' : 'normal';
+    },
     addAll:async () => { refreshes++; throw new TypeError('network disconnected'); }
   };
   require('node:vm').runInNewContext(read('version.js') + '\n' + read('sw.js'), {
     importScripts() {}, self, caches:{open:async () => cache}, URL, Request, AbortController, setTimeout, clearTimeout,
-    fetch: async () => {
+    fetch: async (url, options) => {
+      checks++;
+      assert.equal(url, 'https://test.invalid/site/version.js');
+      assert.equal(options.cache, 'no-store');
       if (!reachable) throw new TypeError('network disconnected');
-      return new Response('online');
+      return new Response(reachable === 'portal' ? '<html>Sign in</html>' : read('version.js'));
     }
   });
   const navigate = file => {
@@ -1972,24 +1979,30 @@ test('service worker serves a cached skeleton document even for offline launches
     return task;
   };
   for (const path of ['./', 'index.html', './?code=example']) assert.equal(await navigate(path), 'skeleton');
-  assert.equal(refreshes, 0);
+  assert.equal(checks, 0);
   self.navigator.onLine = true;
   assert.equal(await navigate('./'), 'skeleton');
-  assert.equal(refreshes, 1);
+  assert.equal(checks, 1);
+  reachable = 'portal';
+  assert.equal(await navigate('./'), 'skeleton');
   reachable = true;
   assert.equal(await navigate('./'), 'normal');
+  assert.equal(await navigate('./?code=secret'), 'normal');
+  assert.equal(checks, 4);
+  assert.equal(refreshes, 0);
   assert.equal(navigate('./not-a-route'), undefined);
 });
 
-test('launch refreshes the core files together and retains the previous release offline', async () => {
-  let handler, offline = false, version = 'old';
+test('launch downloads a full shell only when its version changes and keeps the last complete release on failure', async () => {
+  let handler, offline = false, version = 'old', remote = 'fresh';
   const batches = [];
+  const release = name => new Response("const ONE_PACE_VERSION = '" + name + "';");
   const cache = {
-    match: async () => version,
+    match: async key => typeof key === 'string' && key.endsWith('/version.js') ? release(version) : version,
     addAll: async requests => {
       batches.push(requests);
       if (offline) throw new Error('offline');
-      version = 'fresh';
+      version = remote;
     }
   };
   const self = {
@@ -1997,7 +2010,8 @@ test('launch refreshes the core files together and retains the previous release 
     addEventListener(name, fn) { if (name === 'fetch') handler = fn; }
   };
   require('node:vm').runInNewContext(read('version.js') + '\n' + read('sw.js'), {
-    importScripts() {}, self, caches:{open:async () => cache}, URL, Request, AbortController, setTimeout, clearTimeout
+    importScripts() {}, self, caches:{open:async () => cache}, URL, Request, AbortController, setTimeout, clearTimeout,
+    fetch: async () => release(remote)
   });
   function load(file, mode) {
     let response;
@@ -2006,14 +2020,21 @@ test('launch refreshes the core files together and retains the previous release 
     return response;
   }
   assert.equal(await load('./','navigate'),'fresh');
-  assert.deepEqual(Array.from(batches[0], r => new URL(r.url).pathname),
-    ['/site/','/site/styles.css','/site/offline.js','/site/version.js','/site/ambilight.js','/site/app.js','/site/data.json']);
+  const paths = Array.from(batches[0], r => new URL(r.url).pathname.slice('/site/'.length));
+  for (const file of ['', 'index.html', 'offline.html', 'styles.css', 'version.js', 'offline.js',
+    'ambilight.js', 'app.js', 'data.json', 'manifest.webmanifest', 'assets/logo.svg',
+    'assets/icon-192.png', 'assets/icon-512.png']) assert.ok(paths.includes(file), file);
+  for (const file of paths) assert.ok(fs.existsSync(path.join(__dirname, '..', file)), file);
   assert.ok(batches[0].every(r => r.cache === 'reload'));
   assert.equal(await load('app.js','no-cors'),'fresh');
+  assert.equal(await load('./','navigate'),'fresh');
   assert.equal(batches.length,1);
+  remote = 'next';
   offline = true;
   assert.equal(await load('index.html','navigate'),'fresh');
   assert.equal(batches.length,2);
+  offline = false;
+  assert.equal(await load('index.html','navigate'),'next');
 });
 
 // Two isolated browser stores sharing the same Supabase rows. Mirror the
@@ -4066,4 +4087,598 @@ test('the intro scanner uses one caption timeline for original and Japanese play
   for (const path of ['Wano/WA60.mp4', 'japanese/Wano/WA60.mp4', 'Wano/WA60.mp4?op_jpn=1,2,3']) {
     assert.equal(introCaptions(base + path).href, base + 'subtitles/Wano/WA60.en.vtt');
   }
+});
+
+// Installed-app launch and small-screen interactions.
+test('the install manifest, icons and boot dependencies resolve locally under a nested deployment', () => {
+  const base = 'https://test.invalid/site/';
+  const manifest = JSON.parse(read('manifest.webmanifest'));
+  assert.equal(manifest.display, 'standalone');
+  for (const field of ['start_url', 'scope', 'id']) assert.equal(new URL(manifest[field], base).href, base);
+  for (const size of [192, 512]) {
+    const icon = manifest.icons.find(item => item.sizes === size + 'x' + size);
+    const png = fs.readFileSync(path.join(__dirname, '..', icon.src));
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+  }
+  for (const file of ['index.html', 'offline.html']) {
+    const dom = new JSDOM(read(file), {url: base});
+    const doc = dom.window.document;
+    assert.equal(doc.querySelector('[rel=manifest]').href, base + 'manifest.webmanifest');
+    assert.equal(doc.querySelector('meta[name="theme-color"]').content, manifest.theme_color);
+    assert.match(doc.querySelector('meta[name=viewport]').content, /viewport-fit=cover/);
+    for (const node of doc.querySelectorAll('script[src],link[href],#splash img')) {
+      const url = node.src || node.href;
+      assert.ok(url.startsWith(base), url);
+      assert.ok(fs.existsSync(path.join(__dirname, '..', url.slice(base.length))), url);
+      if (!url.endsWith('version.js')) assert.ok(read('sw.js').includes(url.slice(base.length)), url);
+    }
+    dom.window.close();
+  }
+});
+
+test('Back restores a filtered episode list, its scroll position and the previous library search', async t => {
+  const {w, doc, $, emit} = await site(t, '#/', enableWano);
+  w.scrollTo = (x, y) => { w.scrollY = y; };
+  const search = $('arc-search');
+  search.value = 'wa-no';
+  search.dispatchEvent(new w.Event('input'));
+  assert.equal(doc.querySelectorAll('.arc-card:not([style*="none"])').length, 1);
+  w.scrollY = 115;
+  doc.querySelector('.arc-card[href="#/arc/35"]').click();
+  assert.equal(w.scrollY, 0);
+  doc.querySelector('.filter-btn[data-lang="Sub"]').click();
+  w.scrollY = 583;
+  doc.querySelector('[data-ep="60"] .ep-num').click();
+  w.playFromModal(60, 'Dub', true);
+  emit('loadedmetadata');
+  assert.match($('video').src, /japanese/);
+  const back = async trigger => {
+    const changed = new Promise(resolve => w.addEventListener('hashchange', resolve, { once: true }));
+    trigger.click();
+    await changed;
+  };
+  await back($('player-back'));
+  assert.equal(w.location.hash, '#/arc/35');
+  assert.equal(doc.querySelector('.filter-btn.active').dataset.lang, 'Sub');
+  assert.equal(w.scrollY, 583);
+  await back(doc.querySelector('.brand-home'));
+  assert.equal(w.location.hash, '#/');
+  assert.equal($('arc-search').value, 'wa-no');
+  assert.equal(w.scrollY, 115);
+  $('arc-search').value = 'zzzz';
+  $('arc-search').dispatchEvent(new w.Event('input'));
+  assert.ok(!$('no-arcs').hidden);
+  $('no-arcs').querySelector('button').click();
+  assert.ok($('no-arcs').hidden);
+  assert.equal(doc.activeElement, $('arc-search'));
+});
+
+test('dialog focus, keyboard viewport and background access reset on dismissal', async t => {
+  const {w, doc, $, key} = await site(t, '#/arc/24', w => {
+    w.visualViewport = Object.assign(new w.EventTarget(), {scale: 1, offsetTop: 32, height: 330});
+  });
+  const button = doc.querySelector('.ep-num');
+  button.focus();
+  button.click();
+  assert.ok($('app').inert && doc.querySelector('.nav').inert);
+  key('Escape');
+  assert.equal(doc.activeElement, button);
+  assert.ok(!$('app').inert);
+  $('btn-auth-signin').click();
+  const style = doc.documentElement.style;
+  assert.equal(style.getPropertyValue('--modal-height'), '330px');
+  assert.equal(style.getPropertyValue('--keyboard-top'), '32px');
+  w.visualViewport.height = 260;
+  w.visualViewport.dispatchEvent(new w.Event('resize'));
+  assert.equal(style.getPropertyValue('--modal-height'), '260px');
+  $('auth-close').click();
+  assert.equal(style.getPropertyValue('--modal-height'), '');
+  assert.ok(!$('app').inert && !doc.querySelector('.nav').inert);
+});
+
+test('a failed availability check can be retried without losing a dual-audio selection or dialog scroll', async t => {
+  let online = false;
+  const {w, doc, $} = await site(t, '#/arc/35', w => {
+    enableWano(w);
+    const fetch = w.fetch;
+    w.fetch = async (url, options) => {
+      if (url.endsWith('/WA01.mp4') && !online) throw new TypeError('No network');
+      return fetch(url, options);
+    };
+  });
+  doc.querySelector('.filter-btn[data-lang="Sub"]').click();
+  doc.querySelector('[data-ep="60"] .ep-num').click();
+  const card = $('ep-modal').querySelector('.modal-card');
+  card.scrollTop = 123;
+  online = true;
+  assert.equal(doc.querySelector('.ep-modal-actions button').textContent, 'Retry connection');
+  w.retryAvailability();
+  await tick();
+  assert.equal(card.scrollTop, 123);
+  assert.equal($('modal-body').dataset.audio, 'Sub');
+  assert.match(doc.querySelector('.ep-modal-actions button').textContent, /Play/);
+});
+
+test('known premieres appear immediately, while a confirmed removal supersedes cached availability', async t => {
+  let finish;
+  const {doc, $} = await site(t, '#/arc/24', w => {
+    const original = w.fetch;
+    const url = catalog.arcs.find(a => a.season === 24).episodes.find(e => e.ep === 1).url;
+    w.localStorage.setItem('onepace.available.' + url, 'available');
+    w.fetch = (target, opts) => target === url ? new Promise(resolve => { finish = resolve; }) : original(target, opts);
+  });
+  assert.ok(doc.querySelector('.ep-play'));
+  finish({ok:false, status:403});
+  await tick();
+  assert.equal(doc.querySelector('.ep-play'), null);
+  assert.equal($('arc-availability').textContent, 'Unavailable');
+});
+
+test('resuming foreground sync shares one in-flight read while keeping the current controls alive', async t => {
+  let calls = 0, finish;
+  const {w, doc} = await site(t, '#/arc/24', w => {
+    w.supabase = {createClient: () => ({
+      auth:{onAuthStateChange: fn => fn('INITIAL_SESSION', {user:{id:'same'}})},
+      from:() => ({select:() => ({eq:() => {
+        calls++;
+        return new Promise(resolve => { finish = resolve; });
+      }})})
+    })};
+  });
+  const button = doc.querySelector('.ep-num');
+  button.focus();
+  w.dispatchEvent(new w.Event('focus'));
+  doc.dispatchEvent(new w.Event('visibilitychange'));
+  const refresh = w.syncProgressFromDB();
+  assert.equal(calls, 1);
+  finish({data:[{season:24, ep:1, lang:'Dub', time:55, updated_at:new Date().toISOString()}]});
+  await refresh;
+  assert.equal(doc.activeElement, button);
+  assert.match(doc.querySelector('.cw-resume').textContent, /0:55/);
+});
+
+test('manual completion promotes a real post-intro checkpoint on the other device without rewinding it', async t => {
+  const db = syncBackend();
+  for (const [ep, time, at] of [[1,60,600], [2,300,400], [3,25,500]]) {
+    db.rows.set('shared/24/' + ep + '/Dub',
+      {user_id:'shared', season:24, ep, lang:'Dub', time, updated_at:new Date(at).toISOString()});
+  }
+  const a = await site(t, '#/arc/24', db.connect);
+  const b = await site(t, '#/', db.connect);
+  db.rows.get('shared/24/2/Dub').time = 322;
+  a.doc.querySelector('[data-ep="1"] .ep-watch').click();
+  await tick();
+  await b.w.syncProgressFromDB();
+  assert.match(b.doc.querySelector('.cw-number').textContent, /EP 2\//);
+  assert.equal(b.w.getCW()['24:2:Dub'].time, 322);
+  assert.equal(a.w.getCW()['24:2:Dub'].time, 322);
+});
+
+test('iOS read-only device volume does not overwrite the synced volume when mute changes', async t => {
+  const db = settingsBackend();
+  db.accounts.set('shared', {op_volume:[12000, '0.4']});
+  const {w, $, video, emit} = await site(t, '#/watch/24/1/Dub', w => {
+    db.connect(w);
+    w.navigator.standalone = true;
+    Object.defineProperty(w.document.querySelector('video'), 'volume', {get:() => 1, set() {}});
+  });
+  assert.equal(video.volume, 1);
+  $('btn-volume').click();
+  emit('volumechange');
+  await w.syncSettings();
+  assert.equal(db.accounts.get('shared').op_volume[1], '0.4');
+  assert.equal(db.accounts.get('shared').op_muted[1], 'on');
+  assert.equal($('btn-volume').getAttribute('aria-label'), 'Unmute');
+});
+
+test('an installed player recovers the same Japanese file and caption track after a network error', async t => {
+  const {w, video, emit, $} = await site(t, '#/watch/35/60/Dub', w => {
+    enableWano(w);
+    w.navigator.standalone = true;
+    w.localStorage.setItem('onepace.audio', 'Sub');
+    w.localStorage.setItem('onepace.speed', '1.5');
+    w.localStorage.setItem('onepace.captions', 'on');
+  });
+  emit('loadedmetadata');
+  emit('playing');
+  video.currentTime = 677.25;
+  let subtitle;
+  w.fetch = async url => {
+    if (!String(url).endsWith('.vtt')) return {ok:false};
+    subtitle = String(url);
+    return {ok:true, text:async () => 'WEBVTT\n'};
+  };
+  w.URL.createObjectURL = () => 'blob:test';
+  w.URL.revokeObjectURL = () => {};
+  Object.defineProperty(video, 'error', {value:{code:2}, configurable:true});
+  emit('error');
+  delete video.error;
+  emit('loadedmetadata');
+  await tick();
+  assert.equal($('audio-track').value, 'Sub');
+  assert.match(video.src, /japanese\/Wano\/WA60\.mp4\?op_retry/);
+  assert.match(subtitle, /WA60\.ja\.en\.vtt$/);
+  assert.equal(video.currentTime, 677.25);
+  assert.equal(video.playbackRate, 1.5);
+  assert.equal(video.paused, false);
+  assert.ok(hidden($('player-error')));
+});
+
+test('offline error recovery respects pause, ignores duplicate reconnect events and recovers missing captions', async t => {
+  for (const paused of [false, true]) {
+    const {w, $, video, emit} = await site(t, '#/watch/24/2/Dub', w => w.localStorage.setItem('onepace.captions','on'));
+    emit('loadedmetadata');
+    emit('playing');
+    video.currentTime = 333;
+    if (paused) video.pause();
+    const originalTrack = video.querySelector('track');
+    Object.defineProperty(w.navigator, 'onLine', {value:false, configurable:true});
+    w.dispatchEvent(new w.Event('offline'));
+    originalTrack.dispatchEvent(new w.Event('error'));
+    assert.match($('caption-status').textContent, /Offline/);
+    Object.defineProperty(video, 'error', {value:{code:2}, configurable:true});
+    emit('error');
+    assert.match($('player-error').textContent, /offline/);
+    delete video.error;
+    Object.defineProperty(w.navigator, 'onLine', {value:true});
+    let loads = 0;
+    const load = video.load;
+    video.load = () => { loads++; load(); };
+    w.dispatchEvent(new w.Event('online'));
+    emit('loadedmetadata');
+    w.dispatchEvent(new w.PageTransitionEvent('pageshow', {persisted:true}));
+    assert.equal(loads, 1);
+    assert.equal(video.currentTime, 333);
+    assert.equal(video.paused, paused);
+    assert.ok(hidden($('player-error')));
+    assert.notEqual(video.querySelector('track'), originalTrack);
+    assert.match(video.querySelector('track').src, /ID02\.en\.vtt$/);
+    await tick();
+  }
+});
+
+test('rotating a long episode list twice preserves the same card even when its column changes', async t => {
+  const {w, doc} = await site(t, '#/arc/35', win => {
+    win.innerWidth = 390;
+    enableWano(win);
+  });
+  w.scrollTo = (x, y) => {
+    w.scrollY = y;
+    w.dispatchEvent(new w.Event('scroll'));
+  };
+  const header = doc.querySelector('.nav');
+  header.getBoundingClientRect = () => ({bottom: w.innerWidth > 640 ? 51 : 57});
+  for (const card of doc.querySelectorAll('.ep-card')) {
+    card.getClientRects = () => [card.getBoundingClientRect()];
+    card.getBoundingClientRect = () => {
+      const columns = Number(card.parentElement.style.getPropertyValue('--cols'));
+      const height = columns === 2 ? 240 : 270;
+      const top = 500 + height * Math.floor((Number(card.dataset.ep) - 1) / columns) - w.scrollY;
+      return {top, height, bottom: top + height};
+    };
+  }
+  const episode = doc.querySelector('[data-ep="35"]');
+  w.scrollTo(0, 500 + 17 * 240 - 96);
+  await tick(150);
+  for (const width of [844, 390, 844, 390]) {
+    w.innerWidth = width;
+    w.dispatchEvent(new w.Event('resize'));
+    await tick(150);
+    assert.equal(episode.getBoundingClientRect().top - header.getBoundingClientRect().bottom, 39);
+  }
+});
+
+test('a second finger cannot seek, release or cancel an active scrub and backgrounding restores the playhead', async t => {
+  const {w, doc, $, video, emit} = await site(t, '#/watch/24/1/Dub');
+  const bar = $('player-progress');
+  emit('loadedmetadata');
+  emit('playing');
+  video.currentTime = 210;
+  const pointer = (type, id, x) => bar.dispatchEvent(Object.assign(
+    new w.MouseEvent(type, {clientX:x, bubbles:true}),
+    {pointerId:id, pointerType:'touch', isPrimary:id === 1}
+  ));
+  pointer('pointerdown', 1, 850);
+  for (const action of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']) {
+    pointer(action, 2, 1220);
+    assert.equal($('progress-time').textContent, '14:10');
+    assert.ok(bar.classList.contains('dragging'));
+    assert.equal(video.currentTime, 210);
+  }
+  Object.defineProperty(doc, 'hidden', {value:true, configurable:true});
+  doc.dispatchEvent(new w.Event('visibilitychange'));
+  assert.ok(!bar.classList.contains('dragging'));
+  pointer('pointerup', 1, 1240);
+  assert.equal(video.currentTime, 210);
+  assert.equal($('progress-played').style.width, (210 / 1500 * 100) + '%');
+  assert.equal(w.getCW()['24:1:Dub'].time, 210);
+});
+
+test('a tap outside settings only dismisses it, while double-tap seeks and single-tap toggles controls', async t => {
+  const {w, video, $, emit} = await site(t, '#/watch/24/1/Dub');
+  emit('loadedmetadata');
+  emit('playing');
+  video.currentTime = 50;
+  const player = $('player-overlay'), surface = $('player-clicklayer');
+  surface.setPointerCapture = () => {};
+  video.getBoundingClientRect = () => ({left:0, width:390});
+  const tap = x => {
+    for (const type of ['pointerdown','pointerup','click']) {
+      surface.dispatchEvent(Object.assign(new w.MouseEvent(type, {clientX:x, bubbles:true, cancelable:true}),
+        {pointerType:'touch', isPrimary:true, pointerId:1}));
+    }
+  };
+  $('btn-settings').click();
+  assert.equal($('btn-settings').getAttribute('aria-expanded'), 'true');
+  tap(300);
+  assert.equal($('btn-settings').getAttribute('aria-expanded'), 'false');
+  tap(300);
+  await tick(340);
+  assert.ok(player.classList.contains('controls-hidden'));
+  assert.equal(video.currentTime, 50);
+  assert.equal(video.paused, false);
+  tap(300); tap(300);
+  assert.equal(video.currentTime, 60);
+  assert.equal($('seek-feedback').textContent, '+10s');
+  tap(40); tap(40);
+  assert.equal(video.currentTime, 50);
+  assert.equal($('seek-feedback').textContent, '−10s');
+  video.pause();
+  tap(120);
+  await tick(340);
+  assert.equal(video.paused, true);
+  assert.ok(!player.classList.contains('controls-hidden'));
+  $('btn-next').click();
+  assert.equal($('seek-feedback').textContent, '');
+});
+
+test('a stalled stream retries once at the current playhead and respects a newer episode or a pause', async t => {
+  const timers = new Map();
+  let id = 21000;
+  const {video, $, emit} = await site(t, '#/watch/24/1/Dub', w => {
+    const schedule = w.setTimeout, clear = w.clearTimeout;
+    w.setTimeout = (fn, ms) => {
+      if (ms !== 15000) return schedule(fn, ms);
+      timers.set(++id, fn);
+      return id;
+    };
+    w.clearTimeout = key => { if (!timers.delete(key)) clear(key); };
+  });
+  function expire() {
+    const [key, fn] = [...timers][0];
+    timers.delete(key);
+    fn();
+  }
+  emit('loadedmetadata');
+  emit('playing');
+  video.currentTime = 310;
+  emit('waiting');
+  const original = video.src;
+  expire();
+  assert.notEqual(video.src, original);
+  assert.ok(hidden($('player-error')));
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 310);
+  expire();
+  assert.match($('player-error').textContent, /too long/);
+  $('player-retry').click();
+  emit('loadedmetadata');
+  emit('playing');
+  emit('waiting');
+  const late = [...timers.values()][0];
+  $('btn-next').click();
+  const current = video.src;
+  late();
+  assert.equal(video.src, current);
+  emit('loadedmetadata');
+  emit('playing');
+  emit('waiting');
+  video.pause();
+  if (timers.size) expire();
+  assert.equal(video.paused, true);
+  assert.equal(video.src, current);
+  assert.ok(hidden($('player-error')));
+});
+
+test('worker permission denied on property access or registration cannot block normal streaming', async t => {
+  for (const denied of ['property','register']) {
+    const {video, $} = await site(t, '#/watch/24/1/Dub', w => {
+      const fail = () => { throw new w.DOMException('Blocked by user settings', 'SecurityError'); };
+      const workers = new w.EventTarget();
+      workers.register = fail;
+      Object.defineProperty(w.navigator, 'serviceWorker', denied === 'property' ? {get:fail} : {value:workers});
+    });
+    assert.match(video.src, /ID01\.mp4$/);
+    assert.ok(!hidden($('player-overlay')));
+    assert.ok(hidden($('player-error')));
+    assert.ok(!video.paused);
+  }
+});
+
+test('fullscreen uses the available video fallback when element fullscreen is blocked or rejects', async t => {
+  for (const enabled of [false, true]) {
+    const {doc, video, $} = await site(t, '#/watch/24/1/Dub');
+    let native = 0, requested = 0;
+    Object.defineProperty(doc, 'fullscreenEnabled', {value:enabled});
+    $('player-overlay').requestFullscreen = async () => { requested++; throw new Error('Unavailable'); };
+    video.webkitEnterFullscreen = () => native++;
+    $('btn-full').click();
+    await tick();
+    assert.equal(native, 1);
+    assert.equal(requested, Number(enabled));
+    video.webkitEnterFullscreen = () => { throw new Error('Disabled'); };
+    $('btn-full').click();
+    await tick();
+    assert.match($('toast-container').lastChild.innerText, /fullscreen/i);
+  }
+});
+
+test('Back keeps the visible card anchored when watching adds a resume button above the grid', async t => {
+  const {w, doc, $, emit} = await site(t, '#/arc/24');
+  w.scrollTo = (_, y) => { w.scrollY = y; };
+  const proto = w.HTMLElement.prototype;
+  const rect = proto.getBoundingClientRect;
+  proto.getBoundingClientRect = function() {
+    if (!this.matches('.ep-card')) return rect.call(this);
+    const top = 600 - w.scrollY + (doc.querySelector('.cw-resume') ? 62 : 0) + (Number(this.dataset.ep) - 1) * 250;
+    return {top, height: 230, bottom: top + 230};
+  };
+  proto.getClientRects = function() { return [this.getBoundingClientRect()]; };
+  w.scrollY = 504;
+  assert.equal(doc.querySelector('.ep-card').getBoundingClientRect().top, 96);
+  w.playEpisode(24, 1, 'Dub', true);
+  emit('loadedmetadata');
+  assert.equal($('time').textContent, '0:00 / 25:00');
+  emit('playing');
+  const back = new Promise(resolve => w.addEventListener('hashchange', resolve, {once:true}));
+  $('player-back').click();
+  await back;
+  assert.ok(doc.querySelector('.cw-resume'));
+  assert.equal(doc.querySelector('.ep-card').getBoundingClientRect().top, 96);
+});
+
+test('a sync result follows pending availability checks without replacing newer input', async t => {
+  const responses = [];
+  const {w, doc, $} = await site(t, '#/', w => {
+    const original = w.fetch;
+    const url = catalog.arcs.find(a => a.season === 22).episodes.find(ep => ep.ep === 1).url;
+    w.fetch = (target, opts) => target === url ? new Promise(resolve => responses.push(resolve)) : original(target, opts);
+  });
+  w.openSyncModal();
+  $('sync-input').value = '389';
+  w.findSyncEpisode();
+  assert.notEqual(doc.activeElement, $('sync-input'));
+  assert.match($('sync-result').textContent, /Checking/);
+  w.findSyncEpisode(true);
+  $('sync-anilist-status').textContent = 'AniList has you at One Piece episode 389.';
+  responses.shift()({ok:true});
+  await tick();
+  assert.match($('sync-result').querySelector('.btn-primary').getAttribute('onclick'), /playEpisode\(22, 4,/);
+  assert.match($('sync-anilist-status').textContent, /389/);
+  $('sync-input').value = '390';
+  $('sync-input').dispatchEvent(new w.Event('input'));
+  w.checkArcAvailability();
+  await tick();
+  responses.shift()({ok:false, status:403});
+  await tick();
+  assert.equal($('sync-result').textContent, '');
+});
+
+test('progress arriving during a mobile search keeps the input, selection, posters and column picker mounted', async t => {
+  const {w, doc, $} = await site(t);
+  const search = $('arc-search');
+  const picker = doc.querySelector('.cols-select');
+  const poster = doc.querySelector('a[href="#/arc/24"] img');
+  assert.equal(poster.closest('.arc-card').querySelector('.arc-sub').textContent, 'Dub');
+  assert.match(doc.querySelector('a[href="#/arc/35"] .arc-sub').textContent, /87 Dub · 6 Sub/);
+  search.focus();
+  search.value = 'Impel';
+  search.setSelectionRange(2, 4);
+  search.dispatchEvent(new w.Event('input'));
+  w.setCW({'24:1:Dub': {season:24, ep:1, lang:'Dub', time:155, duration:1500, lastWatched:5}});
+  w.refreshContinueWatching();
+  assert.equal(doc.activeElement, search);
+  assert.equal(search.selectionStart, 2);
+  assert.equal(search.selectionEnd, 4);
+  assert.equal(doc.querySelector('.cols-select'), picker);
+  assert.equal(doc.querySelector('a[href="#/arc/24"] img'), poster);
+  assert.match(doc.querySelector('.cw-time').textContent, /2:35/);
+  assert.equal(doc.querySelectorAll('.arc-card:not([style*="none"])').length, 1);
+  const resume = doc.querySelector('.cw-card');
+  w.setCW({'24:1:Dub': {season:24, ep:1, lang:'Dub', time:160, duration:1500, pct:11, lastWatched:6}});
+  w.refreshContinueWatching();
+  assert.equal(doc.querySelector('.cw-card'), resume);
+  assert.equal(resume.querySelector('.cw-progress-fill').style.width, '11%');
+  assert.match(resume.querySelector('.cw-time').textContent, /2:40/);
+  w.setCW({});
+  w.refreshContinueWatching();
+  assert.equal(doc.activeElement, search);
+  assert.equal(doc.querySelector('.cw-strip'), null);
+});
+
+test('opening an arc or looking one up promotes its premiere ahead of background checks without duplicate requests', async t => {
+  const requests = [];
+  const {w, doc, $} = await site(t, '#/', w => {
+    const original = w.fetch;
+    w.fetch = (url, opts) => opts?.method === 'HEAD'
+      ? new Promise(resolve => requests.push({url, finish: () => resolve({ok:true})}))
+      : original(url, opts);
+  });
+  const premiere = season => catalog.arcs.find(a => a.season === season).episodes.find(e => e.ep === 1).url;
+  assert.equal(requests.length, 6);
+  doc.querySelector('a[href="#/arc/35"]').click();
+  requests[0].finish();
+  await tick();
+  assert.equal(requests[6].url, premiere(35));
+  w.openSyncModal();
+  $('sync-input').value = '389';
+  w.findSyncEpisode();
+  requests[1].finish();
+  await tick();
+  assert.equal(requests[7].url, premiere(22));
+  for (let i = 2; i < catalog.arcs.length; i += 6) {
+    requests.slice(i, i + 6).forEach(request => request.finish());
+    await tick();
+  }
+  assert.equal(requests.length, catalog.arcs.length);
+  assert.equal(new Set(requests.map(r => r.url)).size, requests.length);
+  assert.match($('sync-result').textContent, /Play Episode 3/);
+});
+
+test('going Back offline after changing arcs restores the original arc and the correct episode actions', async t => {
+  const {w, $, doc, emit} = await site(t, '#/arc/24');
+  w.playEpisode(24, 1, 'Dub', true);
+  emit('loadedmetadata');
+  w.playEpisode(25, 1, 'Dub', true);
+  emit('loadedmetadata');
+  Object.defineProperty(w.navigator, 'onLine', {value:false, configurable:true});
+  w.dispatchEvent(new w.Event('offline'));
+  const back = new Promise(resolve => w.addEventListener('hashchange', resolve, {once:true}));
+  $('player-back').click();
+  await back;
+  assert.equal($('offline-screen').dataset.view, 'arc');
+  Object.defineProperty(w.navigator, 'onLine', {value:true});
+  w.dispatchEvent(new w.Event('online'));
+  await tick();
+  assert.equal(w.location.hash, '#/arc/24');
+  assert.equal(doc.querySelector('.arc-banner-title').textContent, 'Impel Down');
+  doc.querySelector('.ep-num').click();
+  assert.ok($('modal-body').textContent.includes(doc.querySelector('.ep-title').textContent));
+  w.playFromModal(1, 'Dub', true);
+  assert.match($('video').src, /ID01\.mp4/);
+});
+
+test('returning home while offline shows newly saved progress on reconnect', async t => {
+  const {w, $, doc, emit, video} = await site(t);
+  w.playEpisode(24, 1, 'Dub', true);
+  emit('loadedmetadata');
+  emit('playing');
+  video.currentTime = 220;
+  Object.defineProperty(w.navigator, 'onLine', {value:false, configurable:true});
+  w.dispatchEvent(new w.Event('offline'));
+  const back = new Promise(resolve => w.addEventListener('hashchange', resolve, {once:true}));
+  $('player-back').click();
+  await back;
+  assert.equal($('offline-screen').dataset.view, 'home');
+  Object.defineProperty(w.navigator, 'onLine', {value:true});
+  w.dispatchEvent(new w.Event('online'));
+  await tick();
+  assert.match(doc.querySelector('.cw-time')?.textContent || '', /3:40/);
+});
+
+test('a mobile picker selection survives viewport and progress updates until the native change event', async t => {
+  const {w, doc, $} = await site(t, '#/', w => { w.innerWidth = 390; });
+  const picker = doc.querySelector('.cols-select');
+  assert.equal(picker.value, '2');
+  picker.focus();
+  picker.value = '1';
+  w.innerHeight -= 190;
+  w.dispatchEvent(new w.Event('resize'));
+  w.refreshContinueWatching();
+  assert.equal(picker.value, '1');
+  assert.equal($('arc-grid').style.getPropertyValue('--cols'), '2');
+  picker.dispatchEvent(new w.Event('change', {bubbles:true}));
+  assert.equal($('arc-grid').style.getPropertyValue('--cols'), '1');
+  assert.equal(w.localStorage.getItem('gridCols'), '1');
 });

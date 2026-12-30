@@ -59,6 +59,8 @@ if (document.body.hasAttribute('data-offline-launch')) {
     }
   }
   window.addEventListener('online', reconnect);
+  window.addEventListener('pageshow', event => { if (event.persisted) reconnect(); });
   document.addEventListener('visibilitychange', reconnect);
-  setInterval(reconnect, 10000);
+  // A suspended home screen app can miss the online event during a Wi-Fi handoff.
+  setInterval(reconnect, 5000);
 }

@@ -52,7 +52,10 @@ const preferences = {
   autoplay: readSetting('onepace.autoplay') !== 'off',
   ambilight: readSetting('onepace.ambilight') === 'on'
 };
-const savedCols = readSetting('gridCols');
+function savedColumns() {
+  const value = readSetting('gridCols');
+  return value && validPreference('gridCols', value) ? Number(value) : null;
+}
 const state = {
   data: null,
   playlist: [],
@@ -60,7 +63,7 @@ const state = {
   currentArc: null,
   prevHash: null,
   separateWatched: readSetting('onepace.separateWatched') !== 'off',
-  gridCols: /^(?:[1-9]|10)$/.test(savedCols) ? Number(savedCols) : null,
+  gridCols: savedColumns(),
   anilistToken: null,
   anilistUser: null,
   anilistAvatar: null
@@ -75,29 +78,36 @@ function updateColumns() {
   const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
   const width = grid.clientWidth || window.innerWidth;
   const limit = Math.min(10, Math.max(2, Math.floor((width + gap) / (104 + gap))));
-  if (picker.options.length !== limit) {
+  const optionsChanged = picker.options.length !== limit;
+  if (optionsChanged) {
     picker.replaceChildren();
     for (let n = 1; n <= limit; n++) {
       picker.add(new Option(n + (n === 1 ? ' column' : ' columns'), String(n)));
     }
   }
   // Keep the preferred count for wider screens, but show the actual count here.
-  const desktopCols = grid.matches('.arc-grid') ? 6 : 4;
-  const defaultCols = window.innerWidth > 900 ? desktopCols : 2;
-  const count = Math.min(state.gridCols ?? defaultCols, limit);
-  picker.value = String(count);
+  const posters = grid.matches('.arc-grid');
+  const defaultCols = window.innerWidth > 900 ? (posters ? 6 : 4)
+    : window.innerWidth >= 640 ? (posters ? 4 : 3) : 2;
+  const count = String(Math.min(state.gridCols ?? defaultCols, limit));
+  // The OS can resize the viewport while its picker is still waiting for Done.
+  // Don't overwrite a selection in flight just because progress was refreshed.
+  if (optionsChanged || document.activeElement !== picker || grid.style.getPropertyValue('--cols') !== count) {
+    picker.value = count;
+  }
   for (const container of app.querySelectorAll('.arc-grid, .ep-grid')) {
-    container.style.setProperty('--cols', count);
+    if (container.style.getPropertyValue('--cols') !== count) container.style.setProperty('--cols', count);
   }
 }
 
 app.addEventListener('change', event => {
   if (!event.target.matches('.cols-select')) return;
+  const position = libraryPosition();
   state.gridCols = Number(event.target.value);
   writeSetting('gridCols', event.target.value);
   updateColumns();
+  if (position) restorePosition(position);
 });
-window.addEventListener('resize', updateColumns);
 
 // Supabase Init
 const supabaseUrl = 'https://bdunmrvqcjdbpjozljyh.supabase.co';
@@ -148,25 +158,47 @@ function fmt(sec) {
 }
 
 async function loadData() {
-  const res = await fetch('data.json');
-  if (res.ok === false) throw new Error('Catalog request failed');
-  const catalog = await res.json();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  let catalog;
+  try {
+    const res = await fetch('data.json', { signal: controller.signal });
+    if (res.ok === false) throw new Error('Catalog request failed');
+    catalog = await res.json();
+  } finally {
+    clearTimeout(timeout);
+  }
   if (!Array.isArray(catalog?.arcs) || !catalog.arcs.length) throw new Error('Missing catalog');
   // Keep the catalog intact. All playback paths use the runtime URLs, including
   // Continue Watching, direct links, the episode picker and next-arc suggestions.
-  state.data = { ...catalog, arcs: catalog.arcs.map(arc => ({
-    ...arc, availability: 'checking',
-    episodes: arc.episodes.map(ep => ({
-      ...ep, title: ep.title || 'Episode ' + ep.ep, sourceUrl: ep.url, url: null
-    }))
-  })) };
+  state.data = { ...catalog, arcs: catalog.arcs.map(arc => {
+    // Show a known library immediately while rechecking every premiere.
+    const premiere = arc.episodes.find(ep => ep.ep === 1 && ep.url)?.url;
+    const cached = premiere && readSetting('onepace.available.' + premiere);
+    const availability = ['available', 'unavailable'].includes(cached) ? cached : 'checking';
+    return {
+      ...arc, premiere, availability,
+      episodes: arc.episodes.map(ep => ({
+        ...ep, title: ep.title || 'Episode ' + ep.ep, sourceUrl: ep.url,
+        url: availability === 'available' ? ep.url : null
+      }))
+    };
+  }) };
 }
 
 let checkingArcs = null;
+const pendingProbes = [];
+
+// Someone can open a late arc while the first six requests are still on the
+// network. Move its existing job to the front without issuing a second HEAD.
+function prioritizeProbe(arc) {
+  const index = pendingProbes.findIndex(job => job.arc === arc);
+  if (index > 0) pendingProbes.unshift(...pendingProbes.splice(index, 1));
+}
 
 async function probeArc(arc) {
   // Use story episode 1, even when there is a bonus episode 0 or reordered files.
-  const url = arc.episodes.find(ep => ep.ep === 1 && ep.sourceUrl)?.sourceUrl;
+  const url = arc.premiere;
   const key = 'onepace.available.' + url;
   let status = url ? 'unknown' : 'unavailable';
   if (url && navigator.onLine) {
@@ -188,19 +220,32 @@ async function probeArc(arc) {
     const cached = readSetting(key);
     if (cached === 'available' || cached === 'unavailable') status = cached;
   }
+  setAvailability(arc, status);
+}
+
+function setAvailability(arc, status) {
   if (arc.availability === status) return;
   arc.availability = status;
   for (const ep of arc.episodes) ep.url = status === 'available' ? ep.sourceUrl : null;
   if (!bootReady) return;
 
+  if (syncSelection && (syncSelection.match.arc === arc || syncSelection.next?.arc === arc)) {
+    renderSyncSelection();
+  }
   const badge = $('availability-' + arc.season);
   if (badge && overlay.classList.contains('hidden')) {
     badge.textContent = availabilityLabel(arc);
-    if (Object.values(getCW()).some(item => item.season === arc.season && item.time > 0)) renderHome();
+    if (Object.values(getCW()).some(item => item.season === arc.season)) refreshContinueWatching();
   } else if (location.hash === '#/arc/' + arc.season) {
-    refreshContinueWatching();
-    if (!modal.classList.contains('hidden')) openEpisode(modalBody.dataset.ep, modalBody.dataset.lang);
+    refreshContinueWatching(true);
   }
+}
+
+function retryAvailability(season = state.currentArc?.season) {
+  const arc = state.data.arcs.find(a => a.season === season);
+  if (arc?.availability !== 'unknown' || !navigator.onLine) return;
+  setAvailability(arc, 'checking');
+  arc.probe = probeArc(arc);
 }
 
 function checkArcAvailability() {
@@ -210,12 +255,19 @@ function checkArcAvailability() {
   const rank = arc => arc.season === priority ? 0 : recent.has(arc.season) ? 1 : 2;
   const queue = [...state.data.arcs].sort((a, b) => rank(a) - rank(b));
   // Limit concurrent requests and let a watch bookmark wait only for its own arc.
-  const slots = Array(6).fill(Promise.resolve());
-  queue.forEach((arc, index) => {
-    const slot = index % slots.length;
-    arc.probe = slots[slot] = slots[slot].then(() => probeArc(arc));
-  });
-  checkingArcs = Promise.all(slots).then(renderHistory).finally(() => { checkingArcs = null; });
+  for (const arc of queue) {
+    let done;
+    arc.probe = new Promise(resolve => { done = resolve; });
+    pendingProbes.push({ arc, done });
+  }
+  async function run() {
+    while (pendingProbes.length) {
+      const { arc, done } = pendingProbes.shift();
+      try { await probeArc(arc); } finally { done(); }
+    }
+  }
+  checkingArcs = Promise.all(Array.from({ length: 6 }, run))
+    .then(renderHistory).finally(() => { checkingArcs = null; });
 }
 
 function availabilityLabel(arc) {
@@ -429,6 +481,15 @@ function queuePlayerAdvance(arc, ep, queuedFrom) {
 }
 
 function queueAfterCompletion(map, arc, number, ids, now) {
+  function promote(item) {
+    item.suggestedAt = now;
+    if (!currentUser) return;
+    // Move a real resume point ahead of older suggestions on every device.
+    // The conditional timestamp update leaves newer remote playheads intact.
+    item.promoteOnly = !item.pending || item.promoteOnly;
+    item.pending = true;
+    item.lastWatched = now;
+  }
   const arcs = state.data.arcs;
   for (const candidate of [arc, arcs[arcs.indexOf(arc) + 1]]) {
     if (!candidate) return;
@@ -437,10 +498,7 @@ function queueAfterCompletion(map, arc, number, ids, now) {
     const progress = Object.values(map).filter(item =>
       item.season === season && unfinished(item.ep) && isInProgress(item));
     const active = progress.filter(pastIntro).sort((a, b) => b.lastWatched - a.lastWatched)[0];
-    if (active) {
-      active.suggestedAt = now;
-      return;
-    }
+    if (active) return promote(active);
 
     const next = sortedEps(candidate, 'all').find(e =>
       e.url && (candidate !== arc || e.ep > number) && unfinished(e.ep));
@@ -450,10 +508,7 @@ function queueAfterCompletion(map, arc, number, ids, now) {
     }
     // Keep a real position even when it is still in the intro.
     const point = progress.find(item => item.ep === next.ep && !isUpNext(item));
-    if (point) {
-      point.suggestedAt = now;
-      return;
-    }
+    if (point) return promote(point);
     map[cwKey(season, next.ep, next.lang)] = {
       ...upNextItem(candidate, next, now), queuedFrom: `${arc.season}:${number}`
     };
@@ -464,7 +519,7 @@ function queueAfterCompletion(map, arc, number, ids, now) {
 function markEpisode(arc, number, watched) {
   const ids = setWatched(arc.season, number, watched);
   const map = getCW();
-  const now = Date.now();
+  const now = Math.max(Date.now(), ...Object.values(map).map(item => item.lastWatched + 1));
   for (const [key, item] of Object.entries(map)) {
     if (watched && item.season === arc.season && item.ep === number) {
       // Clear the old resume point for either language. The watched set
@@ -543,20 +598,21 @@ function continueWatchingItems(map) {
 }
 
 /* ============ Home ============ */
-function arcCards(arcs, watched, cwMap) {
+function arcCards(arcs) {
   return arcs.map(arc => {
     const dub = sortedEps(arc, 'Dub').length;
     const sub = sortedEps(arc, 'Sub').length;
     const count = uniqueEps(arc);
+    const languages = dub && sub ? `${dub} Dub · ${sub} Sub` : dub ? 'Dub' : 'Sub';
     return `<a class="arc-card" href="#/arc/${arc.season}">
       <div class="arc-art">
-        <img class="arc-poster" src="${esc(arc.poster)}" alt="${esc(arc.name)}" loading="lazy" />
+        <img class="arc-poster" src="${esc(arc.poster)}" alt="${esc(arc.name)}" loading="lazy" decoding="async" />
         <span class="arc-availability" id="availability-${arc.season}">${availabilityLabel(arc)}</span>
       </div>
       <div class="arc-meta">
         <div class="arc-count">${count} ${count === 1 ? 'episode' : 'episodes'}</div>
-        <div class="arc-sub">${dub} Dub · ${sub} Sub</div>
-        ${arcWatchLabel(arc, watched, cwMap)}
+        <div class="arc-sub">${languages}</div>
+        <div class="arc-status"></div>
       </div>
     </a>`;
   }).join('');
@@ -564,7 +620,7 @@ function arcCards(arcs, watched, cwMap) {
 
 function episodeImage(arc, ep, className) {
   const src = ep.still ? 'https://image.tmdb.org/t/p/w500' + ep.still : arc.poster;
-  return `<img class="${className}" src="${esc(src)}" alt="" loading="lazy"
+  return `<img class="${className}" src="${esc(src)}" alt="" loading="lazy" decoding="async"
     data-fallback="${esc(arc.poster)}" />`;
 }
 document.addEventListener('error', event => {
@@ -575,11 +631,14 @@ document.addEventListener('error', event => {
   if (image.getAttribute('src') !== poster) image.src = poster;
 }, true);
 
+function continueTime(item) {
+  if (isUpNext(item)) return 'Up next';
+  return fmt(item.time) + ' / ' + (item.duration ? fmt(item.duration) : '--:--');
+}
+
 function continueCard(item) {
   const arc = state.data.arcs.find(a => a.season === item.season);
   const ep = arc.episodes.find(e => e.ep === item.ep && e.lang === item.lang);
-  const elapsed = fmt(item.time);
-  const total = item.duration ? fmt(item.duration) : '--:--';
   const args = `${item.season}, ${item.ep}, '${item.lang}'`;
   return `<div class="cw-card" tabindex="0" role="group" onclick="playEpisode(${args}, true)">
     ${episodeImage(arc, ep, 'cw-image')}
@@ -591,85 +650,124 @@ function continueCard(item) {
       <div class="cw-stats">
         <span class="cw-number">EP ${item.ep}/${uniqueEps(arc)}</span>
         <div class="cw-progress"><div class="cw-progress-fill" style="width:${item.pct}%"></div></div>
-        <span class="cw-time" title="Elapsed / total">${isUpNext(item) ? 'Up next' : elapsed + ' / ' + total}</span>
+        <span class="cw-time" title="Elapsed / total">${continueTime(item)}</span>
       </div>
     </div>
   </div>`;
 }
 
-function renderHome() {
-  const previousSearch = $('arc-search');
-  const query = previousSearch?.value || '';
-  const refocus = previousSearch && document.activeElement === previousSearch;
-  const selection = previousSearch?.selectionStart;
-  const arcs = state.data.arcs;
-  const cwMap = getCW();
-  const watched = watchedEpisodes();
-  const cwItems = continueWatchingItems(cwMap);
-  const mainArcs = [];
-  const watchedArcs = [];
-  for (const arc of arcs) {
-    if (state.separateWatched && arcIsWatched(arc, watched)) watchedArcs.push(arc);
-    else mainArcs.push(arc);
-  }
-
-  let html = '<div class="wrap">';
-
-  if (cwItems.length) {
-    html += `<h2 class="section-title">Continue Watching</h2>
-      <div class="cw-strip">${cwItems.map(continueCard).join('')}</div>`;
-  }
-
-  html += `<h2 class="section-title">All Arcs</h2>
+function setupHome() {
+  app.dataset.route = '#/';
+  app.innerHTML = `<div class="wrap">
+    <h2 class="section-title">All Arcs</h2>
     <div class="search-wrap library-toolbar">
-      <input class="search-input" type="text" id="arc-search" aria-label="Search arcs" placeholder="Search arcs..." autocomplete="off" />
+      <input class="search-input" type="search" id="arc-search" aria-label="Search arcs" placeholder="Search arcs…" enterkeyhint="search" autocomplete="off" />
       <div class="view-controls home-tools">
         <label class="watched-preference">
-          <input type="checkbox" id="separate-watched" ${state.separateWatched ? 'checked' : ''} />
+          <input type="checkbox" id="separate-watched" />
           Move watched arcs below
         </label>
         ${columnPicker}
       </div>
     </div>
-    <div class="arc-grid" id="arc-grid">
-      ${arcCards(mainArcs, watched, cwMap)}
-    </div>
-    ${watchedArcs.length ? `
-      <section id="watched-arcs" aria-labelledby="watched-heading">
-        <h2 class="section-title" id="watched-heading">Watched Arcs</h2>
-        <div class="arc-grid" id="watched-grid">${arcCards(watchedArcs, watched, cwMap)}</div>
-      </section>` : ''}
+    <div id="no-arcs" role="status" hidden>No matching arcs. <button class="nav-btn" type="button">Clear search</button></div>
+    <div class="arc-grid" id="arc-grid">${arcCards(state.data.arcs)}</div>
   </div>`;
-
-  app.innerHTML = html;
-  updateColumns();
   $('separate-watched').addEventListener('change', event => {
     setSeparateWatched(event.target.checked);
     renderHome();
-    $('separate-watched').focus({ preventScroll: true });
   });
-  const searchInput = document.getElementById('arc-search');
-  if (searchInput) {
-    searchInput.addEventListener('input', () => {
-      const q = searchInput.value.toLowerCase().trim();
-      document.querySelectorAll('.arc-card').forEach(card => {
-        const name = card.querySelector('.arc-poster').alt.toLowerCase();
-        card.style.display = name.includes(q) ? '' : 'none';
-      });
-      const section = $('watched-arcs');
-      if (section) {
-        section.hidden = ![...section.querySelectorAll('.arc-card')].some(card => card.style.display !== 'none');
-      }
-    });
-    if (query) {
-      searchInput.value = query;
-      searchInput.dispatchEvent(new Event('input'));
-    }
-    if (refocus) {
-      searchInput.focus({ preventScroll: true });
-      searchInput.setSelectionRange(selection, selection);
-    }
+  $('arc-search').addEventListener('input', filterArcs);
+  $('no-arcs').querySelector('button').addEventListener('click', () => {
+    $('arc-search').value = '';
+    filterArcs();
+    $('arc-search').focus({ preventScroll: true });
+  });
+}
+
+function filterArcs() {
+  const normalize = text => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const q = normalize($('arc-search').value);
+  let count = 0;
+  for (const card of app.querySelectorAll('.arc-card')) {
+    const match = !q || normalize(card.querySelector('.arc-poster').alt).includes(q);
+    card.style.display = match ? '' : 'none';
+    if (match) count++;
   }
+  $('no-arcs').hidden = count > 0;
+  const section = $('watched-arcs');
+  if (section) section.hidden = ![...section.querySelectorAll('.arc-card')].some(card => card.style.display !== 'none');
+}
+
+function arrangeCards(container, cards) {
+  cards.forEach((card, i) => {
+    const current = container.children[i];
+    if (current !== card) container.insertBefore(card, current || null);
+  });
+}
+
+function updateContinueStrip(items) {
+  let strip = app.querySelector('.cw-strip');
+  if (!items.length) {
+    strip?.remove();
+    $('cw-heading')?.remove();
+    return;
+  }
+  if (!strip) {
+    app.querySelector('.wrap').insertAdjacentHTML('afterbegin',
+      '<h2 class="section-title" id="cw-heading">Continue Watching</h2><div class="cw-strip"></div>');
+    strip = app.querySelector('.cw-strip');
+  }
+  const existing = new Map(Array.from(strip.children, card => [card.dataset.key, card]));
+  const cards = items.map(item => {
+    const key = cwKey(item.season, item.ep, item.lang);
+    let card = existing.get(key);
+    if (card) {
+      existing.delete(key);
+      card.querySelector('.cw-progress-fill').style.width = item.pct + '%';
+      card.querySelector('.cw-time').textContent = continueTime(item);
+    } else {
+      strip.insertAdjacentHTML('beforeend', continueCard(item));
+      card = strip.lastElementChild;
+      card.dataset.key = key;
+    }
+    return card;
+  });
+  for (const card of existing.values()) card.remove();
+  arrangeCards(strip, cards);
+}
+
+// Background sync can finish while a native picker is open or the keyboard is
+// composing a search. Keep the toolbar and loaded posters in the document.
+function renderHome(savedQuery) {
+  if (!$('arc-grid')) setupHome();
+  if (savedQuery !== undefined) $('arc-search').value = savedQuery;
+  $('separate-watched').checked = state.separateWatched;
+  const cwMap = getCW();
+  const watched = watchedEpisodes();
+  updateContinueStrip(continueWatchingItems(cwMap));
+  const main = $('arc-grid');
+  const mainCards = [], watchedCards = [];
+  for (const arc of state.data.arcs) {
+    const card = $('availability-' + arc.season).closest('.arc-card');
+    const status = card.querySelector('.arc-status');
+    const label = arcWatchLabel(arc, watched, cwMap);
+    if (status.innerHTML !== label) status.innerHTML = label;
+    if (state.separateWatched && arcIsWatched(arc, watched)) watchedCards.push(card);
+    else mainCards.push(card);
+  }
+  if (watchedCards.length && !$('watched-grid')) {
+    main.insertAdjacentHTML('afterend', `
+      <section id="watched-arcs" aria-labelledby="watched-heading">
+        <h2 class="section-title" id="watched-heading">Watched Arcs</h2>
+        <div class="arc-grid" id="watched-grid"></div>
+      </section>`);
+  }
+  if (watchedCards.length) arrangeCards($('watched-grid'), watchedCards);
+  arrangeCards(main, mainCards);
+  if (!watchedCards.length) $('watched-arcs')?.remove();
+  filterArcs();
+  updateColumns();
 }
 
 function totalEps() {
@@ -689,15 +787,18 @@ function arcResumeButton(arc, map) {
   </button>`;
 }
 
-function renderArc(season) {
+function renderArc(season, filter = 'all') {
   const arc = state.data.arcs.find(a => a.season === Number(season));
   if (!arc) { location.hash = '#/'; return; }
+  prioritizeProbe(arc);
 
   const dub = sortedEps(arc, 'Dub');
   const sub = sortedEps(arc, 'Sub');
   const hasBoth = dub.length > 0 && sub.length > 0;
-  const list = sortedEps(arc, 'all');
+  if (!hasBoth || !['Dub', 'Sub'].includes(filter)) filter = 'all';
+  const list = sortedEps(arc, filter);
 
+  app.dataset.route = '#/arc/' + arc.season;
   app.innerHTML = `
     <div class="wrap arc-page">
       <div class="arc-backdrop" aria-hidden="true" style="background-image: url('${esc(arc.poster)}')"></div>
@@ -707,7 +808,11 @@ function renderArc(season) {
           <div class="arc-banner-info">
             <div class="arc-banner-number">Arc ${arc.number} · Season ${arc.season}</div>
             <h1 class="arc-banner-title">${esc(arc.name)}</h1>
-            <div class="arc-stats-line"><b>${uniqueEps(arc)}</b> Episodes · <b>${dub.length}</b> Dub · <b>${sub.length}</b> Sub · ${availabilityLabel(arc) || '<b>' + list.filter(e => e.url).length + '</b> playable'}</div>
+            <div class="arc-stats-line"><span><b>${uniqueEps(arc)}</b> Episodes</span>
+              ${dub.length ? '<span><b>' + dub.length + '</b> Dub</span>' : ''}
+              ${sub.length ? '<span><b>' + sub.length + '</b> Sub</span>' : ''}
+              <span id="arc-availability">${arcAvailability(arc)}</span>
+            </div>
             <p class="arc-banner-overview">${esc(arc.overview)}</p>
             <div id="arc-resume">${arcResumeButton(arc, getCW())}</div>
           </div>
@@ -733,16 +838,23 @@ function renderArc(season) {
       
       ${hasBoth ? `
         <div class="filters">
-          <button class="filter-btn active" data-lang="all" onclick="setLangFilter(${arc.season},'all')">All</button>
-          <button class="filter-btn" data-lang="Dub" onclick="setLangFilter(${arc.season},'Dub')">Dub</button>
-          <button class="filter-btn" data-lang="Sub" onclick="setLangFilter(${arc.season},'Sub')">Sub</button>
+          <button class="filter-btn active" data-lang="all">All</button>
+          <button class="filter-btn" data-lang="Dub">Dub</button>
+          <button class="filter-btn" data-lang="Sub">Sub</button>
         </div>` : ''}
       <div class="ep-grid" id="ep-grid">${episodesHTML(list, arc)}</div>
     </div>
   `;
   state.currentArc = arc;
+  displayFilter(filter);
   setupArcWatch(arc);
   updateColumns();
+}
+
+function arcAvailability(arc) {
+  if (arc.availability === 'unknown') return '<button type="button" class="check-again" onclick="retryAvailability()">Retry connection</button>';
+  const count = sortedEps(arc, 'all').filter(e => e.url).length;
+  return availabilityLabel(arc) || (count === uniqueEps(arc) ? '' : '<b>' + count + '</b> playable');
 }
 
 function arcIsWatched(arc, ids) {
@@ -864,10 +976,19 @@ function episodesHTML(list, arc) {
 function setLangFilter(season, lang) {
   const arc = state.data.arcs.find(a => a.season === Number(season));
   document.getElementById('ep-grid').innerHTML = episodesHTML(sortedEps(arc, lang), arc);
-  document.querySelectorAll('.filter-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
+  displayFilter(lang);
+}
+
+function displayFilter(lang) {
+  document.querySelectorAll('.filter-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.lang === lang);
+    b.setAttribute('aria-pressed', String(b.dataset.lang === lang));
+  });
 }
 
 app.addEventListener('click', event => {
+  const language = event.target.closest('.filter-btn')?.dataset.lang;
+  if (language) return setLangFilter(state.currentArc.season, language);
   const card = event.target.closest('.ep-card');
   if (!card) return;
   const ep = Number(card.dataset.ep);
@@ -914,6 +1035,9 @@ function openEpisode(ep, lang, selection) {
   if (!e) return;
   const sibling = arc.episodes.find(x => x.ep === Number(ep) && x.lang !== lang);
 
+  const opening = modal.classList.contains('hidden');
+  const card = modal.querySelector('.modal-card');
+  const scroll = opening ? 0 : card.scrollTop;
   modalBody.dataset.ep = e.ep;
   modalBody.dataset.lang = e.lang;
   modalBody.dataset.audio = e.dualAudio && ['Dub', 'Sub'].includes(selection) ? selection : '';
@@ -941,10 +1065,14 @@ function openEpisode(ep, lang, selection) {
   });
   modalBody.append(toggle);
   presentDialog(modal);
-  $('modal-close').focus({ preventScroll: true });
+  card.scrollTop = scroll;
+  if (opening) $('modal-close').focus({ preventScroll: true });
 }
 
 function episodeActions(ep, action) {
+  if (!ep.url && state.currentArc.availability === 'unknown') {
+    return '<button class="btn btn-primary" onclick="retryAvailability()">Retry connection</button>';
+  }
   if (!ep.url) return '<button class="btn btn-primary" disabled>' + (availabilityLabel(state.currentArc) || 'Video unavailable') + '</button>';
   const point = resumePoint(getCW(), state.currentArc.season, ep);
   const args = `${ep.ep},'${ep.lang}'`;
@@ -962,13 +1090,35 @@ function playFromModal(ep, lang, resume) {
 function closeModal() { dismissDialog(modal); }
 
 const dialogOrigins = new WeakMap();
+function updateDialogViewport() {
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+  const root = document.documentElement;
+  // iOS floats the software keyboard over the layout viewport. Leave pinch zoom alone.
+  const keyboard = viewport.scale === 1 && viewport.height < window.innerHeight - 80 &&
+    document.querySelector('.modal:not(.hidden)');
+  root.style.setProperty('--keyboard-top', keyboard ? viewport.offsetTop + 'px' : '');
+  root.style.setProperty('--modal-height', keyboard ? viewport.height + 'px' : '');
+}
+window.visualViewport?.addEventListener('resize', updateDialogViewport);
+window.visualViewport?.addEventListener('scroll', updateDialogViewport);
+
+function updateBackgroundAccess() {
+  const blocked = !overlay.classList.contains('hidden') || !!document.querySelector('.modal:not(.hidden)');
+  app.inert = document.querySelector('.nav').inert = blocked;
+  updateDialogViewport();
+}
 function presentDialog(dialog) {
-  if (dialog.classList.contains('hidden')) dialogOrigins.set(dialog, document.activeElement);
+  if (!dialog.classList.contains('hidden')) return;
+  dialogOrigins.set(dialog, document.activeElement);
   dialog.classList.remove('hidden');
+  dialog.querySelector('.modal-card').scrollTop = 0;
+  updateBackgroundAccess();
 }
 function dismissDialog(dialog) {
   if (dialog.classList.contains('hidden')) return;
   dialog.classList.add('hidden');
+  updateBackgroundAccess();
   const origin = dialogOrigins.get(dialog);
   if (origin?.isConnected) origin.focus({ preventScroll: true });
   dialogOrigins.delete(dialog);
@@ -1035,6 +1185,7 @@ function playingEpisode(ep) {
 }
 
 function openPlayer(startAt, retry = false) {
+  rememberLibrary();
   // Explicit restart and saved positions both take precedence over automatic intro skipping.
   const ep = state.playlist[state.index];
   state.startAt = startAt ?? (preferences.intro === 'auto' && ep.intro?.start === 0 ? ep.intro.end : 0);
@@ -1047,13 +1198,12 @@ function openPlayer(startAt, retry = false) {
   const want = `#/watch/${state.currentArc.season}/${ep.ep}/${ep.lang}`;
   if (!location.hash.startsWith('#/watch/')) {
     state.prevHash = location.hash || '#/';
-    history.pushState(null, '', want);
+    history.pushState({ fromLibrary: true }, '', want);
   } else if (location.hash !== want) {
-    history.replaceState(null, '', want);
+    history.replaceState(history.state, '', want);
   }
   document.body.style.overflow = 'hidden';
-  app.inert = true;
-  document.querySelector('.nav').inert = true;
+  updateBackgroundAccess();
   updatePlayerUI();
   clearCaptions();
   const url = new URL(ep.url, document.baseURI);
@@ -1074,6 +1224,9 @@ function openPlayer(startAt, retry = false) {
 }
 
 function loadPlayerSource(play = true) {
+  mediaAttempt.playRequested = play;
+  $('player-error').classList.add('hidden');
+  showLoading();
   syncBufferRouting();
   video.src = mediaAttempt.url;
   // Recovery reuses the same episode's already loaded captions, even offline.
@@ -1081,11 +1234,15 @@ function loadPlayerSource(play = true) {
   video.defaultPlaybackRate = selectedSpeed;
   video.load();
   video.playbackRate = selectedSpeed;
+  monitorPlayback();
   if (play) startPlayback();
 }
 
 async function startPlayback() {
   const attempt = mediaAttempt;
+  if (!attempt) return;
+  if (!$('player-error').classList.contains('hidden')) return retryPlayback(true);
+  attempt.playRequested = true;
   try {
     if (boostGainValue !== 1 && navigator.userActivation?.isActive) ensureBoostGraph();
     if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
@@ -1094,7 +1251,11 @@ async function startPlayback() {
     if (err.name === 'AbortError' || attempt !== mediaAttempt || overlay.classList.contains('hidden')) return;
     hideLoading();
     showControls();
-    if (err.name === 'NotAllowedError') return;
+    if (err.name === 'NotAllowedError') {
+      attempt.playRequested = false;
+      stopMonitoringPlayback();
+      return;
+    }
     // A media error also dispatches an error event. Handle it only once.
     if (!video.error) showPlaybackError(err);
   }
@@ -1102,25 +1263,42 @@ async function startPlayback() {
 
 function retryPosition() {
   if (!savedPlaybackStart) return state.startAt ?? video.currentTime;
-  return video.currentTime || state.startAt || lastSample?.time || 0;
+  // A media error can reset currentTime before dispatch. A deliberate seek
+  // to zero on a healthy element (e.g. before switching audio) is valid.
+  return video.currentTime || state.startAt || (video.error && lastSample?.time) || 0;
 }
 
 // A canceled HTTP channel is terminal in Firefox. Reopen the same episode
 // once without resetting replay progress or dropping an explicit video buffer.
-function recoverInterruptedPlayback() {
+function recoverInterruptedPlayback({ direct = false, play = mediaAttempt.playRequested } = {}) {
+  saveProgress();
   const url = new URL(mediaAttempt.url);
   url.searchParams.set('op_retry', Date.now());
   state.startAt = retryPosition();
   previousIntroTime = state.startAt;
   if (replay) replay.position = null;
-  mediaAttempt = { ...mediaAttempt, url: url.href, recovered: true };
+  // A direct request needs its own local subtitle blob. Keep the original
+  // track for normal reconnections, including cached offline captions.
+  if (direct && !mediaSource && boostGainValue === 1 && video.hasAttribute('crossorigin')) {
+    video.removeAttribute('crossorigin');
+    clearCaptions();
+  }
+  mediaAttempt = { ...mediaAttempt, url: url.href, recovered: true, retry: direct || mediaAttempt.retry,
+    needsConnection: false };
   if (videoBuffer) videoBuffer.url = url.href;
-  showLoading();
-  loadPlayerSource();
+  loadPlayerSource(play);
+}
+
+function retryPlayback(play) {
+  if (!mediaAttempt || overlay.classList.contains('hidden')) return;
+  if (!navigator.onLine && !canRecoverFromBuffer()) return showPlaybackError();
+  if (captionTrack?.dataset.failed) clearCaptions();
+  recoverInterruptedPlayback({ direct: installedApp, play });
 }
 
 function showPlaybackError(err) {
   if (overlay.classList.contains('hidden') || !mediaAttempt || !video.hasAttribute('src')) return;
+  stopMonitoringPlayback();
   const code = video.error?.code;
   // A native stream opened before Buffer Video can still fail. Reopen it
   // through the worker once when the remaining episode is already local.
@@ -1138,18 +1316,21 @@ function showPlaybackError(err) {
     if (recover) return recoverInterruptedPlayback();
   }
   cancelAutoplay();
-  // Fall back for this episode without changing the preferred language.
-  if (code !== 1 && mediaAttempt.episode.dualAudio && mediaAttempt.audio === 'Sub' &&
+  // Don't change the audio selection just because the connection failed.
+  if ((code === 3 || code === 4 || err?.name === 'NotSupportedError') &&
+      mediaAttempt.episode.dualAudio && mediaAttempt.audio === 'Sub' &&
       navigator.onLine !== false) {
     showToast('Japanese audio could not load. Returning to English.');
     selectAudio('Dub');
     return;
   }
-  if (installedApp && !mediaAttempt.retry && navigator.onLine !== false &&
-      (code === 2 || code === 4 || err?.name === 'NotSupportedError')) {
-    openPlayer(retryPosition(), true);
-    return;
+  if (!mediaAttempt.recovered && !mediaAttempt.retry && navigator.onLine !== false) {
+    if (installedApp && (code === 2 || code === 4 || err?.name === 'NotSupportedError')) {
+      return recoverInterruptedPlayback({ direct: true });
+    }
+    if (code === 2 && savedPlaybackStart && mediaAttempt.playRequested) return recoverInterruptedPlayback();
   }
+  mediaAttempt.needsConnection = !navigator.onLine;
   hideLoading();
   const messages = {
     1: 'Playback was interrupted.',
@@ -1157,16 +1338,15 @@ function showPlaybackError(err) {
     3: 'This device couldn’t decode the video.',
     4: 'The video is unavailable or its format isn’t supported.'
   };
-  $('player-error').querySelector('span').textContent = navigator.onLine === false
-    ? 'You’re offline. Reconnect and try again.'
+  $('player-error').querySelector('span').textContent = mediaAttempt.needsConnection
+    ? 'You’re offline. Waiting for a connection…'
+    : err?.name === 'TimeoutError' ? 'The video is taking too long to load.'
     : messages[code] || 'Couldn’t load this episode.';
   $('player-error').classList.remove('hidden');
   showControls();
 }
 
-$('player-retry').addEventListener('click', () => {
-  openPlayer(retryPosition(), installedApp);
-});
+$('player-retry').addEventListener('click', () => retryPlayback(true));
 
 let bufferingTimer;
 function showLoading() {
@@ -1181,14 +1361,53 @@ function hideLoading() {
   if (l) l.classList.add('hidden');
 }
 
+// Some mobile browsers leave the element waiting indefinitely after a handoff
+// between Wi-Fi and cellular. Only retry a source that hasn't made progress.
+let stallTimer;
+function stopMonitoringPlayback() {
+  clearTimeout(stallTimer);
+  stallTimer = null;
+}
+function monitorPlayback() {
+  stopMonitoringPlayback();
+  if (!mediaAttempt || document.hidden || video.ended || !$('player-error').classList.contains('hidden')) return;
+  const attempt = mediaAttempt;
+  const position = video.currentTime;
+  stallTimer = setTimeout(() => {
+    stallTimer = null;
+    if (attempt !== mediaAttempt || document.hidden || video.ended || video.error ||
+        video.currentTime !== position || seeking ||
+        (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !video.seeking) ||
+        (!attempt.playRequested && !video.seeking && (savedPlaybackStart || video.readyState > 0))) return;
+    if (canRecoverFromBuffer() || (navigator.onLine && !attempt.recovered && !attempt.retry)) {
+      recoverInterruptedPlayback();
+    } else {
+      showPlaybackError({ name: 'TimeoutError' });
+    }
+  }, 15000);
+}
+
+function resumeMediaConnection() {
+  if (!mediaAttempt || !navigator.onLine || document.hidden || overlay.classList.contains('hidden')) return;
+  if (mediaAttempt.needsConnection) return retryPlayback(mediaAttempt.playRequested);
+  if (captionTrack?.dataset.failed) {
+    clearCaptions();
+    loadCaptions();
+  }
+  if (!video.ended && (video.seeking || (mediaAttempt.playRequested && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA))) {
+    monitorPlayback();
+  }
+}
+
 function updatePlayerUI() {
+  clearSeekFeedback();
   stopAmbilight();
   clearTimeout(pipCheck);
   clearEpisodeShortcut();
   resetAutoplay();
   renderSyncStatus();
   $('player-error').classList.add('hidden');
-  settingsMenu.classList.add('hidden');
+  closePlayerSettings();
   bufferEl.style.width = '0%';
   updateProgressSections(0);
   setProgressUI(0);
@@ -1227,12 +1446,12 @@ function updatePlayerUI() {
 }
 
 function closePlayer(navigate = true) {
+  clearSeekFeedback();
+  stopMonitoringPlayback();
   clearEpisodeShortcut();
   resetAutoplay();
   if (overlay.classList.contains('hidden')) return;
-  app.inert = false;
-  document.querySelector('.nav').inert = false;
-  settingsMenu.classList.add('hidden');
+  closePlayerSettings();
   hideLoading();
   clearScrubPreviews();
   closeEpisodePicker();
@@ -1245,6 +1464,7 @@ function closePlayer(navigate = true) {
   clearTouchGesture();
   setPlayerInfoVisible(false);
   overlay.classList.add('hidden');
+  updateBackgroundAccess();
   stopAmbilight();
   clearTimeout(pipCheck);
   document.body.appendChild($('sync-notices'));
@@ -1265,7 +1485,7 @@ function closePlayer(navigate = true) {
   const previous = state.prevHash;
   state.prevHash = null;
   if (navigate && location.hash.startsWith('#/watch/')) {
-    if (previous) history.back();
+    if (previous || history.state?.fromLibrary) history.back();
     else {
       history.replaceState(null, '', '#/');
       router();
@@ -1624,19 +1844,16 @@ function renderHistory() {
 }
 
 function openHistory() {
-  $('profile-menu').classList.add('hidden');
+  setProfileMenu(false);
   $('btn-profile').focus({ preventScroll: true });
   presentDialog(historyModal);
   renderHistory();
-  historyModal.querySelector('.modal-card').scrollTop = 0;
   $('history-close').focus({ preventScroll: true });
-  app.inert = document.querySelector('.nav').inert = true;
   syncProgressFromDB();
 }
 
 function closeHistory() {
   if (historyModal.classList.contains('hidden')) return;
-  app.inert = document.querySelector('.nav').inert = false;
   dismissDialog(historyModal);
   $('history-days').replaceChildren();
 }
@@ -1715,20 +1932,17 @@ function syncPreferenceControls() {
 
 function openSettings() {
   const profile = $('btn-profile');
-  $('profile-menu')?.classList.add('hidden');
+  setProfileMenu(false);
   (profile || $('open-settings'))?.focus({ preventScroll: true });
   syncPreferenceControls();
   updateSettingsAccount();
   presentDialog(settingsModal);
   syncCaptionSettings();
-  settingsModal.querySelector('.preferences-panel').scrollTop = 0;
   $('settings-close').focus({ preventScroll: true });
-  app.inert = document.querySelector('.nav').inert = true;
 }
 
 function closeSettings() {
   if (settingsModal.classList.contains('hidden')) return;
-  app.inert = document.querySelector('.nav').inert = false;
   dismissDialog(settingsModal);
   if (document.activeElement === document.body || settingsModal.contains(document.activeElement)) {
     ($('btn-profile') || $('open-settings'))?.focus({ preventScroll: true });
@@ -1814,23 +2028,31 @@ function updateProfileAvatar() {
 }
 
 function renderNav() {
-  const links = document.getElementById('nav-links');
-  links.innerHTML = (location.hash === '#/' || location.hash === '') 
-    ? `<button class="nav-btn" onclick="openSyncModal()">Sync with One Piece/AniList</button>`
-    : `<a class="nav-btn" href="#/">Home</a><button class="nav-btn" onclick="openSyncModal()">Sync with One Piece/AniList</button>`;
-  
+  const home = !location.hash || location.hash === '#/';
+  document.querySelector('.nav-home').classList.toggle('hidden', home);
+  document.querySelector('.brand-home').classList.toggle('back', !home);
   const authDiv = document.getElementById('nav-auth');
+  // A token refresh must not close a menu or detach its focused item.
+  const account = currentUser?.id || 'guest';
+  if (authDiv.dataset.account === account) {
+    if (currentUser) authDiv.querySelector('.profile-email').textContent = currentUser.email || '';
+    if (state.anilistAvatar && !$('profile-avatar')?.querySelector('img')) updateProfileAvatar();
+    updateSettingsAccount();
+    renderSyncStatus();
+    return;
+  }
+  authDiv.dataset.account = account;
   if (currentUser) {
     authDiv.innerHTML = `
       <div id="profile-dropdown-wrap">
-        <button class="nav-btn" id="btn-profile">
+        <button class="nav-btn" id="btn-profile" aria-label="Profile" aria-expanded="false" aria-controls="profile-menu">
           <span id="profile-avatar" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="currentColor">
               <circle cx="12" cy="9" r="4"/>
               <path d="M3 23a9 9 0 0 1 18 0v1H3z"/>
             </svg>
           </span>
-          Profile
+          <span class="nav-detail">Profile</span>
         </button>
         <div class="profile-menu hidden" id="profile-menu">
           <div class="profile-menu-header">
@@ -1850,27 +2072,117 @@ function renderNav() {
     $('open-history').addEventListener('click', openHistory);
     document.getElementById('btn-profile').addEventListener('click', (e) => {
       e.stopPropagation();
-      document.getElementById('profile-menu').classList.toggle('hidden');
+      setProfileMenu($('profile-menu').classList.contains('hidden'));
     });
   } else {
-    authDiv.innerHTML = `<button class="nav-btn" id="open-settings" aria-haspopup="dialog" aria-controls="settings-modal">Settings</button><button class="nav-btn" onclick="openAuthModal()">Sign In</button>`;
+    authDiv.replaceChildren($('guest-actions').content.cloneNode(true));
+    $('btn-auth-signin').addEventListener('click', () => openAuthModal());
   }
   $('open-settings').addEventListener('click', openSettings);
   updateSettingsAccount();
   renderSyncStatus();
 }
 
+function setProfileMenu(open) {
+  $('profile-menu')?.classList.toggle('hidden', !open);
+  $('btn-profile')?.setAttribute('aria-expanded', String(open));
+}
 document.addEventListener('click', (e) => {
   const menu = document.getElementById('profile-menu');
   if (menu && !menu.classList.contains('hidden') &&
       (!e.target.closest('#profile-dropdown-wrap') || e.target.closest('.profile-menu-item'))) {
-    menu.classList.add('hidden');
+    setProfileMenu(false);
   }
 });
 
 /* ============ Router ============ */
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+
+// Store state per history entry, including an anchor so a new Continue Watching
+// row or a different number of columns doesn't push the current card off screen.
+function libraryPosition() {
+  const route = location.hash || '#/';
+  if (app.dataset.route !== route) return null;
+  const top = document.querySelector('.nav').getBoundingClientRect().bottom;
+  let first;
+  if (window.scrollY > 0) {
+    for (const card of app.querySelectorAll('.arc-card, .ep-card')) {
+      const rect = card.getBoundingClientRect();
+      if (!rect.height || rect.bottom <= top) continue;
+      if (rect.top >= window.innerHeight) break;
+      // Prefer the row the viewer can read over a sliver of the previous one.
+      first ??= card;
+      if (rect.top + rect.height / 2 >= top) { first = card; break; }
+    }
+  }
+  return {
+    route, y: window.scrollY, left: app.querySelector('.cw-strip')?.scrollLeft || 0,
+    query: $('arc-search')?.value, filter: app.querySelector('.filter-btn.active')?.dataset.lang,
+    card: first && (first.dataset.ep || first.hash), offset: first && first.getBoundingClientRect().top - top
+  };
+}
+
+function rememberLibrary() {
+  const library = libraryPosition();
+  if (library) history.replaceState({ ...history.state, library }, '');
+}
+
+function restorePosition(position) {
+  const strip = app.querySelector('.cw-strip');
+  if (strip) strip.scrollLeft = position?.left || 0;
+  let y = position?.y || 0;
+  if (position?.card) {
+    const card = [...app.querySelectorAll('.arc-card, .ep-card')]
+      .find(node => (node.dataset.ep || node.hash) === position.card);
+    if (card?.getClientRects().length) {
+      y = window.scrollY + card.getBoundingClientRect().top -
+          document.querySelector('.nav').getBoundingClientRect().bottom - position.offset;
+    }
+  }
+  if (Math.abs(y - window.scrollY) > 0.5) window.scrollTo(0, Math.max(0, y));
+  // A change from two columns to three puts the anchor in a different column.
+  // A scroll event caused by restoration must not pick a different card.
+  lastPosition = position?.card ? { ...position, y: window.scrollY } : null;
+}
+
+// Keep the first visible card in place when the phone rotates. Debounce
+// measurements so scrolling a long arc never forces layout on every frame.
+let lastPosition, scrollTimer;
+let layoutWidth = window.innerWidth;
+window.addEventListener('scroll', () => {
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(() => {
+    if (lastPosition?.y === window.scrollY || $('offline-screen') || !overlay.classList.contains('hidden')) return;
+    lastPosition = libraryPosition();
+  }, 120);
+}, { passive: true });
+window.addEventListener('resize', () => {
+  updateColumns();
+  if (layoutWidth === window.innerWidth) return;
+  layoutWidth = window.innerWidth;
+  if (lastPosition?.card && lastPosition.route === (location.hash || '#/') && !$('offline-screen')) {
+    restorePosition(lastPosition);
+  }
+});
+
+document.addEventListener('click', e => {
+  const link = e.target.closest('.arc-card, .brand-home, .nav-home, .history-entry');
+  if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (link.hash === '#/' && history.state?.fromHome) {
+    e.preventDefault();
+    history.back();
+  } else if (link.matches('.arc-card, .history-entry')) {
+    e.preventDefault();
+    rememberLibrary();
+    history.pushState({ fromHome: app.dataset.route === '#/', fromLibrary: link.hash.startsWith('#/watch/') }, '', link.hash);
+    router();
+  }
+});
+
+let routePending = false;
 function router() {
-  if (!navigator.onLine) {
+  routePending = !navigator.onLine;
+  if (routePending) {
     closePlayer(false);
     showOfflineScreen();
     return;
@@ -1878,6 +2190,8 @@ function router() {
   if (!state.data || !bootReady) return;
   closeHistory();
   closeSettings();
+  if (!$('sync-modal').classList.contains('hidden')) closeSyncModal();
+  setProfileMenu(false);
   const h = location.hash;
   // Keep old bookmarks usable without leaving a settings route in history.
   if (h === '#/settings') history.replaceState(null, '', '#/');
@@ -1887,6 +2201,7 @@ function router() {
     const lang = catalogAudio(season, number, requestedLang);
     const arc = state.data.arcs.find(a => a.season === Number(season));
     if (arc?.availability === 'checking') {
+      prioritizeProbe(arc);
       arc.probe.then(() => { if (location.hash === h) router(); });
       return;
     }
@@ -1908,10 +2223,13 @@ function router() {
   }
   closePlayer(false);
   closeModal();
-  if (h.startsWith('#/arc/')) renderArc(h.split('/')[2]);
-  else renderHome();
+  lastPosition = null;
+  clearTimeout(scrollTimer);
+  const position = history.state?.library?.route === (h || '#/') ? history.state.library : null;
+  if (h.startsWith('#/arc/')) renderArc(h.split('/')[2], position?.filter);
+  else renderHome(position?.query ?? '');
   renderNav();
-  window.scrollTo(0, 0);
+  restorePosition(position);
   if (h === '#/settings') openSettings();
 }
 window.addEventListener('hashchange', router);
@@ -1922,20 +2240,33 @@ const topbar = document.querySelector('.player-topbar');
 
 // Measure the space above the contained picture.
 function layoutPlayerHeader() {
+  if (overlay.classList.contains('hidden')) return;
   const height = video.videoWidth ? video.clientWidth * video.videoHeight / video.videoWidth : 0;
   const space = height ? video.offsetTop + Math.max(0, (video.clientHeight - height) / 2) : 0;
   overlay.classList.toggle('roomy-header', space >= 190);
   overlay.style.setProperty('--picture-top', Math.floor(space) + 'px');
+  // Account for wrapping, the home indicator, and both control layouts.
+  overlay.style.setProperty('--topbar-height', topbar.offsetHeight + 'px');
+  overlay.style.setProperty('--controls-height', controls.offsetHeight + 'px');
+  if (!episodeMenu.classList.contains('hidden')) {
+    const selected = episodeList.querySelector('[aria-expanded="true"]') ||
+      episodeList.querySelector('[aria-current]');
+    selected?.scrollIntoView({ block: 'nearest' });
+  }
 }
 video.addEventListener('resize', layoutPlayerHeader);
 video.addEventListener('loadedmetadata', layoutPlayerHeader);
 video.addEventListener('emptied', layoutPlayerHeader);
-if (window.ResizeObserver) new ResizeObserver(layoutPlayerHeader).observe(video);
+if (window.ResizeObserver) {
+  const observer = new ResizeObserver(layoutPlayerHeader);
+  for (const element of [video, topbar, controls]) observer.observe(element);
+}
 else window.addEventListener('resize', layoutPlayerHeader);
 
 let idleTimer = null;
 let playerClickTimer = null;
 let seeking = false;
+let scrubPointer;
 const CONTROLS_IDLE_MS = 1800;
 let holdSource = null;
 let holdTimer;
@@ -1943,7 +2274,7 @@ let boosting = false;
 let suppressHoldClick = false;
 
 function startSpeedHold(source) {
-  if (holdSource !== null) return;
+  if (holdSource !== null || seeking) return;
   holdSource = source;
   holdTimer = setTimeout(() => {
     if (video.paused) return;
@@ -1972,7 +2303,7 @@ function showControls() {
 overlay.addEventListener('focusin', showControls);
 function resetIdleTimer() {
   clearTimeout(idleTimer);
-  if (video.paused || video.ended || !$('player-error').classList.contains('hidden') ||
+  if (video.paused || video.ended || seeking || !$('player-error').classList.contains('hidden') ||
       tooltipEl.classList.contains('visible') ||
       !overviewPanel.classList.contains('hidden') || !episodeMenu.classList.contains('hidden') || !settingsMenu.classList.contains('hidden')) return;
   idleTimer = setTimeout(() => {
@@ -1983,6 +2314,25 @@ let touchStart = null;
 let lastTap = null;
 let tapTimer;
 let lastPointerType;
+let seekFeedbackTimer;
+function clearSeekFeedback() {
+  clearTimeout(seekFeedbackTimer);
+  $('seek-feedback').textContent = '';
+}
+function skipSeconds(seconds, feedback = false) {
+  if (!Number.isFinite(video.duration) || !video.duration) return;
+  const before = video.currentTime;
+  const target = Math.max(0, Math.min(video.duration, before + seconds));
+  video.currentTime = target;
+  updateProgressUI();
+  if (!feedback) return;
+  const badge = $('seek-feedback');
+  badge.dataset.side = seconds > 0 ? 'right' : 'left';
+  const change = Math.round(Math.abs(target - before));
+  badge.textContent = change ? (seconds > 0 ? '+' : '−') + change + 's' : fmt(target);
+  clearTimeout(seekFeedbackTimer);
+  seekFeedbackTimer = setTimeout(clearSeekFeedback, 650);
+}
 function clearTouchGesture() {
   clearTimeout(tapTimer);
   lastTap = null;
@@ -1994,9 +2344,7 @@ function handleTouchTap(event) {
   if (lastTap && lastTap.side === side && event.timeStamp - lastTap.time <= 300 &&
       Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) <= 60) {
     clearTouchGesture();
-    if (Number.isFinite(video.duration)) {
-      video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + side * 10));
-    }
+    skipSeconds(side * 10, true);
     resetIdleTimer();
     return;
   }
@@ -2005,11 +2353,6 @@ function handleTouchTap(event) {
   tapTimer = setTimeout(() => {
     lastTap = null;
     if (holdSource !== null) return;
-    if (!settingsMenu.classList.contains('hidden')) {
-      settingsMenu.classList.add('hidden');
-      showControls();
-      return;
-    }
     if (video.paused || video.ended || overlay.classList.contains('controls-hidden')) showControls();
     else overlay.classList.add('controls-hidden');
   }, 300);
@@ -2024,16 +2367,32 @@ overlay.addEventListener('pointerleave', event => {
 function cancelPlayerGesture() {
   endSpeedHold();
   clearTouchGesture();
+  clearTimeout(playerClickTimer);
+  if (seeking) cancelScrub();
 }
 window.addEventListener('blur', cancelPlayerGesture);
+window.screen.orientation?.addEventListener('change', cancelPlayerGesture);
+overlay.addEventListener('pointerdown', event => {
+  if (!event.target.matches('video, .player-clicklayer')) clearTouchGesture();
+}, true);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) cancelPlayerGesture();
 });
 for (const surface of [video, $('player-clicklayer')]) {
   surface.addEventListener('pointerdown', (event) => {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (!event.isPrimary || event.button !== 0 || seeking) return;
     lastPointerType = event.pointerType;
     suppressHoldClick = false;
+    // A dismissal tap must not start a hold, pause playback, or count as a seek.
+    if (!settingsMenu.classList.contains('hidden') || !overviewPanel.classList.contains('hidden')) {
+      suppressHoldClick = true;
+      cancelPlayerGesture();
+      closePlayerSettings();
+      hideOverview();
+      showControls();
+      event.preventDefault();
+      return;
+    }
     if (event.pointerType === 'touch') {
       event.preventDefault();
       clearTimeout(idleTimer);
@@ -2050,6 +2409,7 @@ for (const surface of [video, $('player-clicklayer')]) {
     }
   });
   surface.addEventListener('pointerup', event => {
+    if (event.isPrimary === false) return;
     const tapped = touchStart?.id === event.pointerId && !suppressHoldClick;
     if (holdSource === event.pointerId) endSpeedHold();
     touchStart = null;
@@ -2092,8 +2452,8 @@ $('player-back').addEventListener('click', () => closePlayer());
 $('btn-play').addEventListener('click', togglePlay);
 $('btn-prev').addEventListener('click', () => playIndex(state.index - 1));
 $('btn-next').addEventListener('click', () => playIndex(state.index + 1, { advance: true }));
-$('btn-back10').addEventListener('click', () => video.currentTime = Math.max(0, video.currentTime - 10));
-$('btn-fwd10').addEventListener('click', () => video.currentTime = Math.min(video.duration || 0, video.currentTime + 10));
+$('btn-back10').addEventListener('click', () => skipSeconds(-10));
+$('btn-fwd10').addEventListener('click', () => skipSeconds(10));
 $('btn-skip-intro').addEventListener('click', () => {
   const skipTarget = updateSkipButton();
   if (skipTarget === null) return;
@@ -2101,6 +2461,16 @@ $('btn-skip-intro').addEventListener('click', () => {
   updateSkipButton();
 });
 let lastAudibleVolume = 1;
+let observedVolume = video.volume;
+function applySavedVolume() {
+  const saved = Number(readSetting(VOL_KEY) ?? 1);
+  // iOS may ignore the volume setter. A later mute event must not replace
+  // the desktop's saved volume with the device's read-only value.
+  try { video.volume = saved >= 0 && saved <= 1 ? saved : 1; } catch {}
+  observedVolume = video.volume;
+  video.muted = readSetting('onepace.muted') === 'on';
+  syncVolumeUI();
+}
 $('btn-volume').addEventListener('click', () => {
   if (!video.volume) {
     video.volume = lastAudibleVolume;
@@ -2115,18 +2485,34 @@ $('volume').addEventListener('input', () => {
 });
 video.addEventListener('volumechange', () => {
   syncVolumeUI();
-  if (video.volume !== Number(readSetting(VOL_KEY) ?? 1)) writeSetting(VOL_KEY, String(video.volume));
+  if (video.volume !== observedVolume) {
+    observedVolume = video.volume;
+    writeSetting(VOL_KEY, String(video.volume));
+  }
   if (video.muted !== (readSetting('onepace.muted') === 'on')) writeSetting('onepace.muted', video.muted ? 'on' : 'off');
 });
-$('btn-full').addEventListener('click', () => {
+$('btn-full').addEventListener('click', async () => {
+  const attempt = mediaAttempt;
+  if (!attempt) return;
   if (document.fullscreenElement || document.webkitFullscreenElement) {
-    if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
-    else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-  } else {
-    if (overlay.requestFullscreen) overlay.requestFullscreen().catch(() => {});
-    else if (overlay.webkitRequestFullscreen) overlay.webkitRequestFullscreen();
-    else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iOS Safari fallback
+    try {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else document.webkitExitFullscreen();
+    } catch { showToast('Couldn’t exit fullscreen. Use the browser’s fullscreen control.'); }
+    return;
   }
+  // Preserve the custom controls where element fullscreen works. On iPhone
+  // the methods can exist even though only native video fullscreen is enabled.
+  const request = document.fullscreenEnabled !== false && overlay.requestFullscreen ||
+    document.webkitFullscreenEnabled !== false && overlay.webkitRequestFullscreen;
+  if (request) {
+    try { await request.call(overlay); return; } catch { /* Fall through to native video. */ }
+  }
+  if (attempt !== mediaAttempt || document.fullscreenElement || document.webkitFullscreenElement) return;
+  if (video.webkitEnterFullscreen) {
+    try { video.webkitEnterFullscreen(); return; } catch { /* Show a useful fallback below. */ }
+  }
+  showToast(video.readyState < 1 ? 'Try fullscreen once the video loads.' : 'Fullscreen is unavailable. Try rotating your device.');
 });
 // Both single-audio files use the original episode's watch history, previews
 // and timeline. Only the playback URL and caption track change.
@@ -2143,11 +2529,11 @@ function selectAudio(lang) {
   setAudioURL(url, attempt.episode, lang);
   // Byte offsets are specific to each MP4. Never reuse the other file's ranges.
   clearVideoBuffer();
-  const play = attempt.resumeAudio ?? !video.paused;
-  state.startAt = state.startAt ?? video.currentTime;
+  const play = attempt.resumeAudio ?? attempt.playRequested;
+  state.startAt = retryPosition();
   previousIntroTime = state.startAt;
   if (replay) replay.position = null;
-  mediaAttempt = { ...attempt, url: url.href, resumeAudio: play, audio: lang };
+  mediaAttempt = { ...attempt, url: url.href, resumeAudio: play, audio: lang, needsConnection: false, recovered: false };
   audioSelector.value = lang;
   clearCaptions();
   loadPlayerSource(play);
@@ -2275,7 +2661,7 @@ function showPlayerInfo(ep, lang) {
   const e = arc.episodes.find(x => x.ep === Number(ep) && x.lang === lang);
   if (!e) return;
   if (!playerInfo.classList.contains('showing')) piWasPlaying = !video.paused;
-  settingsMenu.classList.add('hidden');
+  closePlayerSettings();
   video.pause();
   renderPlayerInfo($('pi-body'), e);
   setPlayerInfoVisible(true);
@@ -2327,7 +2713,7 @@ const overviewButton = $('player-overview');
 const overviewPanel = $('overview-panel');
 function showOverview() {
   const episode = state.playlist[state.index];
-  if (!episode || !overviewPanel.classList.contains('hidden') ||
+  if (!episode || !overviewPanel.classList.contains('hidden') || !settingsMenu.classList.contains('hidden') ||
       !episodeMenu.classList.contains('hidden') || playerInfo.classList.contains('showing')) return;
   renderPlayerInfo($('overview-body'), episode);
   overviewPanel.classList.remove('hidden');
@@ -2662,12 +3048,14 @@ function applyCaptionStyle() {
   const edge = $('caption-alignment').value === 'top' ? 'top' : 'bottom';
   const opacity = $('caption-opacity').valueAsNumber;
   const height = $('caption-height').valueAsNumber;
+  $('caption-frame').dataset.edge = edge;
+  $('caption-frame').style.setProperty('--caption-inset', captionInset(height) + '%');
   // A real stroke follows the glyphs at any preview scale. Native WebVTT
   // cues support text-shadow, so build contrast there with zero offset.
   const stroke = outline ? 0.12 : 0;
   const shadow = outline ? Array(5).fill(`0 0 ${stroke}em black`).join(', ') : 'none';
   const shared = `color: ${color}; background-color: rgba(0,0,0,${opacity / 100});`;
-  const fontSize = `calc(max(14px, min(5vh, 2.8125vw)) * ${scale})`;
+  const fontSize = `calc(max(17.5px, min(5dvh, 2.8125vw)) * ${scale})`;
   captionStyle.textContent = `
     #video::cue { ${shared} text-shadow: ${shadow}; font-size: ${fontSize}; }
     #player-captions { ${edge}: ${captionInset(height)}%; font-size: ${fontSize}; }
@@ -2745,14 +3133,17 @@ function loadCaptions() {
   $('caption-status').textContent = 'Loading…';
   track.addEventListener('load', () => {
     if (track !== captionTrack) return;
+    delete track.dataset.failed;
     positionCaptionCues();
     updateCaptionMode();
     $('caption-status').textContent = source;
   });
-  track.addEventListener('error', () => {
+  function captionFailed() {
     if (track !== captionTrack) return;
-    $('caption-status').textContent = 'Unavailable for this episode';
-  });
+    track.dataset.failed = 'true';
+    $('caption-status').textContent = navigator.onLine ? 'Unavailable for this episode' : 'Offline · Waiting to retry';
+  }
+  track.addEventListener('error', captionFailed);
   const subtitleUrl = new URL('/subtitles' + url.pathname.replace(/\.mp4$/i, translated ? '.ja.en.vtt' : '.en.vtt'), url).href;
   if (video.hasAttribute('crossorigin')) {
     track.src = subtitleUrl;
@@ -2762,9 +3153,7 @@ function loadCaptions() {
       if (!response.ok) throw new Error('Subtitle request failed');
       const text = await response.text();
       if (track === captionTrack) track.src = URL.createObjectURL(new Blob([text], { type: 'text/vtt' }));
-    }).catch(() => {
-      if (track === captionTrack) $('caption-status').textContent = 'Unavailable for this episode';
-    });
+    }).catch(captionFailed);
   }
   track.addEventListener('cuechange', renderActiveCaptions);
   video.append(track);
@@ -2780,6 +3169,9 @@ captionToggle.addEventListener('change', () => {
 
 // Keep the forward ranges in this player only. The service worker can serve
 // them to native video seeks without replacing the source or resetting playback.
+// Access itself can be denied in storage-restricted browser contexts.
+let playerWorkers;
+try { playerWorkers = navigator.serviceWorker; } catch { /* Streaming still works. */ }
 const bufferButton = $('buffer-video');
 let videoBuffer = null;
 
@@ -2788,7 +3180,8 @@ let videoBuffer = null;
 let workerRegistration;
 function registerPlayerWorker() {
   if (!workerRegistration) {
-    workerRegistration = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    workerRegistration = Promise.resolve().then(() =>
+      playerWorkers.register('sw.js', { updateViaCache: 'none' }))
       .catch(error => {
         console.warn('Service worker registration failed', error);
         return null;
@@ -2801,7 +3194,7 @@ function registerPlayerWorker() {
 // An active registration alone cannot serve this tab's video requests.
 // Wait for control, bounded in case installation is blocked or never finishes.
 function connectBufferWorker(signal) {
-  const workers = navigator.serviceWorker;
+  const workers = playerWorkers;
   return new Promise(resolve => {
     function finish() {
       clearTimeout(timeout);
@@ -2826,11 +3219,13 @@ function connectBufferWorker(signal) {
 
 // Ordinary playback should use the browser's native HTTP range handling.
 function syncBufferRouting() {
-  navigator.serviceWorker?.controller?.postMessage({
-    type: 'video-buffering', enabled: Boolean(videoBuffer)
-  });
+  try {
+    playerWorkers?.controller?.postMessage({
+      type: 'video-buffering', enabled: Boolean(videoBuffer)
+    });
+  } catch { /* A replacing worker will receive the mode on controllerchange. */ }
 }
-navigator.serviceWorker?.addEventListener('controllerchange', syncBufferRouting);
+playerWorkers?.addEventListener('controllerchange', syncBufferRouting);
 
 function clearVideoBuffer() {
   if (videoBuffer) {
@@ -2872,7 +3267,7 @@ function bufferedVideoRange(buffer, { start, end, full }) {
   return null;
 }
 
-navigator.serviceWorker?.addEventListener('message', event => {
+playerWorkers?.addEventListener('message', event => {
   const { type, url } = event.data || {};
   if (type !== 'video-range' || !event.ports[0]) return;
   const buffer = videoBuffer;
@@ -3045,7 +3440,7 @@ function canRecoverFromBuffer() {
   const buffer = videoBuffer;
   return buffer && buffer.next === buffer.size && buffer.size > 0 &&
     (buffer.start === 0 || retryPosition() >= buffer.time) &&
-    navigator.serviceWorker?.controller && savedPlaybackStart && !video.paused &&
+    playerWorkers?.controller && savedPlaybackStart && !video.paused &&
     !video.ended && !mediaAttempt.recovered && playingEpisode(state.playlist[state.index]);
 }
 
@@ -3059,7 +3454,7 @@ function nativeBufferEnd(time) {
 async function fillVideoBuffer(buffer) {
   const { signal } = buffer.controller;
   buffer.paused = false;
-  if (!navigator.serviceWorker.controller) {
+  if (!playerWorkers.controller) {
     $('buffer-label').textContent = 'Connecting… (Cancel)';
     const connected = await connectBufferWorker(signal);
     if (signal.aborted) return;
@@ -3132,7 +3527,7 @@ bufferButton.addEventListener('click', () => {
   if (videoBuffer?.paused) return fillVideoBuffer(videoBuffer);
   if (videoBuffer) return clearVideoBuffer();
   if (!mediaAttempt) return;
-  if (!navigator.serviceWorker) {
+  if (!playerWorkers) {
     showToast('Buffer Video needs service workers. Try a regular browser window with site data enabled.');
     return;
   }
@@ -3149,28 +3544,43 @@ window.addEventListener('online', () => {
 const settingsWrap = $('settings-wrap');
 const settingsMenu = $('settings-menu');
 const settingsRoot = $('settings-root');
+function closePlayerSettings() {
+  settingsMenu.classList.add('hidden');
+  $('btn-settings').setAttribute('aria-expanded', 'false');
+}
 function showSettingsPanel(name) {
   settingsMenu.querySelectorAll('.settings-sub').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== name));
   settingsRoot.classList.toggle('hidden', Boolean(name));
   settingsMenu.scrollTop = 0;
 }
 settingsMenu.querySelectorAll('.settings-item[data-sub]').forEach(item => {
-  item.addEventListener('click', () => showSettingsPanel(item.dataset.sub));
+  item.addEventListener('click', event => {
+    showSettingsPanel(item.dataset.sub);
+    if (!event.detail) settingsMenu.querySelector('.settings-sub:not(.hidden) .settings-back')?.focus({ preventScroll: true });
+  });
 });
 settingsMenu.querySelectorAll('.settings-back').forEach(btn => {
-  btn.addEventListener('click', () => showSettingsPanel());
+  btn.addEventListener('click', event => {
+    const panel = btn.closest('.settings-sub').dataset.panel;
+    showSettingsPanel();
+    if (!event.detail) settingsRoot.querySelector('[data-sub="' + panel + '"]')?.focus({ preventScroll: true });
+  });
 });
 $('btn-settings').addEventListener('click', (e) => {
   cancelAutoplay();
   closeEpisodePicker();
   e.stopPropagation();
-  if (settingsMenu.classList.contains('hidden')) showSettingsPanel();
-  settingsMenu.classList.toggle('hidden');
+  hideOverview();
+  if (settingsMenu.classList.contains('hidden')) {
+    settingsMenu.classList.remove('hidden');
+    $('btn-settings').setAttribute('aria-expanded', 'true');
+    showSettingsPanel();
+  } else closePlayerSettings();
   showControls();
 });
 document.addEventListener('click', (e) => {
   if (!settingsMenu.classList.contains('hidden') && !settingsWrap.contains(e.target)) {
-    settingsMenu.classList.add('hidden');
+    closePlayerSettings();
     resetIdleTimer();
   }
 });
@@ -3298,6 +3708,7 @@ updateBoostUI();
 function syncVolumeUI() {
   if (video.volume > 0) lastAudibleVolume = video.volume;
   const muted = video.muted || video.volume === 0;
+  $('btn-volume').setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
   $('volume').value = video.muted ? 0 : video.volume;
   $('vol-icon-on').style.display = muted ? 'none' : 'block';
   $('vol-icon-mute').style.display = muted ? 'block' : 'none';
@@ -3327,13 +3738,16 @@ function updateProgressSections(duration) {
   mark($('progress-intro'), episode?.intro?.start, episode?.intro?.end);
   mark($('progress-outro'), episode?.outroStart, duration);
 }
-video.addEventListener('durationchange', () => updateProgressSections(video.duration));
+video.addEventListener('durationchange', () => {
+  updateProgressSections(video.duration);
+  updateProgressUI();
+});
 
 let scrubPreviews;
 
 // The generator mirrors each video key under previews/ and publishes the manifest last.
 function loadScrubPreviews(src, duration) {
-  const videoUrl = new URL(src);
+  const videoUrl = new URL(src, document.baseURI);
   const folder = new URL('/previews' + videoUrl.pathname.replace(/\.mp4$/i, '/'), videoUrl);
   const controller = new AbortController();
   const images = new Map();
@@ -3407,6 +3821,7 @@ function clearScrubPreviews() {
   scrubPreviews?.destroy();
   scrubPreviews = null;
   seeking = false;
+  scrubPointer = null;
   progress.classList.remove('dragging');
   thumbnailEl.classList.add('hidden');
   tooltipEl.classList.remove('visible');
@@ -3451,8 +3866,10 @@ function updateProgressUI() {
 }
 
 progress.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || seeking || !Number.isFinite(video.duration) || !video.duration) return;
+  if (e.isPrimary === false || e.button !== 0 || seeking || !Number.isFinite(video.duration) || !video.duration) return;
+  cancelPlayerGesture();
   seeking = true;
+  scrubPointer = e.pointerId;
   progress.classList.add('dragging');
   progress.setPointerCapture(e.pointerId);
   const frac = seekFromEvent(e.clientX);
@@ -3463,6 +3880,7 @@ progress.addEventListener('pointerdown', (e) => {
   e.preventDefault();
 });
 progress.addEventListener('pointermove', (e) => {
+  if (seeking ? e.pointerId !== scrubPointer : e.pointerType === 'touch') return;
   const frac = seekFromEvent(e.clientX);
   showScrubTooltip(frac);
   if (seeking) setProgressUI(frac);
@@ -3471,8 +3889,9 @@ progress.addEventListener('pointerleave', () => {
   if (!seeking) hideScrubTooltip();
 });
 progress.addEventListener('pointerup', (e) => {
-  if (!seeking) return;
+  if (!seeking || e.pointerId !== scrubPointer) return;
   seeking = false;
+  scrubPointer = null;
   progress.classList.remove('dragging');
   const frac = seekFromEvent(e.clientX);
   if (video.duration) video.currentTime = frac * video.duration;
@@ -3481,15 +3900,18 @@ progress.addEventListener('pointerup', (e) => {
   if (e.pointerType !== 'mouse' || !progress.matches(':hover')) hideScrubTooltip();
 });
 function cancelScrub() {
+  if (seeking && progress.hasPointerCapture?.(scrubPointer)) progress.releasePointerCapture(scrubPointer);
   seeking = false;
+  scrubPointer = null;
   updateProgressUI();
   progress.classList.remove('dragging');
   hideScrubTooltip();
 }
-progress.addEventListener('pointercancel', cancelScrub);
-progress.addEventListener('lostpointercapture', () => {
-  if (seeking) cancelScrub();
-});
+for (const type of ['pointercancel', 'lostpointercapture']) {
+  progress.addEventListener(type, e => {
+    if (seeking && e.pointerId === scrubPointer) cancelScrub();
+  });
+}
 
 let lastPlaybackSave = -Infinity;
 video.addEventListener('timeupdate', () => {
@@ -3522,6 +3944,10 @@ video.addEventListener('loadedmetadata', () => {
   delete mediaAttempt.resumeAudio;
   if (state.startAt > 0 && state.startAt < resumeBefore) video.currentTime = state.startAt;
   state.startAt = null;
+  updateProgressUI();
+  // A metadata seek can change the playhead before the first frame is ready.
+  // Watch the restored position, not the zero from immediately after load().
+  if (mediaAttempt.playRequested && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) monitorPlayback();
   video.playbackRate = boosting ? 2 : selectedSpeed;
   clearScrubPreviews();
   if (video.currentSrc && Number.isFinite(video.duration) && video.duration > 0) {
@@ -3533,6 +3959,8 @@ video.addEventListener('loadedmetadata', () => {
 });
 video.addEventListener('playing', () => {
   if (overlay.classList.contains('hidden') || video.paused) return;
+  stopMonitoringPlayback();
+  mediaAttempt.needsConnection = false;
   if (!boosting && video.playbackRate !== selectedSpeed) video.playbackRate = selectedSpeed;
   $('player-error').classList.add('hidden');
   hideLoading();
@@ -3546,8 +3974,15 @@ video.addEventListener('playing', () => {
     flushProgress();
   }
 });
-video.addEventListener('canplay', hideLoading);
+video.addEventListener('canplay', () => {
+  stopMonitoringPlayback();
+  hideLoading();
+});
+video.addEventListener('stalled', () => {
+  if (!stallTimer && !video.paused && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) monitorPlayback();
+});
 video.addEventListener('waiting', () => {
+  if (!stallTimer) monitorPlayback();
   clearTimeout(bufferingTimer);
   bufferingTimer = setTimeout(() => {
     if (video.paused || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
@@ -3566,15 +4001,20 @@ video.addEventListener('waiting', () => {
 });
 video.addEventListener('seeking', () => {
   if (replay) replay.position = null;
+  monitorPlayback();
   showLoading();
 });
 video.addEventListener('play', () => {
+  if (mediaAttempt) mediaAttempt.playRequested = true;
+  if (video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && !stallTimer) monitorPlayback();
   updateAutoplay();
   renderSyncStatus();
   $('btn-play').classList.add('is-paused');
+  $('btn-play').setAttribute('aria-label', 'Pause');
   showControls();
 });
 video.addEventListener('seeked', () => {
+  if (video.paused || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) stopMonitoringPlayback();
   previousIntroTime = video.currentTime;
   if (replay) replay.position = video.currentTime;
   hideLoading();
@@ -3586,6 +4026,11 @@ video.addEventListener('seeked', () => {
   checkEpisodeCompletion();
 });
 video.addEventListener('pause', () => {
+  if (mediaAttempt && video.paused && !video.error && !mediaAttempt.needsConnection) mediaAttempt.playRequested = false;
+  if (!video.seeking && (savedPlaybackStart || video.readyState > 0)) {
+    stopMonitoringPlayback();
+    hideLoading();
+  }
   trackReplay();
   endSpeedHold();
   showControls();
@@ -3593,6 +4038,7 @@ video.addEventListener('pause', () => {
   flushProgress();
   renderSyncStatus();
   $('btn-play').classList.remove('is-paused');
+  $('btn-play').setAttribute('aria-label', 'Play');
 });
 const autoplay = $('autoplay');
 const AUTOPLAY_SECONDS = 5;
@@ -3626,7 +4072,7 @@ function updateAutoplay() {
   if (seconds <= 0 || seeking || !canAutoplay()) return;
   $('autoplay-seconds').textContent = Math.ceil(seconds);
   if (!autoplay.classList.contains('hidden')) return;
-  settingsMenu.classList.add('hidden');
+  closePlayerSettings();
   const next = state.playlist[state.index + 1];
   const point = resumePoint(getCW(), state.currentArc.season, next);
   $('autoplay-title').textContent = `EP ${next.ep} · ${next.title || 'Untitled'}` +
@@ -3659,6 +4105,7 @@ video.addEventListener('ended', () => {
   flushProgress();
   checkEpisodeCompletion();
   $('btn-play').classList.remove('is-paused');
+  $('btn-play').setAttribute('aria-label', 'Play');
   showControls();
   if (state.index + 1 < state.playlist.length) {
     playUpcoming();
@@ -3675,6 +4122,7 @@ function updateFullscreen() {
   moveToastContainer();
   resetIdleTimer();
   const isFS = !!(document.fullscreenElement || document.webkitFullscreenElement);
+  $('btn-full').setAttribute('aria-label', isFS ? 'Exit fullscreen' : 'Fullscreen');
   const expandIcon = document.querySelector('#btn-full .ico:not(.ico-fullscreen-exit)');
   const collapseIcon = document.querySelector('#btn-full .ico-fullscreen-exit');
   if (expandIcon) expandIcon.style.display = isFS ? 'none' : '';
@@ -3733,11 +4181,12 @@ document.addEventListener('keydown', (e) => {
     if (!settingsModal.classList.contains('hidden')) return closeSettings();
     if (!$('sync-modal').classList.contains('hidden')) return closeSyncModal();
     if ($('profile-menu')?.classList.contains('hidden') === false) {
-      $('profile-menu').classList.add('hidden');
+      setProfileMenu(false);
+      $('btn-profile').focus({ preventScroll: true });
       return;
     }
     if (!settingsMenu.classList.contains('hidden')) {
-      settingsMenu.classList.add('hidden');
+      closePlayerSettings();
       $('btn-settings').focus();
       showControls();
       return;
@@ -3929,7 +4378,7 @@ let aniListQueue;
 let rejectedToken;
 let aniListRetryAt = 0;
 let aniListRetryTimer;
-let aniListLookup;
+let aniListLookup, syncSelection;
 let syncedAniListToken;
 let syncedAniListProgress = 0;
 const COMPLETION_THRESHOLD = 0.975;
@@ -4161,7 +4610,7 @@ function applySettings() {
       input[prop] = value;
       input.dispatchEvent(new Event('change'));
     };
-    state.gridCols = Number(readSetting('gridCols')) || null;
+    state.gridCols = savedColumns();
     state.separateWatched = get('separateWatched') !== 'off';
     applyAccent(get('accent'));
     for (const input of [...ambientRanges, ...captionInputs]) {
@@ -4181,9 +4630,8 @@ function applySettings() {
     setVolumeBoost(Number(get('boost')) || 1);
     updateBoostUI();
     if (boostGainValue !== 1 && !video.paused && navigator.userActivation?.isActive) ensureBoostGraph();
-    try { video.volume = Number(get('volume') ?? 1); } catch {}
-    video.muted = get('muted') === 'on';
-    syncVolumeUI();
+    applySavedVolume();
+    updateColumns();
     refreshContinueWatching();
   } finally {
     applyingSettings = false;
@@ -4240,7 +4688,7 @@ async function prepareWatchRoute() {
   if (currentUser) await Promise.all([syncProgressFromDB(), syncSettings()]);
 }
 
-if (navigator.serviceWorker) registerPlayerWorker();
+if (playerWorkers) registerPlayerWorker();
 async function startApp() {
   if (!navigator.onLine) return showOfflineScreen();
   if (starting) return;
@@ -4259,15 +4707,7 @@ async function startApp() {
     if (!navigator.onLine) return showOfflineScreen();
     bootReady = true;
     hideOfflineScreen();
-    try {
-      video.muted = readSetting('onepace.muted') === 'on';
-      const savedVol = readSetting(VOL_KEY);
-      if (savedVol !== null && Number(savedVol) >= 0 && Number(savedVol) <= 1) {
-        video.volume = Number(savedVol);
-        $('volume').value = savedVol;
-        syncVolumeUI();
-      }
-    } catch {}
+    applySavedVolume();
     
     router();
     if (restoreSettings) openSettings();
@@ -4424,10 +4864,26 @@ window.signOut = async function() {
 };
 
 let progressRead = 0;
+let readingProgress;
 async function syncProgressFromDB() {
   const userId = currentUser?.id;
   if (!userId || !supabaseClient || !state.data || !navigator.onLine) return;
-  const read = ++progressRead;
+  // Focus, pageshow and visibilitychange can all fire for the same resume.
+  // Let a new read supersede a hung connection or an invalidated snapshot.
+  if (readingProgress?.id === progressRead && Date.now() - readingProgress.started < 25000) {
+    return readingProgress.promise;
+  }
+  const read = { id: ++progressRead, started: Date.now() };
+  readingProgress = read;
+  try {
+    read.promise = readProgress(userId, read.id);
+    return await read.promise;
+  } finally {
+    if (readingProgress === read) readingProgress = null;
+  }
+}
+
+async function readProgress(userId, read) {
   const beforeRead = getCW();
   let rows;
   try {
@@ -4507,15 +4963,22 @@ async function syncProgressFromDB() {
   await flushProgress();
 }
 
-function refreshContinueWatching() {
+function refreshContinueWatching(availabilityChanged = false) {
   if (!state.data) return;
-  if (!location.hash || location.hash === '#/') renderHome();
-  else if (location.hash.startsWith('#/arc/')) {
-    const lang = document.querySelector('.filter-btn.active')?.dataset.lang;
-    const season = location.hash.split('/')[2];
-    renderArc(season);
-    if (lang && lang !== 'all') setLangFilter(season, lang);
+  const position = libraryPosition();
+  if (!position) return;
+  if (position.route === '#/') {
+    renderHome();
+  } else {
+    const arc = state.currentArc;
+    if (availabilityChanged) {
+      $('arc-availability').innerHTML = arcAvailability(arc);
+      setLangFilter(arc.season, position.filter || 'all');
+    }
+    refreshWatchControls(arc, watchedEpisodes());
+    if (!modal.classList.contains('hidden')) openEpisode(modalBody.dataset.ep, modalBody.dataset.lang, modalBody.dataset.audio);
   }
+  restorePosition(position);
 }
 
 setInterval(() => {
@@ -4527,18 +4990,31 @@ window.addEventListener('focus', () => {
   if (!document.hidden && overlay.classList.contains('hidden')) syncProgressFromDB();
 });
 window.addEventListener('offline', () => {
+  progressRead++;
   renderSyncStatus();
   // Already-buffered video can keep playing without a connection.
-  if (overlay.classList.contains('hidden')) showOfflineScreen();
+  if (overlay.classList.contains('hidden')) {
+    if (!$('offline-screen')) rememberLibrary();
+    showOfflineScreen();
+  } else if (mediaAttempt && !$('player-error').classList.contains('hidden')) {
+    mediaAttempt.needsConnection = true;
+  }
 });
 function reconnectApp() {
+  if (!navigator.onLine) return;
   syncSettings();
   if (!bootReady) return startApp();
+  resumeMediaConnection();
   if (checkingArcs) checkingArcs.then(checkArcAvailability);
   else checkArcAvailability();
   if ($('offline-screen')) {
     hideOfflineScreen();
-    router();
+    // Back from the player can return to the same DOM with a different
+    // active arc or new progress. Finish that navigation before taking taps.
+    if (!routePending && app.dataset.route === (location.hash || '#/')) {
+      updateColumns();
+      restorePosition(history.state?.library);
+    } else router();
   }
   aniListRetryAt = 0;
   resumeAniListSync();
@@ -4546,8 +5022,16 @@ function reconnectApp() {
   syncProgressFromDB();
 }
 window.addEventListener('online', reconnectApp);
+window.addEventListener('pageshow', event => {
+  if (event.persisted) {
+    if (navigator.onLine) reconnectApp();
+    else if (overlay.classList.contains('hidden')) showOfflineScreen();
+  }
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    stopMonitoringPlayback();
+    if (!$('offline-screen')) rememberLibrary();
     if (profileSettings?.pending.size) syncSettings();
     saveProgress();
     flushProgress();
@@ -4556,11 +5040,14 @@ document.addEventListener('visibilitychange', () => {
   } else if (navigator.onLine && $('offline-screen')) {
     reconnectApp();
   } else {
+    resumeMediaConnection();
     syncSettings();
     syncProgressFromDB();
   }
 });
 window.addEventListener('pagehide', () => {
+  stopMonitoringPlayback();
+  if (!$('offline-screen')) rememberLibrary();
   if (profileSettings?.pending.size) syncSettings();
   saveProgress();
   flushProgress();
@@ -4626,6 +5113,7 @@ function hideSplash() {
 
 /* ============ Sync Feature ============ */
 function cancelAniListLookup() {
+  syncSelection = null;
   aniListLookup?.abort();
   aniListLookup = null;
 }
@@ -4719,37 +5207,15 @@ function findSyncEpisode(fromAniList = false) {
     }
   }
 
-  let nextEp;
+  if (!fromAniList) $('sync-input').blur();
   if (match) {
     const bounds = animeRanges(match.ep.anime).map(([, end]) => end);
     const end = fromAniList ? getAniListEpisodeProgress(match.arc, match.ep) : Math.max(...bounds);
-    if (num >= end) {
-      const next = catalog[catalog.indexOf(match) + 1];
-      if (next?.ep.url) nextEp = next;
-    }
-  }
-
-  if (match) {
-    const highlightNext = fromAniList && Boolean(nextEp);
-    resultDiv.innerHTML = `
-      <div class="cw-card">
-        <div class="cw-thumb">
-          <img src="${esc(match.arc.poster)}" alt="">
-        </div>
-        <div class="cw-body">
-          <div class="cw-arc">${esc(match.arc.name)}</div>
-          <div class="cw-title">${esc(match.ep.title || 'Episode ' + match.ep.ep)}</div>
-          <div class="sync-coverage">Covers anime eps: ${esc(match.ep.anime)}</div>
-          <button class="btn ${highlightNext ? 'btn-secondary' : 'btn-primary'}" onclick="closeSyncModal(); playEpisode(${match.arc.season}, ${match.ep.ep}, '${match.ep.lang}', true)" ${match.ep.url ? '' : 'disabled'}>
-            ${match.ep.url ? `▶ Play Episode ${match.ep.ep}` : "Video unavailable"}
-          </button>
-          ${nextEp ? `
-          <button class="btn ${highlightNext ? 'btn-primary' : 'btn-secondary'}" onclick="closeSyncModal(); playEpisode(${nextEp.arc.season}, ${nextEp.ep.ep}, '${nextEp.ep.lang}', true)">
-            ▶ Play Next Episode (${nextEp.arc === match.arc ? '' : esc(nextEp.arc.name) + ' · '}${nextEp.ep.ep})
-          </button>` : ''}
-        </div>
-      </div>
-    `;
+    const next = num >= end ? catalog[catalog.indexOf(match) + 1] : null;
+    if (next && next.arc !== match.arc) prioritizeProbe(next.arc);
+    prioritizeProbe(match.arc);
+    syncSelection = { match, next, fromAniList };
+    renderSyncSelection();
   } else {
     const arc = state.data.arcs.find(a => animeRanges(a.anime).some(([start, end]) => num >= start && num <= end));
     if (arc) {
@@ -4762,4 +5228,33 @@ function findSyncEpisode(fromAniList = false) {
         <span style="color: var(--text);">Watch One Piece instead.</span>
       </div>`;
   }
+}
+
+// Probes can finish after a lookup. Keep the result current without making a
+// second AniList request, changing the user's input or hiding their status.
+function renderSyncSelection() {
+  const { match, next, fromAniList } = syncSelection;
+  const highlightNext = fromAniList && Boolean(next?.ep.url);
+  function playButton({ arc, ep }, label, primary) {
+    const style = primary ? 'btn-primary' : 'btn-secondary';
+    if (arc.availability === 'unknown') {
+      return `<button class="btn ${style}" onclick="retryAvailability(${arc.season})">Retry connection</button>`;
+    }
+    return `<button class="btn ${style}" onclick="closeSyncModal(); playEpisode(${arc.season}, ${ep.ep}, '${ep.lang}', true)" ${ep.url ? '' : 'disabled'}>
+      ${ep.url ? '▶ ' + label : availabilityLabel(arc) || 'Video unavailable'}
+    </button>`;
+  }
+  const showNext = next?.ep.url || (next && next.arc !== match.arc && ['checking', 'unknown'].includes(next.arc.availability));
+  const nextArc = next && next.arc !== match.arc ? esc(next.arc.name) + ' · ' : '';
+  $('sync-result').innerHTML = `
+    <div class="cw-card">
+      <div class="cw-thumb"><img src="${esc(match.arc.poster)}" alt=""></div>
+      <div class="cw-body">
+        <div class="cw-arc">${esc(match.arc.name)}</div>
+        <div class="cw-title">${esc(match.ep.title)}</div>
+        <div class="sync-coverage">Covers anime eps: ${esc(match.ep.anime)}</div>
+        ${playButton(match, 'Play Episode ' + match.ep.ep, !highlightNext)}
+        ${showNext ? playButton(next, `Play Next Episode (${nextArc}${next.ep.ep})`, highlightNext) : ''}
+      </div>
+    </div>`;
 }
