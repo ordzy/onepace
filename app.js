@@ -201,7 +201,9 @@ async function loadData() {
     return {
       ...arc, premiere, availability,
       episodes: arc.episodes.map(ep => ({
-        ...ep, title: ep.title || 'Episode ' + ep.ep, sourceUrl: ep.url,
+        // ep is the number in story order. Keep links and saved progress on
+        // the original ID when the catalog is renumbered (Wano 64–87).
+        ...ep, id: ep.id ?? ep.ep, title: ep.title || 'Episode ' + ep.ep, sourceUrl: ep.url,
         url: availability === 'available' ? ep.url : null
       }))
     };
@@ -346,13 +348,16 @@ function setCW(map) {
   renderSyncStatus(map);
 }
 function cwKey(arcSeason, ep, lang) { return `${arcSeason}:${ep}:${lang}`; }
+// The existing progress format calls the permanent episode ID "ep".
+function progressEpisode(item) {
+  return state.data.arcs.find(arc => arc.season === Number(item.season))
+    ?.episodes.find(ep => ep.id === Number(item.ep) && ep.lang === item.lang);
+}
 function isClearedProgress(item) {
   return item.time === 0 || (item.duration > 0 && item.time >= item.duration * COMPLETION_THRESHOLD);
 }
 function isInProgress(item) {
-  return item.time > 0 && !isClearedProgress(item) &&
-    state.data.arcs.find(arc => arc.season === Number(item.season))
-      ?.episodes.some(ep => ep.ep === Number(item.ep) && ep.lang === item.lang && ep.url);
+  return item.time > 0 && !isClearedProgress(item) && Boolean(progressEpisode(item)?.url);
 }
 // A separate, language-independent row survives removal of a resume point.
 // time acts as a boolean only in this namespace. Keep explicit unmarks so
@@ -477,7 +482,7 @@ function isUpNext(item) {
 
 function upNextItem(arc, ep, now) {
   return {
-    season: arc.season, ep: ep.ep, lang: ep.lang, title: ep.title, arcName: arc.name,
+    season: arc.season, ep: ep.id, lang: ep.lang, title: ep.title, arcName: arc.name,
     poster: arc.poster, time: 1, duration: null, pct: 0, lastWatched: now,
     pending: Boolean(currentUser)
   };
@@ -486,9 +491,9 @@ function upNextItem(arc, ep, now) {
 // Queue the next episode even if the player closes before metadata arrives.
 function queuePlayerAdvance(arc, ep, queuedFrom) {
   const watched = watchedEpisodes();
-  if (!ep.url || watched.has(`${arc.season}:${ep.ep}`)) return;
+  if (!ep.url || watched.has(`${arc.season}:${ep.id}`)) return;
   const map = getCW();
-  const key = cwKey(arc.season, ep.ep, ep.lang);
+  const key = cwKey(arc.season, ep.id, ep.lang);
   const point = resumePoint(map, arc.season, ep, watched);
   // Saving the outgoing episode and selecting the next can share a millisecond.
   const now = Math.max(Date.now(), ...Object.values(map).map(item => item.lastWatched + 1));
@@ -502,7 +507,7 @@ function queuePlayerAdvance(arc, ep, queuedFrom) {
   if (currentUser && writingProgress === currentUser.id) flushAfterAdvance = true;
 }
 
-function queueAfterCompletion(map, arc, number, ids, now) {
+function queueAfterCompletion(map, arc, completed, ids, now) {
   function promote(item) {
     item.suggestedAt = now;
     if (!currentUser) return;
@@ -523,38 +528,40 @@ function queueAfterCompletion(map, arc, number, ids, now) {
     if (active) return promote(active);
 
     const next = sortedEps(candidate, 'all').find(e =>
-      e.url && (candidate !== arc || e.ep > number) && unfinished(e.ep));
+      e.url && (candidate !== arc || e.ep > completed.ep) && unfinished(e.id));
     if (!next) {
-      if (candidate === arc && arc.episodes.some(e => e.ep > number && unfinished(e.ep))) return;
+      if (candidate === arc && arc.episodes.some(e => e.ep > completed.ep && unfinished(e.id))) return;
       continue;
     }
     // Keep a real position even when it is still in the intro.
-    const point = progress.find(item => item.ep === next.ep && !isUpNext(item));
+    const point = progress.find(item => item.ep === next.id && !isUpNext(item));
     if (point) return promote(point);
-    map[cwKey(season, next.ep, next.lang)] = {
-      ...upNextItem(candidate, next, now), queuedFrom: `${arc.season}:${number}`
+    map[cwKey(season, next.id, next.lang)] = {
+      ...upNextItem(candidate, next, now), queuedFrom: `${arc.season}:${completed.id}`
     };
     return;
   }
 }
 
 function markEpisode(arc, number, watched) {
-  const ids = setWatched(arc.season, number, watched);
+  const episode = arc.episodes.find(e => e.ep === number);
+  if (!episode) return;
+  const ids = setWatched(arc.season, episode.id, watched);
   const map = getCW();
   const now = Math.max(Date.now(), ...Object.values(map).map(item => item.lastWatched + 1));
   for (const [key, item] of Object.entries(map)) {
-    if (watched && item.season === arc.season && item.ep === number) {
+    if (watched && item.season === arc.season && item.ep === episode.id) {
       // Clear the old resume point for either language. The watched set
       // retains completion after the server confirms checkpoint removal.
       Object.assign(item, {time: item.duration || 0, pct: 100, lastWatched: now, pending: Boolean(currentUser)});
     } else if (item.queuedFrom && isUpNext(item) && (watched ? item.season === arc.season :
-        item.queuedFrom === `${arc.season}:${number}`)) {
+        item.queuedFrom === `${arc.season}:${episode.id}`)) {
       if (currentUser) Object.assign(item, {time: 0, lastWatched: now, pending: true});
       else delete map[key];
     }
   }
   if (watched && arc.episodes.some(e => e.ep === number && e.url)) {
-    queueAfterCompletion(map, arc, number, ids, now);
+    queueAfterCompletion(map, arc, episode, ids, now);
   }
   setCW(map);
   flushProgress();
@@ -562,19 +569,19 @@ function markEpisode(arc, number, watched) {
 }
 
 function resumePoint(map, season, ep, watched = watchedEpisodes()) {
-  if (watched.has(`${season}:${ep.ep}`)) return null;
-  const item = map[cwKey(season, ep.ep, ep.lang)];
+  if (watched.has(`${season}:${ep.id}`)) return null;
+  const item = map[cwKey(season, ep.id, ep.lang)];
   return item && ep.url && item.time > 0 && !isUpNext(item) && !isClearedProgress(item) ? item : null;
 }
 function watchLabel(season, ep, watched, map) {
   const item = resumePoint(map, season, ep, watched);
-  if (watched.has(`${season}:${ep.ep}`)) return '<small class="watch-label complete">✓ Watched · 100%</small>';
+  if (watched.has(`${season}:${ep.id}`)) return '<small class="watch-label complete">✓ Watched · 100%</small>';
   const progress = item && (item.duration && item.time >= item.duration / 100
     ? `${Math.min(99, Math.floor(item.time / item.duration * 100))}%` : fmt(item.time));
   return item ? `<small class="watch-label">${progress} played</small>` : '';
 }
 function arcWatchLabel(arc, watched, map) {
-  const episodes = new Set(arc.episodes.map(e => e.ep));
+  const episodes = new Set(arc.episodes.map(e => e.id));
   const done = [...episodes].filter(ep => watched.has(`${arc.season}:${ep}`)).length;
   if (done) return `<div class="watch-label complete">✓ ${done}/${episodes.size} watched</div>`;
   return arc.episodes.some(e => resumePoint(map, arc.season, e, watched))
@@ -655,24 +662,22 @@ document.addEventListener('error', event => {
 
 function continueTime(item) {
   if (isUpNext(item)) return 'Up next';
-  const duration = item.duration || state.data.arcs.find(a => a.season === item.season)
-    ?.episodes.find(ep => ep.ep === item.ep && ep.lang === item.lang)?.duration;
+  const duration = item.duration || progressEpisode(item)?.duration;
   return fmt(item.time) + ' / ' + (duration ? fmt(duration) : '--:--');
 }
 
 function continueCard(item) {
   const arc = state.data.arcs.find(a => a.season === item.season);
-  const ep = arc.episodes.find(e => e.ep === item.ep && e.lang === item.lang);
-  const args = `${item.season}, ${item.ep}, '${item.lang}'`;
-  return `<div class="cw-card" tabindex="0" role="group" onclick="playEpisode(${args}, true)">
+  const ep = progressEpisode(item);
+  return `<div class="cw-card" tabindex="0" role="group" onclick="playEpisode(${item.season}, ${ep.ep}, '${item.lang}', true)">
     ${episodeImage(arc, ep, 'cw-image')}
     <button class="cw-remove" title="Remove from Continue Watching" aria-label="Remove ${esc(ep.title)} from Continue Watching"
-      onclick="event.stopPropagation(); removeCW(${args})">✕</button>
+      onclick="event.stopPropagation(); removeCW(${item.season}, ${item.ep}, '${item.lang}')">✕</button>
     <div class="cw-body">
       <div class="cw-arc">${esc(arc.name)}</div>
       <div class="cw-title">${esc(item.title || ep.title)}</div>
       <div class="cw-stats">
-        <span class="cw-number">EP ${item.ep}/${uniqueEps(arc)}</span>
+        <span class="cw-number">EP ${ep.ep}/${uniqueEps(arc)}</span>
         <div class="cw-progress"><div class="cw-progress-fill" style="width:${item.pct}%"></div></div>
         <span class="cw-time" title="Elapsed / total">${continueTime(item)}</span>
       </div>
@@ -820,8 +825,9 @@ function uniqueEps(arc) {
 function arcResumeButton(arc, map) {
   const resume = continueWatchingItems(map).find(it => it.season === arc.season);
   if (!resume) return '';
-  return `<button class="btn btn-primary cw-resume" onclick="playEpisode(${resume.season}, ${resume.ep}, '${resume.lang}', true)">
-    ▶ ${isUpNext(resume) ? 'Up next' : 'Continue Watching'} · EP ${String(resume.ep).padStart(2, '0')}${isUpNext(resume) ? '' : ' · ' + fmt(resume.time)}
+  const episode = progressEpisode(resume);
+  return `<button class="btn btn-primary cw-resume" onclick="playEpisode(${resume.season}, ${episode.ep}, '${resume.lang}', true)">
+    ▶ ${isUpNext(resume) ? 'Up next' : 'Continue Watching'} · EP ${String(episode.ep).padStart(2, '0')}${isUpNext(resume) ? '' : ' · ' + fmt(resume.time)}
   </button>`;
 }
 
@@ -896,7 +902,7 @@ function arcAvailability(arc) {
 }
 
 function arcIsWatched(arc, ids) {
-  return arc.episodes.every(e => ids.has(`${arc.season}:${e.ep}`));
+  return arc.episodes.every(e => ids.has(`${arc.season}:${e.id}`));
 }
 
 function refreshWatchControls(arc, ids, ep) {
@@ -909,7 +915,7 @@ function refreshWatchControls(arc, ids, ep) {
     const row = arc.episodes.find(e => e.ep === number && e.lang === card.dataset.audio);
     card.querySelector('.episode-status').innerHTML = watchLabel(arc.season, row, ids, map);
     const button = card.querySelector('.ep-watch');
-    const done = ids.has(`${arc.season}:${number}`);
+    const done = ids.has(`${arc.season}:${row.id}`);
     button.setAttribute('aria-pressed', String(done));
     button.title = done ? 'Mark unwatched' : 'Mark watched';
   }
@@ -931,7 +937,7 @@ function setupArcWatch(arc) {
     const ids = watchedEpisodes();
     const done = arcIsWatched(arc, ids);
     for (const e of arc.episodes) {
-      const id = `${arc.season}:${e.ep}`;
+      const id = `${arc.season}:${e.id}`;
       if (done) ids.delete(id);
       else ids.add(id);
     }
@@ -942,7 +948,7 @@ function setupArcWatch(arc) {
   previousButton.addEventListener('click', () => {
     const ids = watchedEpisodes();
     for (const earlier of previous) {
-      for (const e of earlier.episodes) ids.add(`${earlier.season}:${e.ep}`);
+      for (const e of earlier.episodes) ids.add(`${earlier.season}:${e.id}`);
     }
     saveWatched(ids);
     setWatchMenu(false);
@@ -985,7 +991,7 @@ function episodesHTML(list, arc) {
   const map = getCW();
   return list.map(e => {
     const both = e.dualAudio || arc.episodes.some(x => x.ep === e.ep && x.lang !== e.lang);
-    const done = watched.has(`${arc.season}:${e.ep}`);
+    const done = watched.has(`${arc.season}:${e.id}`);
     const id = `ep-${arc.season}-${e.ep}`;
     return `
     <div class="ep-card" data-ep="${e.ep}" data-audio="${e.lang}">
@@ -1095,7 +1101,7 @@ function openEpisode(ep, lang, selection) {
     <button class="btn ${lang === 'Sub' ? 'btn-primary' : 'btn-secondary'}" onclick="openEpisode(${ep},'Sub')">Sub</button>` :
     languageTags(e);
 
-  let watched = watchedEpisodes().has(`${arc.season}:${e.ep}`);
+  let watched = watchedEpisodes().has(`${arc.season}:${e.id}`);
   modalBody.innerHTML = `${episodeDetails(arc, e)}
     <div class="ep-modal-footer">
       <div class="ep-modal-actions">
@@ -1232,8 +1238,7 @@ for (const card of document.querySelectorAll('.modal-card')) {
 
 /* ============ Player ============ */
 function pastIntro(item) {
-  const arc = state.data.arcs.find(a => a.season === item.season);
-  const episode = arc?.episodes.find(e => e.ep === item.ep && e.lang === item.lang);
+  const episode = progressEpisode(item);
   return item.time > (episode?.intro?.end ?? 5);
 }
 
@@ -1286,6 +1291,13 @@ const installedApp = navigator.standalone === true ||
   window.matchMedia?.('(display-mode: standalone)').matches;
 let mediaAttempt;
 
+function watchLink(arc, episode) {
+  // Old numeric bookmarks identify the video. Mark renumbered links so
+  // Wano /ep72/ can point to the new 72 while /72/ still opens Otama.
+  const number = episode.ep === episode.id ? episode.ep : 'ep' + episode.ep;
+  return `#/watch/${arc.season}/${number}/${episode.lang}`;
+}
+
 function playingEpisode(ep) {
   return mediaAttempt?.episode === ep && video.currentSrc === mediaAttempt.url;
 }
@@ -1301,7 +1313,7 @@ function openPlayer(startAt, retry = false) {
   $('player-notices').appendChild($('sync-notices'));
   hideOverview();
   setPlayerInfoVisible(false);
-  const want = `#/watch/${state.currentArc.season}/${ep.ep}/${ep.lang}`;
+  const want = watchLink(state.currentArc, ep);
   if (!location.hash.startsWith('#/watch/')) {
     state.prevHash = location.hash || '#/';
     history.pushState({ fromLibrary: true }, '', want);
@@ -1797,7 +1809,7 @@ async function uploadCheckpoints(userId, pending) {
     if (map[key]?.lastWatched === item.lastWatched && map[key].time === item.time) {
       if (newer) {
         const duration = Number(newer.duration) || item.duration || (Number(newer.time) > 1 &&
-          state.data.arcs.find(a => a.season === item.season)?.episodes.find(e => e.ep === item.ep && e.lang === item.lang)?.duration) || null;
+          progressEpisode(item)?.duration) || null;
         map[key] = { ...item, queuedFrom: undefined, promoteOnly: undefined,
           suggestedAt: item.promoteOnly ? Date.parse(newer.updated_at) : undefined,
           pending: false, synced: true, time: Number(newer.time), duration,
@@ -1870,8 +1882,8 @@ function trackReplay() {
   replay.seconds += Math.max(0, current - replay.position);
   replay.position = current;
   if (replay.seconds <= video.duration * 0.05 || current >= video.duration * COMPLETION_THRESHOLD) return;
-  archiveWatch(state.currentArc.season, state.playlist[state.index].ep);
-  setWatched(state.currentArc.season, state.playlist[state.index].ep, false);
+  archiveWatch(state.currentArc.season, state.playlist[state.index].id);
+  setWatched(state.currentArc.season, state.playlist[state.index].id, false);
   replay = null;
   saveProgress();
 }
@@ -1883,7 +1895,7 @@ function saveProgress({ starting = false } = {}) {
       !Number.isFinite(video.duration) || video.duration <= 0 || (!starting && video.currentTime <= 0)) return;
   // Zero clears Continue Watching, so a newly started episode saves at one second.
   const time = Math.max(1, video.currentTime);
-  const key = cwKey(arc.season, ep.ep, ep.lang);
+  const key = cwKey(arc.season, ep.id, ep.lang);
   if (lastSample?.key === key && lastSample.time === time &&
       lastSample.duration === video.duration) return;
   lastSample = { key, time, duration: video.duration };
@@ -1896,7 +1908,7 @@ function saveProgress({ starting = false } = {}) {
   map[key] = {
     pending: Boolean(currentUser),
     suggestedAt: time <= 5 && previous?.suggestedAt ? now : undefined,
-    season: arc.season, ep: ep.ep, lang: ep.lang,
+    season: arc.season, ep: ep.id, lang: ep.lang,
     title: ep.title, arcName: arc.name, poster: arc.poster,
     time, duration: video.duration,
     pct: Math.round(time / video.duration * 100),
@@ -1913,7 +1925,7 @@ function renderHistory() {
   if (!currentUser || !state.data || historyModal.classList.contains('hidden')) return;
   const catalog = new Map();
   for (const arc of state.data.arcs) {
-    for (const ep of sortedEps(arc, 'all')) catalog.set(arc.season + ':' + ep.ep, { arc, ep });
+    for (const ep of sortedEps(arc, 'all')) catalog.set(arc.season + ':' + ep.id, { arc, ep });
   }
   const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' });
   const days = new Map();
@@ -1941,7 +1953,7 @@ function renderHistory() {
     return `<section class="history-day">
       <h3>${esc(label)}<span>${items.size} ${items.size === 1 ? 'episode' : 'episodes'}</span></h3>
       ${entries.map(({ arc, ep }) => `
-        <a class="history-entry" href="${ep.url ? `#/watch/${arc.season}/${ep.ep}/${ep.lang}` : `#/arc/${arc.season}`}">
+        <a class="history-entry" href="${ep.url ? watchLink(arc, ep) : `#/arc/${arc.season}`}">
           ${episodeImage(arc, ep, 'history-thumb')}
           <span><small>${esc(arc.name)} · Episode ${ep.ep}</small>${esc(ep.title)}</span>
         </a>`).join('')}
@@ -2355,9 +2367,9 @@ function router() {
   const h = location.hash;
   // Keep old bookmarks usable without leaving a settings route in history.
   if (h === '#/settings') history.replaceState(null, '', '#/');
-  const watch = /^#\/watch\/(\d+)\/(\d+)\/(Dub|Sub)$/.exec(h);
+  const watch = /^#\/watch\/(\d+)\/(ep)?(\d+)\/(Dub|Sub)$/.exec(h);
   if (watch) {
-    const [, season, number, requestedLang] = watch;
+    const [, season, byNumber, number, requestedLang] = watch;
     const lang = catalogAudio(season, number, requestedLang);
     const arc = state.data.arcs.find(a => a.season === Number(season));
     if (arc?.availability === 'checking') {
@@ -2365,13 +2377,15 @@ function router() {
       arc.probe.then(() => { if (location.hash === h) router(); });
       return;
     }
-    if (arc?.episodes.some(ep => ep.ep === Number(number) && ep.lang === lang && ep.url)) {
+    // Accept unambiguous numeric links in the old gap (Wano 64–71) too.
+    const legacy = !byNumber && arc?.episodes.find(ep => ep.id === Number(number) && ep.lang === lang);
+    const target = legacy || arc?.episodes.find(ep => ep.ep === Number(number) && ep.lang === lang);
+    if (target?.url) {
       const active = state.playlist[state.index];
-      if (overlay.classList.contains('hidden') || state.currentArc !== arc ||
-          active?.ep !== Number(number) || active?.lang !== lang) {
+      if (overlay.classList.contains('hidden') || state.currentArc !== arc || active !== target) {
         closeModal();
         closeSyncModal();
-        playEpisode(season, number, lang, true);
+        playEpisode(season, target.ep, lang, true);
       }
       return;
     }
@@ -4198,7 +4212,7 @@ video.addEventListener('playing', () => {
   hideLoading();
   $('btn-next-arc').classList.add('hidden');
   if (!savedPlaybackStart) {
-    if (watchedEpisodes().has(`${state.currentArc.season}:${state.playlist[state.index].ep}`)) {
+    if (watchedEpisodes().has(`${state.currentArc.season}:${state.playlist[state.index].id}`)) {
       replay = { seconds: 0, position: video.currentTime };
     }
     savedPlaybackStart = true;
@@ -4646,11 +4660,11 @@ function checkEpisodeCompletion() {
       !playingEpisode(ep)) return;
   if (!replay) {
     saveProgress();
-    setWatched(state.currentArc.season, ep.ep, true);
+    setWatched(state.currentArc.season, ep.id, true);
     if (state.index === state.playlist.length - 1) {
       const next = upcomingArc();
       const first = next && sortedEps(next, 'all')[0];
-      if (first?.url) queuePlayerAdvance(next, first, `${state.currentArc.season}:${ep.ep}`);
+      if (first?.url) queuePlayerAdvance(next, first, `${state.currentArc.season}:${ep.id}`);
     }
   }
   replay = { seconds: 0, position: video.currentTime };
@@ -5164,7 +5178,7 @@ async function readProgress(userId, read) {
     if (local && (local.lastWatched > lastWatched ||
         (local.pending && local.lastWatched === lastWatched))) continue;
     const arc = state.data.arcs.find(a => a.season === Number(row.season));
-    const ep = arc?.episodes.find(e => e.ep === Number(row.ep) && e.lang === lang);
+    const ep = arc?.episodes.find(e => e.id === Number(row.ep) && e.lang === lang);
     if (!ep || row.time == null || !Number.isFinite(Number(row.time)) || row.time < 0) continue;
     const duration = Number(row.duration) || local?.duration ||
       (Number(row.time) > 1 ? ep.duration : null) || null;
@@ -5174,7 +5188,7 @@ async function readProgress(userId, read) {
         local.duration === duration && Math.floor(local.time) === Number(row.time)) continue;
     changed = true;
     map[key] = {
-      synced: true, season: arc.season, ep: ep.ep, lang: ep.lang,
+      synced: true, season: arc.season, ep: ep.id, lang: ep.lang,
       title: ep.title, arcName: arc.name, poster: arc.poster,
       time: Number(row.time), duration, lastWatched,
       pct: duration ? Math.round(row.time / duration * 100) : 0

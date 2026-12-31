@@ -68,6 +68,7 @@ test('catalog has distinct episode/language rows, valid posters and routes', asy
     assert.ok(fs.existsSync(path.join(__dirname, '..', arc.poster)));
     assert.equal(links[index].hash, '#/arc/' + arc.season);
     assert.equal(new Set(arc.episodes.map(e => [e.ep, e.lang].join('/'))).size, arc.episodes.length);
+    assert.equal(new Set(arc.episodes.map(e => [e.id ?? e.ep, e.lang].join('/'))).size, arc.episodes.length);
     w.renderArc(arc.season);
     assert.equal(doc.querySelectorAll('.ep-card').length, w.uniqueEps(arc));
     assert.ok([...doc.querySelectorAll('.ep-title')].every(el => el.textContent.trim()));
@@ -1454,6 +1455,109 @@ function enableWano(w) {
     ? {ok:true, status:200} : original(url, opts);
 }
 
+test('Wano runs from 1 through 87 without changing the original videos or anime coverage', async t => {
+  const { w, doc, $, video, emit } = await site(t, '#/arc/35', enableWano);
+  const cards = [...doc.querySelectorAll('.ep-card')];
+  const numbers = Array.from({length:87}, (_, i) => i + 1);
+  assert.deepEqual(cards.map(c => Number(c.querySelector('.ep-num').textContent)), numbers);
+  const arc = catalog.arcs.find(a => a.name === 'Wano');
+  for (const [i, episode] of arc.episodes.entries()) {
+    const file = i < 63 ? i + 1 : i + 9;
+    assert.equal(episode.ep, i + 1);
+    assert.equal(episode.id ?? episode.ep, file);
+    assert.ok(episode.url.endsWith('/Wano/WA' + String(file).padStart(2, '0') + '.mp4'));
+  }
+  cards[63].querySelector('.ep-body').click();
+  assert.equal(doc.querySelector('.ep-modal-arc').textContent, 'Wano · Episode 64');
+  assert.match($('modal-body').textContent, /It's Me, Otama!/);
+  $('modal-close').click();
+  $('sync-input').value = '1036';
+  w.findSyncEpisode(true);
+  assert.match($('sync-result').querySelector('.btn-primary').getAttribute('onclick'), /playEpisode\(35, 64,/);
+  cards[62].querySelector('.ep-quick-play').click();
+  video.currentTime = video.duration - 4;
+  emit('timeupdate');
+  assert.match($('autoplay-title').textContent, /^EP 64 · It's Me, Otama!/);
+  $('autoplay-play').click();
+  assert.match(video.src, /\/WA72\.mp4$/);
+  assert.equal(w.location.hash, '#/watch/35/ep64/Dub');
+  assert.match($('player-episode').textContent, /^Episode 64 "It's Me, Otama!"/);
+  assert.equal(w.getCW()['35:72:Dub'].time, 1);
+  $('player-episodes').click();
+  const rows = [...$('episode-list').querySelectorAll('.episode-play')];
+  assert.deepEqual(rows.map(r => Number(r.firstElementChild.textContent)), numbers);
+  rows.at(-1).click();
+  assert.match(video.src, /\/WA95\.mp4$/);
+  assert.equal(w.location.hash, '#/watch/35/ep87/Dub');
+  assert.match($('player-episode').textContent, /^Episode 87 "Final Curtain"/);
+  assert.ok($('btn-next').disabled);
+});
+
+test('Wano respects existing watched flags when choosing the next episode across the old gap', async t => {
+  const { w, doc, $ } = await site(t, '#/arc/35', w => {
+    enableWano(w);
+    w.localStorage.setItem('onepace.continueWatching.guest.watched', JSON.stringify(['35:72', '35:95']));
+  });
+  const toggle = n => doc.querySelector(`[data-ep="${n}"] .ep-watch`);
+  assert.equal(toggle(64).getAttribute('aria-pressed'), 'true');
+  assert.equal(toggle(72).getAttribute('aria-pressed'), 'false');
+  assert.equal(toggle(87).getAttribute('aria-pressed'), 'true');
+  toggle(63).click();
+  assert.match($('arc-resume').textContent, /Up next · EP 65/);
+  assert.equal(w.getCW()['35:73:Dub'].queuedFrom, '35:63');
+  toggle(63).click();
+  toggle(64).click();
+  toggle(63).click();
+  assert.match($('arc-resume').textContent, /Up next · EP 64/);
+  toggle(64).click();
+  assert.equal(w.getCW()['35:73:Dub'].queuedFrom, '35:72');
+  toggle(64).click();
+  assert.equal($('arc-resume').textContent, '');
+  $('watch-arc').click();
+  assert.equal(w.watchedEpisodes().size, 87);
+  assert.ok(!w.watchedEpisodes().has('35:64'));
+  assert.ok(w.watchedEpisodes().has('35:95'));
+});
+
+test('Wano keeps the old 72 bookmark and saved position separate from the new episode 72', async t => {
+  const db = syncBackend();
+  const connect = w => { enableWano(w); db.connect(w); };
+  db.rows.set('shared/35/72/Dub', {user_id:'shared',season:35,ep:72,lang:'Dub',
+    time:326,updated_at:new Date(1000).toISOString()});
+  const { w, $, doc, video, emit } = await site(t, '#/watch/35/72/Dub', connect);
+  emit('loadedmetadata');
+  assert.equal(video.currentTime, 326);
+  assert.match(video.src, /\/WA72\.mp4$/);
+  assert.equal(w.location.hash, '#/watch/35/ep64/Dub');
+  assert.match($('player-episode').textContent, /^Episode 64 /);
+  emit('playing');
+  await tick();
+  video.currentTime = 431;
+  emit('seeked');
+  await w.flushProgress();
+  assert.equal(db.rows.get('shared/35/72/Dub').time, 431);
+  assert.ok(!db.rows.has('shared/35/64/Dub'));
+  w.closePlayer(false);
+  w.renderArc(35);
+  assert.match(doc.querySelector('.cw-resume').textContent, /EP 64 · 7:11/);
+  doc.querySelector('[data-ep="72"] .ep-watch').click();
+  await tick();
+  assert.equal(db.rows.get('shared/35/80/Watched').time, 1);
+  assert.ok(!db.rows.has('shared/35/72/Watched'));
+  const other = await site(t, '#/', connect);
+  assert.equal(other.doc.querySelector('.cw-number').textContent, 'EP 64/87');
+  assert.match(other.doc.querySelector('.cw-card').getAttribute('onclick'), /playEpisode\(35, 64,/);
+  other.$('open-history').click();
+  const entry = other.doc.querySelector('.history-entry');
+  assert.equal(entry.hash, '#/watch/35/ep72/Dub');
+  assert.equal(entry.querySelector('small').textContent, 'Wano · Episode 72');
+  assert.match(entry.textContent, /Warrior of Science/);
+  entry.click();
+  await tick(20);
+  assert.match(other.video.src, /\/WA80\.mp4$/);
+  assert.match(other.$('player-episode').textContent, /^Episode 72 /);
+});
+
 test('every published episode has a measured runtime past its intro and outro markers', () => {
   for (const arc of catalog.arcs.filter(a => a.season >= 21 && a.season <= 35)) {
     for (const ep of arc.episodes.filter(e => e.url)) {
@@ -1471,8 +1575,8 @@ test('cards and player list use exact timestamps while every overview rounds up 
   card(1).querySelector('.ep-body').click();
   assert.equal(runtime($('modal-body')), '23 min');
   $('modal-close').click();
-  card(85).querySelector('.ep-body').click();
-  assert.equal(runtime(card(85)), '20:00');
+  card(77).querySelector('.ep-body').click();
+  assert.equal(runtime(card(77)), '20:00');
   assert.equal(runtime($('modal-body')), '20 min');
   $('modal-close').click();
   w.playEpisode(35, 1, 'Dub');
@@ -1484,7 +1588,7 @@ test('cards and player list use exact timestamps while every overview rounds up 
   assert.equal(runtime(rows[0]), '22:48');
   rows[48].querySelector('.episode-details').click();
   assert.match($('episode-preview').textContent, /English \/ Japanese audio · 34 min/);
-  w.showPlayerInfo(85, 'Dub');
+  w.showPlayerInfo(77, 'Dub');
   assert.equal(runtime($('pi-body')), '20 min');
 });
 
@@ -1524,8 +1628,7 @@ test('Wano exposes English captions across the whole playlist and resumes old Su
     w.playIndex(index);
     assert.ok(!hidden($('caption-options')));
     assert.equal(video.querySelector('track').src,
-      'https://one-pace.s3.us-east-2.amazonaws.com/subtitles/Wano/WA' +
-      String(episode.ep).padStart(2, '0') + '.en.vtt');
+      episode.url.replace('/Wano/', '/subtitles/Wano/').replace('.mp4', '.en.vtt'));
   }
 });
 
