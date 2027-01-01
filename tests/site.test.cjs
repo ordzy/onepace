@@ -2932,7 +2932,7 @@ test('Fish-Man Island skips only confirmed outros and keeps embedded captions ex
 });
 
 test('Wano skips the confirmed outro on its final episode only', async t => {
-  const { w, video, $, emit } = await site(t, '#/');
+  const { w, video, $, emit } = await site(t, '#/', enableWano);
   const button = $('btn-skip-intro');
   w.playEpisode(35, 87, 'Dub');
   Object.defineProperty(video, 'duration', { value: 1272.791667 });
