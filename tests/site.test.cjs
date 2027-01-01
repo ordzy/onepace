@@ -2931,6 +2931,30 @@ test('Fish-Man Island skips only confirmed outros and keeps embedded captions ex
   assert.equal(w.localStorage.getItem('onepace.captions'), 'on');
 });
 
+test('Wano skips the confirmed outro on its final episode only', async t => {
+  const { w, video, $, emit } = await site(t, '#/');
+  const button = $('btn-skip-intro');
+  w.playEpisode(35, 87, 'Dub');
+  Object.defineProperty(video, 'duration', { value: 1272.791667 });
+  emit('loadedmetadata');
+  video.currentTime = 1182;
+  emit('timeupdate');
+  assert.ok(hidden(button));
+  video.currentTime = 1183;
+  emit('timeupdate');
+  assert.ok(!hidden(button));
+  assert.equal(button.textContent, 'Skip Outro');
+  button.click();
+  assert.equal(video.currentTime, video.duration);
+  assert.ok(hidden(button));
+  w.playEpisode(35, 86, 'Dub');
+  Object.defineProperty(video, 'duration', { value: 1099.333333 });
+  emit('loadedmetadata');
+  video.currentTime = video.duration - 30;
+  emit('timeupdate');
+  assert.ok(hidden(button));
+});
+
 test('player separates the arc and episode, and picker numbers are unpadded', async t => {
   const { $ } = await site(t, '#/watch/24/1/Dub');
   assert.equal($('player-arc').textContent, 'Impel Down');

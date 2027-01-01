@@ -6788,6 +6788,7 @@
                                           "manga":  "1057",
                                           "duration":  1272.791667,
                                           "intro": {"start":0,"end":91.65},
+                                          "outroStart": 1183,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Wano/WA95.mp4"
                                       }
                                   ]
