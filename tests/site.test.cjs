@@ -93,7 +93,7 @@ test('each arc probes only its first story episode, including reordered premiere
     assert.equal(new Set(linked.map(ep => ep.ep)).size, w.uniqueEps(arc));
     assert.ok(urls.includes(linked.find(ep => ep.ep === 1).url));
   }
-  for (const file of ['RD01', 'LRLL01', 'PW02', 'DR02', 'WC01', 'EH01']) {
+  for (const file of ['RD01', 'LRLL01', 'PW02', 'DR02', 'WC01', 'EG01']) {
     assert.ok(urls.some(url => url.endsWith('/' + file + '.mp4')));
   }
   assert.equal($('availability-1').textContent, 'Unavailable');
@@ -142,14 +142,47 @@ test('a newly available arc plays from a bookmark without waiting on unrelated p
     const original = w.fetch;
     w.fetch = (url, options) => {
       if (url.endsWith('/RD01.mp4')) return new Promise(resolve => { finish = resolve; });
-      if (url.endsWith('/EH01.mp4')) return Promise.resolve({ok:true,status:200});
+      if (url.endsWith('/Egghead/EG01.mp4')) return Promise.resolve({ok:true,status:200});
       return original(url, options);
     };
   });
-  assert.match(video.src, /Egghead\/EH21\.mp4$/);
+  assert.match(video.src, /Egghead\/EG21\.mp4$/);
   assert.equal(w.location.hash, '#/watch/36/21/Dub');
   finish({ok:false,status:404});
   await tick();
+});
+
+test('Egghead uses the uploaded EG keys for playback, captions and previews through Ginny', async t => {
+  const requests = [];
+  const {w, doc, $, video, emit} = await site(t, '#/arc/36', w => {
+    const original = w.fetch;
+    w.localStorage.setItem('onepace.captions', 'on');
+    w.fetch = (url, options) => {
+      requests.push(String(url));
+      if (options?.method === 'HEAD' && url.endsWith('/Egghead/EG01.mp4')) return {ok:true,status:200};
+      return original(String(url), options);
+    };
+  });
+  const cards = [...doc.querySelectorAll('.ep-card')];
+  assert.equal(cards.length, 23);
+  const arc = catalog.arcs.find(a => a.name === 'Egghead');
+  for (const [i, ep] of arc.episodes.entries()) {
+    assert.equal(ep.ep, i + 1);
+    assert.ok(ep.url.endsWith('/Egghead/EG' + String(i + 1).padStart(2, '0') + '.mp4'));
+  }
+  cards[20].querySelector('.ep-quick-play').click();
+  for (const [number, title, anime] of [[22, 'Kuma Bear', 1129], [23, 'Ginny', 1131]]) {
+    $('btn-next').click();
+    emit('loadedmetadata');
+    assert.equal($('player-episode').textContent, `Episode ${number} "${title}"`);
+    assert.ok(video.src.endsWith(`/Egghead/EG${number}.mp4`));
+    assert.ok(video.querySelector('track').src.endsWith(`/subtitles/Egghead/EG${number}.en.vtt`));
+    assert.ok(requests.some(url => url.endsWith(`/previews/Egghead/EG${number}/manifest.json`)));
+    $('sync-input').value = String(anime);
+    w.findSyncEpisode();
+    assert.ok($('sync-result').querySelector('.btn-primary').getAttribute('onclick').includes(`playEpisode(36, ${number},`));
+  }
+  assert.ok($('btn-next').disabled);
 });
 
 test('network failures preserve last known availability and reconnect discovers new uploads', async t => {
@@ -1559,7 +1592,7 @@ test('Wano keeps the old 72 bookmark and saved position separate from the new ep
 });
 
 test('every published episode has a measured runtime past its intro and outro markers', () => {
-  for (const arc of catalog.arcs.filter(a => a.season >= 21 && a.season <= 35)) {
+  for (const arc of catalog.arcs.filter(a => a.season >= 21 && a.season <= 36)) {
     for (const ep of arc.episodes.filter(e => e.url)) {
       assert.ok(Number.isFinite(ep.duration) && ep.duration > (ep.intro?.end || 0), ep.url);
       assert.ok(ep.duration > (ep.outroStart || 0), ep.url);
@@ -4378,6 +4411,52 @@ test('scanning durations is independent of intro detection and preserves the ori
   assert.deepEqual(JSON.parse(saved.trim()), {arcs:[{episodes}]});
   await scan({file, write:true, durationsOnly:true});
   assert.equal(fs.readFileSync(file,'utf8'), saved);
+});
+
+test('outro scanning detects ending markers, preserves measured intros and keeps existing outros', async t => {
+  const { detectOutro, scan } = await import('../scripts/scan-intros.mjs');
+  const vtt = (time, text) => `WEBVTT\n\n${time} --> 00:30:00.000\n${text}\n`;
+  const padded = (time, text) => 'WEBVTT\n\n' + Array.from({ length: 24 }, (_, i) =>
+    `00:00:${String(i).padStart(2, '0')}.000 --> 00:00:${String(i + 1).padStart(2, '0')}.000\nline ${String.fromCharCode(97 + i)} talk scene\n`).join('\n') +
+    (time ? `\n${time} --> 00:30:00.000\n${text}\n` : '');
+  assert.equal(detectOutro(vtt('00:29:35.700', '[ending theme in Japanese]'), 1865.13), 1775.7);
+  assert.equal(detectOutro(vtt('00:18:30.250', '(End credits)'), 1200), 1110.25);
+  assert.equal(detectOutro(vtt('00:10:00.000', '[ending theme in Japanese]'), 1200), null);
+  assert.equal(detectOutro(vtt('00:19:40.000', '[outro]'), 1200), null);
+  assert.equal(detectOutro(vtt('00:18:30.000', 'Dialogue line'), 1200), null);
+  assert.equal(detectOutro(vtt('00:18:30.000', '[ending theme in Japanese]') + '\n00:19:00.000 --> 00:19:10.000\n[ending theme continues]\n', 1200), 1110);
+
+  const folder = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'outro-scan-'));
+  t.after(() => fs.rmSync(folder, {recursive:true, force:true}));
+  const file = path.join(folder, 'data.json');
+  const url = name => 'https://example.test/arc/' + name + '.mp4';
+  const episodes = [
+    {ep:1, intro:{start:0,end:90}, url:url('TB01')},
+    {ep:2, intro:{start:0,end:90}, outroStart:1140, url:url('TB02')},
+    {ep:3, intro:{start:0,end:91.65}, url:url('WA95')},
+    {ep:4, intro:{start:0,end:90}, url:url('WA94')}
+  ];
+  const raw = '\uFEFF' + JSON.stringify({arcs:[{episodes}]}, null, 2).replaceAll('\n','\r\n');
+  fs.writeFileSync(file, raw);
+  const video = Buffer.concat([durationMovie(1272792), box('mdat', Buffer.alloc(2000))]);
+  t.mock.method(global, 'fetch', async (src, options) => {
+    const href = String(src);
+    if (href.endsWith('TB01.en.vtt')) return new Response(padded('00:19:42.500', '[ending theme in Japanese]'));
+    if (href.endsWith('TB02.en.vtt')) return new Response(padded());
+    if (href.endsWith('WA95.en.vtt')) return new Response(padded('00:20:00.000', 'Lyrics'));
+    if (href.endsWith('WA94.en.vtt')) return new Response(padded());
+    return serveRange(video, options);
+  });
+  await scan({file, write:true, outrosOnly:true});
+  const saved = fs.readFileSync(file, 'utf8');
+  assert.ok(saved.startsWith('\uFEFF') && !/(?<!\r)\n/.test(saved));
+  const parsed = JSON.parse(saved.trim()).arcs[0].episodes;
+  assert.deepEqual(parsed.map(e => [e.intro, e.outroStart]), [
+    [{start:0,end:90}, 1182.5],
+    [{start:0,end:90}, 1140],
+    [{start:0,end:91.65}, 1183],
+    [{start:0,end:90}, undefined]
+  ]);
 });
 
 // Installed-app launch and small-screen interactions.

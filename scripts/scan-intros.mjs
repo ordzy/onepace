@@ -1,6 +1,7 @@
-// node scripts/scan-intros.mjs                         Audit intros and runtimes.
-// node scripts/scan-intros.mjs --write                 Save both in data.json.
-// node scripts/scan-intros.mjs --durations-only --write  Leave intro markers alone.
+// node scripts/scan-intros.mjs                         Audit intros, outros and runtimes.
+// node scripts/scan-intros.mjs --write                 Save all three in data.json.
+// node scripts/scan-intros.mjs --durations-only --write  Leave intro and outro markers alone.
+// node scripts/scan-intros.mjs --outros-only --write   Scan all episodes for outros only.
 // Reference cuts start with the opening. Add a reference for each new song/edit.
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -14,6 +15,30 @@ const reviewed = {
   PW06: [265, 415],
   PW08: [0, 150, 1.5] // 1.37 seconds of leading silence before the PW07 opening.
 };
+// Frame-verified outros (including episodes without an explicit caption marker).
+const reviewedOutros = {
+  FI01: 1775.7, FI02: 1641.45, FI03: 1566.2, FI15: 1624.5,
+  WA95: 1183 // Auto-transcribed lyrics have no ending marker tag; frame-verified cut.
+};
+
+const OUTRO_MARKER = /[\[(]\s*(?:ending(?:\s+(?:theme|song))?|outro|end\s+credits?)\b[^\])]*[\])]/i;
+
+export function detectOutro(vtt, duration) {
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  let earliest = null;
+  for (const block of vtt.split(/\r?\n\s*\r?\n/)) {
+    const cue = block.match(/^(?:(\d+):)?(\d+):(\d+\.\d+) --> [^\n]*\n([\s\S]+)/m);
+    if (!cue) continue;
+    const text = cue[4].replace(/<[^>]*>/g, '');
+    if (!OUTRO_MARKER.test(text)) continue;
+    const start = Number(cue[1] || 0) * 3600 + Number(cue[2]) * 60 + Number(cue[3]);
+    const tail = duration - start;
+    if (start > 0 && tail >= 60 && tail <= 150 && (earliest === null || start < earliest)) {
+      earliest = Math.round(start * 1000) / 1000;
+    }
+  }
+  return earliest;
+}
 
 export function phrases(vtt, limit = Infinity) {
   const words = [];
@@ -152,7 +177,7 @@ export function formatCatalog(raw, catalog) {
       const previous = JSON.parse(block);
       const ep = episodes.get(previous.url);
       if (!ep) return block;
-      for (const key of ['intro', 'duration']) {
+      for (const key of ['outroStart', 'intro', 'duration']) {
         if (ep[key] === undefined || isDeepStrictEqual(previous[key], ep[key])) continue;
         const value = JSON.stringify(ep[key]);
         if (key in previous) {
@@ -160,7 +185,10 @@ export function formatCatalog(raw, catalog) {
           const pattern = new RegExp(`^(${indent}"${key}": +)(?:\\{[^{}]*\\}|[^,\\r\\n]+)`, 'm');
           block = block.replace(pattern, (_, prefix) => prefix + value);
         } else {
-          const before = key === 'duration' && 'intro' in ep ? 'intro' : 'url';
+          const candidates = key === 'duration'
+            ? ['intro', 'outroStart', 'url']
+            : key === 'intro' ? ['outroStart', 'url'] : ['embeddedCaptions', 'dualAudio', 'url'];
+          const before = candidates.find(name => block.includes(indent + '"' + name + '":')) || 'url';
           const line = indent + '"' + key + '":' + (key === 'duration' ? '  ' : ' ') + value + ',';
           block = block.replace(indent + '"' + before + '":', match => line + newline + match);
         }
@@ -171,7 +199,7 @@ export function formatCatalog(raw, catalog) {
   return updated;
 }
 
-export async function scan({ file = new URL('../data.json', import.meta.url), write = false, durationsOnly = false } = {}) {
+export async function scan({ file = new URL('../data.json', import.meta.url), write = false, durationsOnly = false, outrosOnly = false } = {}) {
   const raw = await readFile(file, 'utf8');
   const catalog = JSON.parse(raw.replace(/^\uFEFF/, ''));
   const tracks = new Map();
@@ -208,7 +236,7 @@ export async function scan({ file = new URL('../data.json', import.meta.url), wr
         changed++;
       }
       console.log(id(ep), 'Duration', ep.duration + 's');
-      if (durationsOnly || measured(ep)) return;
+      if (durationsOnly || (!outrosOnly && measured(ep))) return;
       const url = introCaptions(ep.url);
       const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
       // S3 can return 403 for a missing object when the viewer cannot list the bucket.
@@ -222,25 +250,42 @@ export async function scan({ file = new URL('../data.json', import.meta.url), wr
       tracks.set(id(ep), text);
     }));
   }
-  const themes = Object.entries(references)
-    .filter(([name]) => tracks.has(name))
-    .map(([name, duration]) => ({ name, duration, sample: phrases(tracks.get(name), duration - 5) }));
-  for (const ep of episodes) {
-    const name = id(ep);
-    if (!tracks.has(name)) continue;
-    const hit = detect(phrases(tracks.get(name)), themes);
-    if (!hit && themes.length < Object.keys(references).length) {
-      console.warn(name, 'Incomplete reference set, keeping existing timing');
-      continue;
+  if (!outrosOnly) {
+    const themes = Object.entries(references)
+      .filter(([name]) => tracks.has(name))
+      .map(([name, duration]) => ({ name, duration, sample: phrases(tracks.get(name), duration - 5) }));
+    for (const ep of episodes) {
+      const name = id(ep);
+      if (!tracks.has(name)) continue;
+      const hit = detect(phrases(tracks.get(name)), themes);
+      if (!hit && themes.length < Object.keys(references).length) {
+        console.warn(name, 'Incomplete reference set, keeping existing timing');
+        continue;
+      }
+      const cut = reviewed[name];
+      let intro = null;
+      if (hit) {
+        const [start, end] = cut && Math.abs(cut[0] - hit.start) <= (cut[2] ?? 1) ? cut : [hit.start, hit.end];
+        intro = { start, end };
+      }
+      console.log(name, intro ? `${intro.start}–${intro.end}s (${hit.name}, ${hit.score} matches)` : 'No known intro — review, skip disabled');
+      ep.intro = intro;
     }
-    const cut = reviewed[name];
-    let intro = null;
-    if (hit) {
-      const [start, end] = cut && Math.abs(cut[0] - hit.start) <= (cut[2] ?? 1) ? cut : [hit.start, hit.end];
-      intro = { start, end };
+  }
+  if (!durationsOnly) {
+    for (const ep of episodes) {
+      const name = id(ep);
+      if (!tracks.has(name)) continue;
+      const known = reviewedOutros[name];
+      const detected = detectOutro(tracks.get(name), ep.duration);
+      const outro = known ?? detected;
+      if (outro !== null && outro > 0 && outro < ep.duration) {
+        console.log(name, `Outro ${outro}s (${known !== undefined ? 'reviewed' : 'caption marker'})`);
+        ep.outroStart = outro;
+      } else if (ep.outroStart !== undefined) {
+        console.warn(name, `No outro marker found — keeping existing outroStart ${ep.outroStart}s`);
+      }
     }
-    console.log(name, intro ? `${intro.start}–${intro.end}s (${hit.name}, ${hit.score} matches)` : 'No known intro — review, skip disabled');
-    ep.intro = intro;
   }
   console.log(`Durations: ${available} measured, ${changed} changed, ${unavailable} unavailable, ${failures.length} failed.`);
   if (write) {
@@ -254,5 +299,9 @@ export async function scan({ file = new URL('../data.json', import.meta.url), wr
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await scan({ write: process.argv.includes('--write'), durationsOnly: process.argv.includes('--durations-only') });
+  await scan({
+    write: process.argv.includes('--write'),
+    durationsOnly: process.argv.includes('--durations-only'),
+    outrosOnly: process.argv.includes('--outros-only')
+  });
 }
