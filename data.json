@@ -6811,6 +6811,7 @@
                                           "still":  "/iZVtHVlZTwvler8zxIlBuhoPRWN.jpg",
                                           "manga":  "1058-1059",
                                           "duration":  1493.366875,
+                                          "outroStart": 1403.277,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG01.mp4"
                                       },
                                       {
@@ -6824,6 +6825,7 @@
                                           "still":  "/A9SeLTFll8CwXz2YnyWgGO3yQh4.jpg",
                                           "manga":  "1059-1060",
                                           "duration":  1438.68725,
+                                          "outroStart": 1348.597,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG02.mp4"
                                       },
                                       {
@@ -6837,6 +6839,8 @@
                                           "still":  "/jrX1rNuXIy9WYDfsp6i0hTs8n21.jpg",
                                           "manga":  "1060-1061",
                                           "duration":  1830.119958,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 1740.072,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG03.mp4"
                                       },
                                       {
@@ -6850,6 +6854,8 @@
                                           "still":  "/nQuvUtA42WquJngPDQTWEU53AjQ.jpg",
                                           "manga":  "1062-1063",
                                           "duration":  1913.244667,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 1823.155,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG04.mp4"
                                       },
                                       {
@@ -6863,6 +6869,8 @@
                                           "still":  "/kXF511ZBtvC6IO3jS7D17IItNJD.jpg",
                                           "manga":  "1064-1065",
                                           "duration":  2046.377667,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 1956.329,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG05.mp4"
                                       },
                                       {
@@ -6876,6 +6884,8 @@
                                           "still":  "/6waCdgqZcBlvzoq2CZiqQJqSxAj.jpg",
                                           "manga":  "1066",
                                           "duration":  1264.930333,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 1174.882,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG06.mp4"
                                       },
                                       {
@@ -6889,6 +6899,8 @@
                                           "still":  "/b8wo7mmgK0rI7ud5AMelgiFPHcs.jpg",
                                           "manga":  "1067-1068",
                                           "duration":  2005.003,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 1914.913,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG07.mp4"
                                       },
                                       {
@@ -6902,6 +6914,8 @@
                                           "still":  "/3BivpPgym2uKGBnLdCbYGlsqUOu.jpg",
                                           "manga":  "1069-1070",
                                           "duration":  2103.851708,
+                                          "intro": {"start":119.578,"end":209.668},
+                                          "outroStart": 2013.762,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG08.mp4"
                                       },
                                       {
@@ -6915,6 +6929,8 @@
                                           "still":  "/xH6ivywyYUseKcEWjxQcG25e8pb.jpg",
                                           "manga":  "1071-1072",
                                           "duration":  2177.883708,
+                                          "intro": {"start":31.073,"end":121.163},
+                                          "outroStart": 2087.794,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG09.mp4"
                                       },
                                       {
@@ -6928,6 +6944,8 @@
                                           "still":  "/iXBb9JFsRqZqhr0JDvlCBjsDRkS.jpg",
                                           "manga":  "1073-1074",
                                           "duration":  2168.040708,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 2077.909,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG10.mp4"
                                       },
                                       {
@@ -6941,6 +6959,8 @@
                                           "still":  "/s0y56j5SvNvzQtZpaaMPCYvvN51.jpg",
                                           "manga":  "1075-1076",
                                           "duration":  1898.020708,
+                                          "intro": {"start":39.831,"end":129.921},
+                                          "outroStart": 1807.931,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG11.mp4"
                                       },
                                       {
@@ -6954,6 +6974,8 @@
                                           "still":  "/c9V8mICeFKgYGcM8XWKcdrkqZtq.jpg",
                                           "manga":  "1077-1078",
                                           "duration":  1719.842708,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 1629.795,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG12.mp4"
                                       },
                                       {
@@ -6967,6 +6989,8 @@
                                           "still":  "/jxNm09Okg1eEWlmc6fdOOYBnVau.jpg",
                                           "manga":  "1079",
                                           "duration":  953.952708,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 863.905,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG13.mp4"
                                       },
                                       {
@@ -6980,6 +7004,8 @@
                                           "still":  "/78arp3lM6IVbuWGudMMKfkWdi4w.jpg",
                                           "manga":  "1080-1081",
                                           "duration":  2356.896708,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 2266.848,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG14.mp4"
                                       },
                                       {
@@ -6993,6 +7019,8 @@
                                           "still":  "/3dXW32hhlVGXvFg4jWyi9pK4Xzk.jpg",
                                           "manga":  "1082-1083",
                                           "duration":  1908.030708,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 1817.983,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG15.mp4"
                                       },
                                       {
@@ -7006,6 +7034,8 @@
                                           "still":  "/kBBZbiH4yeR5xOoP6MMFlKUrCW4.jpg",
                                           "manga":  "1084-1085",
                                           "duration":  1489.571708,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 1399.481,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG16.mp4"
                                       },
                                       {
@@ -7019,6 +7049,8 @@
                                           "still":  "/3Z3biYOj9qCLYX1qtorQAD7Qr6t.jpg",
                                           "manga":  "1085-1086",
                                           "duration":  1221.052708,
+                                          "intro": {"start":302.636,"end":392.726},
+                                          "outroStart": 1131.005,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG17.mp4"
                                       },
                                       {
@@ -7032,6 +7064,8 @@
                                           "still":  "/pIpZoMGgiVEpnbxj8UX7LHlcR37.jpg",
                                           "manga":  "1087-1088",
                                           "duration":  2076.073708,
+                                          "intro": {"start":53.929,"end":144.019},
+                                          "outroStart": 1986.026,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG18.mp4"
                                       },
                                       {
@@ -7045,6 +7079,8 @@
                                           "still":  "/5VFdmFzQdmpre1o9qtAqoLXOzsl.jpg",
                                           "manga":  "1089-1090",
                                           "duration":  1858.898708,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 1768.85,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG19.mp4"
                                       },
                                       {
@@ -7058,6 +7094,8 @@
                                           "still":  "/ll38LCEtwZecUAldRTjMOHTITmR.jpg",
                                           "manga":  "1092-1093",
                                           "duration":  1825.365708,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 1735.275,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG20.mp4"
                                       },
                                       {
@@ -7071,6 +7109,8 @@
                                           "still":  "/deQ3PJEupN1Relx9oF8OdGv1aMj.jpg",
                                           "manga":  "1093-1094",
                                           "duration":  1724.473,
+                                          "intro": {"start":0,"end":90.09},
+                                          "outroStart": 1634.424,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG21.mp4"
                                       },
                                       {
@@ -7084,6 +7124,8 @@
                                           "still":  "/3wBSkxU0bszsGtdMwPMnMV4V8cR.jpg",
                                           "manga":  "1095-1096",
                                           "duration":  2036.243,
+                                          "intro": {"start":0,"end":90.007},
+                                          "outroStart": 1946.236,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG22.mp4"
                                       },
                                       {
@@ -7097,6 +7139,8 @@
                                           "still":  "/oILW8VJ7aTgMdfb3D4kjMcfVCx.jpg",
                                           "manga":  "1097-1098",
                                           "duration":  2075.865,
+                                          "intro": {"start":0,"end":90.007},
+                                          "outroStart": 1985.775,
                                           "url":  "https://one-pace.s3.us-east-2.amazonaws.com/Egghead/EG23.mp4"
                                       }
                                   ]

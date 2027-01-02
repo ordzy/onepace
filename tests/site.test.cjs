@@ -2988,6 +2988,23 @@ test('Wano skips the confirmed outro on its final episode only', async t => {
   assert.ok(hidden(button));
 });
 
+test('Egghead skips confirmed intros and outros across all 23 episodes', () => {
+  const egghead = catalog.arcs.find(a => a.name === 'Egghead').episodes;
+  assert.equal(egghead.length, 23);
+  for (const ep of egghead) {
+    assert.ok(Number.isFinite(ep.outroStart), `EG${ep.ep} missing outroStart`);
+    const tail = ep.duration - ep.outroStart;
+    assert.ok(tail >= 89.9 && tail <= 90.2, `EG${ep.ep} outro tail ${tail}`);
+    if (ep.ep <= 2) {
+      assert.equal(ep.intro, undefined, `EG${ep.ep} should have no intro`);
+    } else {
+      const len = ep.intro.end - ep.intro.start;
+      const expected = ep.ep >= 22 ? 90.007 : 90.09;
+      assert.ok(Math.abs(len - expected) < 0.002, `EG${ep.ep} intro len ${len}`);
+    }
+  }
+});
+
 test('player separates the arc and episode, and picker numbers are unpadded', async t => {
   const { $ } = await site(t, '#/watch/24/1/Dub');
   assert.equal($('player-arc').textContent, 'Impel Down');

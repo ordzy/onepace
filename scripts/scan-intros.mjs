@@ -18,7 +18,13 @@ const reviewed = {
 // Frame-verified outros (including episodes without an explicit caption marker).
 const reviewedOutros = {
   FI01: 1775.7, FI02: 1641.45, FI03: 1566.2, FI15: 1624.5,
-  WA95: 1183 // Auto-transcribed lyrics have no ending marker tag; frame-verified cut.
+  WA95: 1183, // Auto-transcribed lyrics have no ending marker tag; frame-verified cut.
+  EG01: 1403.277, EG02: 1348.597, EG03: 1740.072, EG04: 1823.155,
+  EG05: 1956.329, EG06: 1174.882, EG07: 1914.913, EG08: 2013.762,
+  EG09: 2087.794, EG10: 2077.909, EG11: 1807.931, EG12: 1629.795,
+  EG13: 863.905, EG14: 2266.848, EG15: 1817.983, EG16: 1399.481,
+  EG17: 1131.005, EG18: 1986.026, EG19: 1768.85, EG20: 1735.275,
+  EG21: 1634.424, EG22: 1946.236, EG23: 1985.775
 };
 
 const OUTRO_MARKER = /[\[(]\s*(?:ending(?:\s+(?:theme|song))?|outro|end\s+credits?)\b[^\])]*[\])]/i;
@@ -204,8 +210,8 @@ export async function scan({ file = new URL('../data.json', import.meta.url), wr
   const catalog = JSON.parse(raw.replace(/^\uFEFF/, ''));
   const tracks = new Map();
   const id = ep => new URL(ep.url).pathname.split('/').pop().replace(/\.mp4$/i, '');
-  // Preserve chapter and frame timings measured directly from the RS, FI, PH, DR, ZO, WC, RE and WA videos (RE01, WA01, WA31, WA32 and WA87 have no skip).
-  const measured = ep => /^(?:RE01|WA01|WA31|WA32|WA87)$/.test(id(ep)) || (ep.intro && /^(?:RS|FI|PH|ZO|WC|RE|WA)\d{2}$|^DR\d{2,3}$/.test(id(ep)));
+  // Preserve chapter and frame timings measured directly from the RS, FI, PH, DR, ZO, WC, RE, WA and EG videos (RE01, WA01, WA31, WA32, WA87, EG01 and EG02 have no skip).
+  const measured = ep => /^(?:RE01|WA01|WA31|WA32|WA87|EG01|EG02)$/.test(id(ep)) || (ep.intro && /^(?:RS|FI|PH|ZO|WC|RE|WA|EG)\d{2}$|^DR\d{2,3}$/.test(id(ep)));
   const episodes = catalog.arcs.flatMap(a => a.episodes).filter(e => e.url);
   let available = 0, unavailable = 0, changed = 0;
   const failures = [];
